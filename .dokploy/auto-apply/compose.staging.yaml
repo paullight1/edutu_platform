@@ -1,4 +1,14 @@
 services:
+  tls-init:
+    image: postgres:17.6-bookworm
+    user: "0:0"
+    network_mode: none
+    restart: "no"
+    entrypoint: ["/bin/sh", "/config/init-staging-adapter-tls.sh", "/adapter-tls"]
+    volumes:
+      - ./init-staging-adapter-tls.sh:/config/init-staging-adapter-tls.sh:ro
+      - staging-tls:/adapter-tls
+
   worker:
     build:
       context: ../../edutu-web-app/scripts/auto-apply
@@ -10,36 +20,22 @@ services:
     security_opt:
       - no-new-privileges:true
       - seccomp:./seccomp_profile.json
+    depends_on:
+      tls-init:
+        condition: service_completed_successfully
     environment:
       AUTO_APPLY_PROVIDER_TOKEN: ${AUTO_APPLY_PROVIDER_TOKEN:?Set the staging adapter token}
-      AUTO_APPLY_PROVIDER_TLS_CERT_FILE: /config/adapter.crt
-      AUTO_APPLY_PROVIDER_TLS_KEY_FILE: /config/adapter.key
-      NODE_EXTRA_CA_CERTS: /config/adapter-ca.crt
+      AUTO_APPLY_PROVIDER_TLS_CERT_FILE: /adapter-tls/active/adapter.crt
+      AUTO_APPLY_PROVIDER_TLS_KEY_FILE: /adapter-tls/active/adapter.key
+      NODE_EXTRA_CA_CERTS: /adapter-tls/active/adapter-ca.crt
     volumes:
       - type: bind
-        source: ${AUTO_APPLY_STAGING_MAPPING_FILE:?Set the approved staging mapping path}
+        source: ${AUTO_APPLY_STAGING_MAPPING_FILE:-./standby-forms.json}
         target: /config/forms.json
         read_only: true
         bind:
           create_host_path: false
-      - type: bind
-        source: ${AUTO_APPLY_STAGING_CERT_FILE:?Set the staging TLS certificate path}
-        target: /config/adapter.crt
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ${AUTO_APPLY_STAGING_KEY_FILE:?Set the staging TLS key path}
-        target: /config/adapter.key
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ${AUTO_APPLY_STAGING_CA_FILE:?Set the staging TLS CA path}
-        target: /config/adapter-ca.crt
-        read_only: true
-        bind:
-          create_host_path: false
+      - staging-tls:/adapter-tls:ro
       - staging-receipts:/var/lib/edutu-auto-apply
     networks:
       staging-api:
@@ -66,3 +62,4 @@ networks:
 
 volumes:
   staging-receipts:
+  staging-tls:
