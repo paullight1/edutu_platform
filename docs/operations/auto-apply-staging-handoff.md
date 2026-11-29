@@ -1,6 +1,6 @@
 # Edutu Auto Apply staging handoff
 
-Updated 28 November 2026. The hosted synthetic run completed 100 applications with 100 unique receipts and zero duplicates. The median wait for the first question was 24 minutes 46 seconds. The hosted provider journey, live OpenAI drafting, and physical iPhone push delivery remain open.
+Updated 29 November 2026. The hosted synthetic run completed 100 applications with 100 unique receipts and zero duplicates. The median wait for the first question was 24 minutes 46 seconds. Live OpenAI drafting passed in the redeployed staging API. The external provider journey and physical iPhone push delivery remain open.
 
 ## Deployment inventory
 
@@ -70,7 +70,7 @@ Suggested staging listing title after approval: **Auto Apply sandbox · Lever** 
 | Mobile build and tests | 132 tests passed across seven focused mobile suites, three release configuration tests passed separately, and mobile TypeScript passed. EAS returned no iOS builds for profile `auto-apply-staging`, and the device listing returned no Apple teams for account `edutu`. Shared EAS preview still uses a live Clerk publishable key. Xcode listed the paired iPhone 14 Pro Max as unavailable. |
 | Hosted load and receipt | Dokploy completed 100 synthetic receipts with zero duplicates. One authorized external provider submission and receipt are still pending. |
 
-The API defaults `docs.sop` drafting to DeepSeek. The isolated staging database now overrides it to `openai` and the API's default OpenAI model, `gpt-4.1-mini`. The route has no attached key and the staging key store has zero active OpenAI keys. Add a funded `OPENAI_API_KEY` to the staging API's Dokploy environment and redeploy. The admin-only `POST /ai/test` can verify the route and model with a synthetic prompt before running the full flow.
+The isolated staging database overrides `docs.sop` to OpenAI `gpt-4.1-mini` and uses `OPENAI_API_KEY` from Dokploy. On 29 November, Dokploy redeployed `03c8b82d` to API container `68cfe6e83e90`. Readiness returned HTTP 200 with PostgreSQL up and OpenAI configured. The deployed `AiService` ran one `docs.sop` request with a fictional fellowship and a fictional corrosion-testing class project using the Auto Apply statement JSON schema. The response reported provider `openai`, model `gpt-4.1-mini`, 196 tokens, and a valid 362-character draft grounded in the supplied facts. The smoke exited 0. It exercised drafting directly from the deployed API container without creating or submitting a provider application.
 
 Run the fictional Auto Apply journey until its generated draft reaches review. Then run this read-only query in the staging database. Match the timestamp to the test window and confirm `provider = 'openai'`, `status = 'success'`, and `content_sampled = false`. The source marker identifies the Auto Apply worker request and excludes the admin route test. The query returns no learner content or credentials.
 
