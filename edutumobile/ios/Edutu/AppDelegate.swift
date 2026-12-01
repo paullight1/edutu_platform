@@ -2,8 +2,6 @@ internal import Expo
 import React
 import ReactAppDependencyProvider
 import PushKit
-import RNCallKeep
-import RNVoipPushNotification
 
 @main
 class AppDelegate: ExpoAppDelegate, PKPushRegistryDelegate {
