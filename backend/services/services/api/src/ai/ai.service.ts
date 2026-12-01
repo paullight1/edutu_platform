@@ -274,6 +274,13 @@ const DEFAULT_ROUTES: Record<
     responseMimeType: "application/json",
     isEnabled: true,
   },
+  "auto-apply.cv-tailor": {
+    provider: "openai",
+    model: "gpt-4.1-mini",
+    temperature: 0,
+    responseMimeType: "application/json",
+    isEnabled: true,
+  },
   "cv.tailor": {
     provider: "deepseek",
     fallbackProvider: CHAT_FALLBACK_PROVIDER,

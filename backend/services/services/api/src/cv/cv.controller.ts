@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -97,7 +98,18 @@ export class CvController {
 
   @Post("ai/tailor")
   @AiMetered("cvAi")
-  tailor(@CurrentUser("id") userId: string, @Body() dto: TailorCVDto) {
+  tailor(
+    @CurrentUser("id") userId: string,
+    @CurrentUser("authId") authId: string,
+    @Body() dto: TailorCVDto | { cvId: string; opportunityId: string },
+  ) {
+    if (!dto || typeof dto !== "object") throw new BadRequestException("Provide a CV and opportunity.");
+    if ("cvId" in dto || "opportunityId" in dto) {
+      if (!("cvId" in dto) || typeof dto.cvId !== "string" || typeof dto.opportunityId !== "string")
+        throw new BadRequestException("Provide a saved CV id and opportunity id.");
+      return this.cvService.tailorSavedApplicationCv(authId, dto.cvId, dto.opportunityId, this.editor);
+    }
+    if (!dto.currentCV || !dto.opportunity) throw new BadRequestException("Provide a CV and opportunity.");
     return this.cvService.tailor(userId, dto);
   }
 
@@ -131,5 +143,20 @@ export class CvController {
     @UploadedFile() file?: ExportUploadFile,
   ) {
     return this.cvService.importLinkedInFile(userId, file);
+  }
+
+  /**
+   * Map one of the caller's private, already-ingested uploads into an editable
+   * CV. The upload is intentionally created through /uploads first so the
+   * original file remains available in My Documents if AI mapping needs review
+   * or fails.
+   */
+  @Post("ai/import-upload")
+  @AiMetered("cvAi")
+  importUploadedCv(
+    @CurrentUser("id") userId: string,
+    @Body() body: { uploadId?: string },
+  ) {
+    return this.cvService.importUploadedCv(userId, body?.uploadId || "");
   }
 }

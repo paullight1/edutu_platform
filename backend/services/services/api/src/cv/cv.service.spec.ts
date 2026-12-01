@@ -1,6 +1,7 @@
 import { ATS_CHECKLIST_IDS, CvService } from "./cv.service";
 import type { AiService } from "../ai";
 import type { LinkedInImportService } from "./linkedin-import.service";
+import type { UploadsService } from "../uploads/uploads.service";
 import { db } from "../db";
 
 jest.mock("@supabase/supabase-js", () => ({
@@ -274,6 +275,60 @@ describe("CvService.generateCoverLetter", () => {
         currentCV: baseCV,
       }),
     ).rejects.toThrow("Opportunity not found");
+  });
+});
+
+describe("CvService.importUploadedCv", () => {
+  function createImportService(
+    generateJson: jest.Mock,
+    uploads: Partial<UploadsService>,
+  ) {
+    const aiService = { generateJson } as unknown as AiService;
+    const linkedIn = {
+      isProfileUrl: () => false,
+    } as unknown as LinkedInImportService;
+    return new CvService(aiService, linkedIn, uploads as UploadsService);
+  }
+
+  it("maps an ingested upload while preserving its original upload identity", async () => {
+    const generateJson = jest.fn().mockResolvedValue({
+      header: { full_name: "Amina Okafor" },
+      summary: "Materials scientist.",
+      experience: [],
+    });
+    const getExtractedText = jest.fn().mockResolvedValue({
+      fileName: "Amina-CV.pdf",
+      text: "Amina Okafor\\nMaterials scientist\\nExperience\\nLab assistant",
+      parseStatus: "done",
+    });
+    const service = createImportService(generateJson, { getExtractedText });
+
+    const result = await service.importUploadedCv("user_1", "upload-1");
+
+    expect(result).toMatchObject({
+      imported: true,
+      source: "upload",
+      uploadId: "upload-1",
+      fileName: "Amina-CV.pdf",
+      cv: { header: { full_name: "Amina Okafor" } },
+    });
+    expect(getExtractedText).toHaveBeenCalledWith("user_1", "upload-1");
+    expect(generateJson.mock.calls[0][0].prompt).toContain("Amina Okafor");
+  });
+
+  it("does not send pending or empty parses to AI", async () => {
+    const generateJson = jest.fn();
+    const getExtractedText = jest.fn().mockResolvedValue({
+      fileName: "broken.pdf",
+      text: "",
+      parseStatus: "failed",
+    });
+    const service = createImportService(generateJson, { getExtractedText });
+
+    await expect(service.importUploadedCv("user_1", "upload-2")).rejects.toThrow(
+      /could not read/i,
+    );
+    expect(generateJson).not.toHaveBeenCalled();
   });
 });
 
