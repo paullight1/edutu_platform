@@ -524,6 +524,18 @@ it.each([
   if (state === "unconfirmed") expect(result).toMatchObject({ canSubmit: false, canRetry: false });
 });
 
+it.each(["provider_busy", "provider_unavailable"])("offers the catalog link after %s exhausts retries", async failureReason => {
+  for (const blockReason of [null, "opportunity_closed"]) {
+    jest.mocked(pool.query).mockResolvedValueOnce({ rows: [{
+      state: "failed", applicationIsDraft: true, blockReason, failureReason, providerUrl: listing,
+      handoffStepUrl: "https://provider.example/old-step",
+    }] } as never);
+    const result = await controller.attempt("owner", "attempt");
+    expect(result).toMatchObject({ handoffUrl: blockReason ? null : listing, canSubmit: false,
+      canRecordManualSubmission: blockReason === null, exactHandoff: false });
+  }
+});
+
 it("returns imported text for the learner to review", async () => {
   await expect(
     controller.importStatement({

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { once } from 'node:events';
 import { setTimeout } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
-import { createBrowserProvider } from './browser-provider.mjs';
+import { answerQuestionKey, createBrowserProvider } from './browser-provider.mjs';
 
 async function address(server) {
   server.listen(0, '127.0.0.1');
@@ -135,6 +135,10 @@ const portal = createServer(async (request, response) => {
 
 let provider;
 try {
+  assert.equal(answerQuestionKey('  WHAT is your field of study?  '), 'what is your field of study');
+  assert.notEqual(answerQuestionKey('Which language uses C++?'), answerQuestionKey('Which language uses C#?'));
+  assert.notEqual(answerQuestionKey('Is the value > 3.14?'), answerQuestionKey('Is the value < 3.14?'));
+  assert.notEqual(answerQuestionKey('Use version 3.14?'), answerQuestionKey('Use version 3.41?'));
   const base = await address(portal);
   separatePortalUrl = await address(separatePortal);
   const opportunityId = 'a0000000-0000-4000-8000-000000000001';
@@ -257,10 +261,40 @@ try {
   assert.deepEqual(missingCv.body, { state: 'needs_input', question: 'Paste the CV text you want Edutu to attach as a PDF.', cvRequested: true });
   const first = await send('/prepare', job);
   assert.deepEqual(first.body, { state: 'needs_input', question: 'What is your field of study?', choices: ['Physics', 'Engineering'] });
-  job.answers['2'] = { question: first.body.question, answer: 'Physics' };
+  job.answers['2'] = { question: '  WHAT IS YOUR FIELD OF STUDY  ', answer: 'Physics' };
   const radio = await send('/prepare', { ...job, version: 3 });
   assert.deepEqual(radio.body, { state: 'needs_input', question: 'Can you attend remotely?', choices: ['Yes', 'No'] });
   job.answers['3'] = { question: radio.body.question, answer: 'No' };
+  const invalidChoice = await send('/prepare', {
+    ...job,
+    version: 4,
+    answers: { ...job.answers, '2': { question: 'what is your field of study?', answer: 'Chemistry' } },
+  });
+  assert.deepEqual(invalidChoice.body, {
+    state: 'needs_input', question: 'What is your field of study?', choices: ['Physics', 'Engineering'],
+  });
+  const conflicting = await send('/prepare', {
+    ...job,
+    version: 4,
+    answers: {
+      ...job.answers,
+      '4': { question: 'what is your field of study?', answer: 'Engineering' },
+    },
+  });
+  assert.deepEqual(conflicting.body, {
+    state: 'needs_input', question: 'What is your field of study?', choices: ['Physics', 'Engineering'],
+  });
+  const explicit = await send('/prepare', {
+    ...job,
+    version: 5,
+    answers: {
+      ...job.answers,
+      '5': { question: 'What is your field of study?', answer: 'Physics' },
+    },
+  });
+  assert.equal(explicit.body.state, 'needs_review');
+  assert.equal(explicit.body.fields.find(field => field.label === 'Field of study').value, 'Physics');
+  assert.equal(submitted.length, 0);
   const educationJob = {
     ...job, opportunityId: educationId, version: 3,
     answers: { '3': job.answers['3'] }, education: { major: 'Physics' },

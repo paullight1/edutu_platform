@@ -43,6 +43,24 @@ describe("AutoApplyWorker", () => {
     expect(prepare).toHaveBeenCalledTimes(2);
   });
 
+  it("shares the pending capability check across simultaneous starts and rechecks a later start", async () => {
+    process.env.AUTO_APPLY_PROVIDER_CAPABILITIES_URL = "https://provider.example/capabilities";
+    const service = worker();
+    let respond!: (response: Response) => void;
+    const fetchMock = jest.spyOn(global, "fetch")
+      .mockReturnValueOnce(new Promise(resolve => { respond = resolve; }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    const catalog = "https://opportunity.example/fellowship";
+    const matched = service.supportsOpportunity("pilot", true, catalog);
+    const mismatched = service.supportsOpportunity("pilot", true, catalog + "/different");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    respond(Response.json({ status: "ready", opportunityId: "pilot",
+      catalogFingerprint: createHash("sha256").update(catalog).digest("hex") }));
+    await expect(Promise.all([matched, mismatched])).resolves.toEqual([true, false]);
+    await expect(service.supportsOpportunity("pilot", true, catalog)).resolves.toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("caches the provider capability for browsing and rechecks before starting", async () => {
     process.env.AUTO_APPLY_PROVIDER_CAPABILITIES_URL =
       "https://provider.example/capabilities/";
@@ -392,8 +410,8 @@ describe("AutoApplyWorker", () => {
         },
       },
       answers: {
-        1: { question: "What topic interests you?", answer: "Older topic" },
-        2: { question: "What topic interests you?", answer: "Student access to rural broadband" },
+        1: { question: "What other topic interests you?", answer: "Older topic" },
+        2: { question: "What topic interests you", answer: "Student access to rural broadband" },
         3: { question: "What is your identification number?", answer: "ID-DO-NOT-INCLUDE" },
       },
     };
@@ -436,7 +454,7 @@ describe("AutoApplyWorker", () => {
         sensitiveContent: true,
         metadata: { source: "auto-apply" },
         systemInstructionMode: "replace",
-        systemInstruction: expect.stringContaining("180 characters"),
+        systemInstruction: expect.stringContaining("two or three strongest relevant facts"),
         prompt: expect.stringContaining(job.education.school),
       }),
     );
@@ -481,6 +499,91 @@ describe("AutoApplyWorker", () => {
         false,
         false,
       ],
+    );
+  });
+
+  it("reuses a saved learner answer when provider punctuation changes", async () => {
+    const job = {
+      id: "attempt",
+      version: 4,
+      opportunityId: "pilot",
+      ownerId: "learner",
+      opportunityTitle: "Research scholarship",
+      opportunityOrganization: "Example Field Lab",
+      opportunityDescription: "A field research placement.",
+      background: "Physics student",
+      education: { degree: "BSc", major: "Physics" },
+      statement: "",
+      draftedStatement: null,
+      contactName: "Example Learner",
+      contactEmail: "learner@example.test",
+      contactPhone: "",
+      cv: null,
+      answers: {
+        2: { question: "Tell us why you are applying?", answer: "I want to learn from this placement." },
+      },
+    };
+    query.mockResolvedValueOnce({ rows: [job] } as never);
+    query.mockResolvedValueOnce({ rows: [] } as never);
+    const fetchMock = jest.spyOn(global, "fetch").mockResolvedValueOnce(
+      Response.json({
+        state: "needs_input",
+        question: "Tell us why you are applying",
+        draftStatement: true,
+        statementMaxLength: 500,
+      }),
+    );
+
+    await worker().process();
+
+    expect(ai.generateJson).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenLastCalledWith(
+      expect.stringContaining("set state = $3"),
+      expect.arrayContaining(["attempt", 4, "needs_input", "Tell us why you are applying"]),
+    );
+  });
+
+  it("leaves a conflicting normalized question for learner input", async () => {
+    const job = {
+      id: "attempt",
+      version: 4,
+      opportunityId: "pilot",
+      ownerId: "learner",
+      opportunityTitle: "Research scholarship",
+      opportunityOrganization: "Example Field Lab",
+      opportunityDescription: "A field research placement.",
+      background: "Physics student",
+      education: { degree: "BSc", major: "Physics" },
+      statement: "",
+      draftedStatement: null,
+      contactName: "Example Learner",
+      contactEmail: "learner@example.test",
+      contactPhone: "",
+      cv: null,
+      answers: {
+        2: { question: "Tell us why you are applying?", answer: "I want to learn from this placement." },
+        3: { question: "tell us why you are applying", answer: "I want a different placement." },
+      },
+    };
+    query.mockResolvedValueOnce({ rows: [job] } as never);
+    query.mockResolvedValueOnce({ rows: [] } as never);
+    const fetchMock = jest.spyOn(global, "fetch").mockResolvedValueOnce(
+      Response.json({
+        state: "needs_input",
+        question: "Tell us why you are applying",
+        draftStatement: true,
+        statementMaxLength: 500,
+      }),
+    );
+
+    await worker().process();
+
+    expect(ai.generateJson).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenLastCalledWith(
+      expect.stringContaining("set state = $3"),
+      expect.arrayContaining(["attempt", 4, "needs_input", "Tell us why you are applying"]),
     );
   });
 

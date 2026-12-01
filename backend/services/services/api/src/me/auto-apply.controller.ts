@@ -466,6 +466,8 @@ export class AutoApplyController {
         application.id as "applicationId", application.opportunity_id as "opportunityId",
         (attempt.state in ('queued','running') and
           coalesce(attempt.provider_retry_after > now(), false)) as "waitingForProvider",
+        case when attempt.state in ('queued','running') and attempt.provider_retry_after > now()
+          then ceil(extract(epoch from attempt.provider_retry_after - now()))::int end as "retryAfterSeconds",
         (attempt.state = 'failed' and not attempt.has_usable_progress and
           attempt.allowance_month is null) as "allowanceRestored",
         ${autoApplyActivityActionSql} as "activityAction",
@@ -532,14 +534,14 @@ export class AutoApplyController {
     const applicantOnly = blockReason === "applicant_only";
     const awaitingReceipt = attempt.state === "unconfirmed";
     const needsProvider = attempt.state === "needs_input" && attempt.handoffRequired;
-    const changedForm =
+    const providerFallback =
       blockReason === null &&
       applicationIsDraft &&
       attempt.state === "failed" &&
-      attempt.failureReason === "mapping_changed";
+      ["mapping_changed", "provider_busy", "provider_unavailable"].includes(attempt.failureReason);
     const readyReview = applicationIsDraft && blockReason === null && hasMapping && attempt.state === "needs_review";
     const listing =
-      awaitingReceipt || needsProvider || applicantOnly || changedForm || readyReview || attempt.reviewingOnProvider
+      awaitingReceipt || needsProvider || applicantOnly || providerFallback || readyReview || attempt.reviewingOnProvider
         ? (providerHttpsUrl(providerUrl) ??
           providerHttpsUrl(fallbackProviderUrl))
         : null;
@@ -577,7 +579,7 @@ export class AutoApplyController {
       canStartManualSubmission: readyReview && Boolean(listing) && !attempt.reviewingOnProvider,
       canRecordManualSubmission: applicationIsDraft &&
         (awaitingReceipt || needsProvider || attempt.reviewingOnProvider ||
-          (attempt.state === "failed" && (attempt.failureReason === "mapping_changed" || applicantOnly))),
+          (attempt.state === "failed" && (providerFallback || applicantOnly || attempt.failureReason === "mapping_changed"))),
       canCancel:
         applicationIsDraft && !attempt.reviewingOnProvider &&
         (["queued", "running", "paused", "needs_input", "needs_review"].includes(
@@ -751,6 +753,8 @@ export class AutoApplyController {
              or (attempt.state = 'needs_input' and attempt.handoff_required)
              or (attempt.state = 'failed' and (
                attempt.failure_reason = 'mapping_changed'
+               or (attempt.failure_reason in ('provider_busy','provider_unavailable')
+                 and private.auto_apply_block_reason(opportunity) is null)
                or private.auto_apply_block_reason(opportunity) = 'applicant_only'
              ))
            )

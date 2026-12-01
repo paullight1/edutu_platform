@@ -2,6 +2,12 @@
 
 Updated 1 December 2026. The current release policy reserves final submission for the learner on the provider website. Verify that the learner can review and edit, open the correct provider page, and explicitly record their own submission. The acceptance check must see zero automated writes to the provider. The receipt and load results below are historical evidence from the earlier policy.
 
+## Auto Apply v2 staging candidate
+
+Use the API, adapter and mobile staging branches. Apply the API migration `20261127084000_auto_apply_v2_alerts.sql` to the isolated staging database. It changes the action-notification trigger and adds a partial unique index limited to new v2 alerts. Check a synthetic transition to a missing document or exhausted provider retries, verify one queued alert with the correct attempt link, and ensure ordinary review edits stay quiet.
+
+The local handoff rehearsal used 100 synthetic learners, a one-second worker tick and eight-second client polling. All 100 reached handoff in 362 seconds overall with zero provider writes. From admission, median handoff time was 181 seconds and the 95th percentile was 264 seconds. The run encountered 250 admission retries. It exercises the hosted-service interfaces on loopback and uses fixture-generated statements. The separate browser smoke tests cover answer reuse and explicit conflict resolution.
+
 ## 1 December hosted practice application
 
 The operator authorized one fictional submission to an Edutu-owned staging opportunity. The exercise invoked the deployed Nest controller and worker from the staging API container. It used the staging database, a private browser adapter listener, and a temporary Edutu form bound to loopback inside the adapter container. Mobile sign-in and the public opportunity page were outside this run.

@@ -74,6 +74,37 @@ const formSchema = z.union([
 ]);
 const formConfig = z.record(z.string().uuid(), formSchema);
 
+// Provider mappings may differ only in harmless whitespace/casing or sentence
+// punctuation. Preserve meaningful punctuation such as C++, C#, >, <, and
+// decimal points so a changed question cannot reuse the wrong answer.
+export function answerQuestionKey(value) {
+  return value
+    .normalize('NFKC')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .replace(/[!?]+$/u, '')
+    .replace(/(?<!\d)\.+$/u, '')
+    .trim()
+    .toLowerCase();
+}
+
+function answerValueKey(value) {
+  // Only outer whitespace is insignificant in a learner's free-text answer.
+  // Preserve case and internal whitespace so distinct answers remain a
+  // conflict that requires an explicit learner choice.
+  return value.normalize('NFKC').trim();
+}
+
+function savedAnswerForQuestion(answers, question) {
+  const entries = Object.values(answers);
+  const exact = entries.findLast(entry => entry.question === question);
+  if (exact) return exact;
+  const matches = entries.filter(entry => answerQuestionKey(entry.question) === answerQuestionKey(question));
+  if (!matches.length) return undefined;
+  if (new Set(matches.map(entry => answerValueKey(entry.answer))).size > 1) return null;
+  return matches.at(-1);
+}
+
 function equal(a, b) {
   const hash = value => createHash('sha256').update(value).digest();
   return timingSafeEqual(hash(a), hash(b));
@@ -559,7 +590,6 @@ export function createBrowserProvider({ browser, forms, token, receiptsDirectory
           ...job.education,
         };
         fields = [];
-        const savedAnswers = Object.values(job.answers);
         for (const item of configuredFields) {
           const question = questionFor(item);
           if (item.source === 'support_pdf') {
@@ -568,8 +598,10 @@ export function createBrowserProvider({ browser, forms, token, receiptsDirectory
             fields.push({ label: item.label, value: document?.name ?? '' });
             continue;
           }
-          const answer = savedAnswers.findLast(entry => entry.question === question);
-          const value = answer?.answer ?? profile[item.source] ?? '';
+          const answer = savedAnswerForQuestion(job.answers, question);
+          // A conflict must stay empty even when the profile has a fallback.
+          // This forces an explicit learner answer instead of guessing.
+          const value = answer === null ? '' : answer?.answer ?? profile[item.source] ?? '';
           if (item.control === 'text' && (typeof value !== 'string' || (!item.optional && !value.trim()) || value.length > 16000)) {
             if (item.source === 'statement') {
               statementQuestion ??= { question, index: fields.length };

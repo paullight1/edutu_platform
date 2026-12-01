@@ -191,7 +191,8 @@ it("uses the existing attempt and quota when resolving a CV notification", async
   expect(notification).toMatchObject({
     title: "Auto Apply needs a CV",
     body: "Example Fellowship needs a CV to continue.",
-    metadata: { attemptId, url: "/auto-apply/" + attemptId },
+    severity: "info",
+    metadata: { attemptId, alertVersion: "2", action: "cv", url: "/auto-apply/" + attemptId },
   });
   const cv = {
     id: OPP,
@@ -217,6 +218,101 @@ it("uses the existing attempt and quota when resolving a CV notification", async
     cv_snapshot: cv,
     question_cv: false,
     used: 1,
+  });
+}, 30_000);
+
+it("turns provider failures into one actionable retry alert with a deep link", async () => {
+  await migrateAutoApply();
+  const tracked = await database.query<{ id: string }>(
+    "insert into opportunity_applications(user_id, opportunity_id) values($1,$2) returning id",
+    [OWNER, OPP],
+  );
+  await database.query(
+    "insert into private.auto_apply_profiles(user_id,background,statement) values($1,'Academic projects','')",
+    [OWNER],
+  );
+  const started = await database.query<{ id: string }>(
+    "select private.start_auto_apply($1,$2,'none',$1,array[$3]) as id",
+    [OWNER, tracked.rows[0].id, OPP],
+  );
+  const attemptId = started.rows[0].id;
+  await database.query(
+    "update private.auto_apply_attempts set state='failed', failure_reason='provider_busy', version=2 where id=$1",
+    [attemptId],
+  );
+  const notification = (await database.query<{ payload: Record<string, unknown> }>(
+    "select payload from notification_queue where payload->'metadata'->>'source'='auto-apply-action' and payload->'metadata'->>'attemptId'=$1",
+    [attemptId],
+  )).rows[0].payload;
+  expect(notification).toMatchObject({
+    title: "The provider is busy",
+    body: "Example Fellowship could not finish because the provider stayed busy. Open it to retry.",
+    severity: "warning",
+    metadata: {
+      attemptId,
+      alertVersion: "2",
+      action: "retry",
+      reason: "provider_busy",
+      url: "/auto-apply/" + attemptId,
+    },
+  });
+  await database.query(
+    "update private.auto_apply_attempts set state='failed', failure_reason='provider_busy', version=2 where id=$1",
+    [attemptId],
+  );
+  const count = await database.query(
+    "select count(*)::int as count from notification_queue where payload->'metadata'->>'source'='auto-apply-action' and payload->'metadata'->>'attemptId'=$1",
+    [attemptId],
+  );
+  expect(count.rows[0].count).toBe(1);
+  const listing = "https://provider.example/apply";
+  await database.query("update opportunities set application_url = $1 where id = $2", [listing, OPP]);
+  const controller = new AutoApplyController({} as never, {} as never, {} as never, {} as never);
+  const failed = await controller.attempt(OWNER, attemptId);
+  expect(failed).toMatchObject({ handoffUrl: listing, state: "failed", canRecordManualSubmission: true });
+  await expect(controller.recordManualSubmission(OWNER, attemptId, { version: failed.version - 1 }))
+    .rejects.toThrow("Refresh the application status");
+  await expect(controller.recordManualSubmission(OWNER, attemptId, { version: failed.version }))
+    .resolves.toMatchObject({ state: "submitted", manuallySubmitted: true, receipt: null });
+
+}, 30_000);
+
+it("alerts once when a review first gains a correction and suppresses routine edits", async () => {
+  await migrateAutoApply();
+  const tracked = await database.query<{ id: string }>(
+    "insert into opportunity_applications(user_id, opportunity_id) values($1,$2) returning id",
+    [OWNER, OPP],
+  );
+  await database.query(
+    "insert into private.auto_apply_profiles(user_id,background,statement) values($1,'Academic projects','')",
+    [OWNER],
+  );
+  const started = await database.query<{ id: string }>(
+    "select private.start_auto_apply($1,$2,'none',$1,array[$3]) as id",
+    [OWNER, tracked.rows[0].id, OPP],
+  );
+  const attemptId = started.rows[0].id;
+  await database.query(
+    "update private.auto_apply_attempts set state='needs_review', mapping_revision=repeat('a',64), destination_host='provider.example', review='[{\"label\":\"Name\",\"value\":\"Learner\"}]', version=2 where id=$1",
+    [attemptId],
+  );
+  await database.query(
+    "update private.auto_apply_attempts set state='needs_review', review='[{\"label\":\"Name\",\"value\":\"Edited\"}]', version=3 where id=$1",
+    [attemptId],
+  );
+  await database.query(
+    "update private.auto_apply_attempts set state='needs_review', review='[{\"label\":\"Name\",\"value\":\"Edited\",\"validationHint\":\"Use your full name.\"}]', version=4 where id=$1",
+    [attemptId],
+  );
+  const rows = await database.query<{ payload: Record<string, unknown> }>(
+    "select payload from notification_queue where payload->'metadata'->>'source'='auto-apply-action' and payload->'metadata'->>'attemptId'=$1 order by scheduled_for, id",
+    [attemptId],
+  );
+  expect(rows.rows).toHaveLength(2);
+  expect(rows.rows[1].payload).toMatchObject({
+    title: "Correct your application",
+    severity: "warning",
+    metadata: { alertVersion: "2", action: "correction", reviewCorrection: true },
   });
 }, 30_000);
 
