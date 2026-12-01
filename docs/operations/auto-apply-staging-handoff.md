@@ -1,6 +1,24 @@
 # Edutu Auto Apply staging handoff
 
-Updated 29 November 2026. The hosted synthetic run completed 100 applications with 100 unique receipts and zero duplicates. The median wait for the first question was 24 minutes 46 seconds. Live OpenAI drafting passed in the redeployed staging API. The external provider journey and physical iPhone push delivery remain open.
+Updated 1 December 2026. The hosted staging API and browser worker completed one application to an Edutu-owned practice form. The independent receiver and Edutu recorded the same receipt. The hosted synthetic load run also finished with 100 unique receipts and zero duplicates. External provider acceptance and physical iPhone push delivery remain open.
+
+## 1 December hosted practice application
+
+The operator authorized one fictional submission to an Edutu-owned staging opportunity. The exercise invoked the deployed Nest controller and worker from the staging API container. It used the staging database, a private browser adapter listener, and a temporary Edutu form bound to loopback inside the adapter container. Mobile sign-in and the public opportunity page were outside this run.
+
+| Record | Verified value |
+| --- | --- |
+| Listing | Edutu Materials Research Fellowship · Staging practice, `1bd5c95f-9d23-44ff-852e-cc631d9b6301` |
+| Attempt | `0d2ecbbd-e25e-4c9a-a5c5-bd7d37ab2795` |
+| Receipt | `EDUTU-PRACTICE-278feab3-880d-43bf-8e63-16cc74a48f65` |
+| Receiver | Accepted one 5,604-byte PDF at `2026-12-01T09:09:51.524Z`. The received statement and the approved edit had the same SHA-256 digest, `e7e890e9ac3aa8b2fbfd85ff09cc37aa8f5a0732a174b9f1b6e2f7f1212535ac`. |
+| Tracker | One attempt, `submitted`, with `manuallySubmitted=false` and the receiver's receipt. |
+
+The first saved-CV lookup returned PostgREST `PGRST205` because the staging database lacked `public.user_cvs`. The practice run installed the template and saved-CV table definitions compatible with the staging text profile keys, enabled row-level security, and refreshed the PostgREST schema cache. Include the CV schema when provisioning a fresh staging database and verify the saved-CV list through the API.
+
+The learner selected **Practice Materials CV**, answered the missing research-area question and reviewed an AI-generated statement. The deployment recorded a successful `docs.sop` call to OpenAI `gpt-4.1-mini`. Review removed an unsupported degree claim before approval. The worker submitted the approved revision. The practice listener was time-limited and the catalog URL is a test identifier.
+
+The iOS simulator accepted an injected alert into Notification Center. The cold-start notification routing test passed separately. Xcode reported the paired physical iPhone 14 Pro Max offline on 1 December, and EAS listed zero iOS builds under the staging device profile. Physical delivery and the tap into the exact attempt still need verification with a signed staging build.
 
 ## Deployment inventory
 
@@ -8,7 +26,7 @@ The services below are in the [`auto-apply-staging` environment of the existing 
 
 | Service | Purpose and last verified state |
 | --- | --- |
-| Auto Apply Staging API | Service ID `9gzzWzlxzP8BuU_Jqbrmv`. Dokploy deployed `43ed6638` to container `36cce78501e4`. `/health/ready` returned HTTP 200 with the database up. The API verified authenticated worker capabilities over private HTTPS. The preceding revision also verified the Supabase gateway, authenticated opportunities read, Auto Apply attempt table, and private CV bucket. Both pilot lists are empty. Readiness reports the OpenAI key missing. |
+| Auto Apply Staging API | Service ID `9gzzWzlxzP8BuU_Jqbrmv`. Dokploy deployed revision `03c8b82d` to container `68cfe6e83e90`. Readiness returned HTTP 200 with the database up and OpenAI configured. The 1 December practice run used the deployed controller and the private staging adapter. The learner and listing were enabled only for the test process. |
 | Auto Apply Staging Adapter | Service ID `5yRB9U6esp25gzeFFkBAO`. Dokploy deployed `43ed6638`. The TLS initializer `028fca5e99a7` exited 0 and worker `9226c25719ed` was healthy with sandbox-enabled Chromium, private TLS, and standby mapping. |
 | Auto Apply Synthetic Acceptance | Hosted 100-learner replay `cfa40d9d` in runner `06eb05f9d900` exited 0 with 100 confirmed receipts and zero duplicate writes at the 15-second production worker cadence. |
 | Auto Apply Staging Worker | Earlier standalone service. Its container exited with a Chromium sandbox error. Use the staging Compose adapter for the hosted test. |
