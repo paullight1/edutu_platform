@@ -546,7 +546,7 @@ export class CvService {
 
   async extractUploadedCv(userId: string, text: string): Promise<CVDataDto> {
     const parsed = await this.aiService.generateJson({
-      feature: "cv.draft",
+      feature: "auto-apply.cv-import",
       userId,
       sensitiveContent: true,
       systemInstructionMode: "replace",
