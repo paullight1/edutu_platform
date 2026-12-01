@@ -599,11 +599,19 @@ test('reloads saved documents after an uncertain upload without attaching a gues
 test.each(['provider_busy', 'provider_unavailable'])('explains %s and retries the same application', async (failureReason) => {
   const request = jest.mocked(requestProductApi);
   request.mockResolvedValueOnce({
-    id: 'attempt', state: 'failed', version: 5, failureReason, canRetry: true,
+    id: 'attempt', state: 'failed', version: 5, failureReason, canRetry: true, handoffUrl: 'https://provider.example/form',
   }).mockResolvedValueOnce({ id: 'attempt', state: 'queued', version: 6 })
     .mockResolvedValueOnce({ id: 'attempt', state: 'queued', version: 6 });
   const screen = render(<AutoApplyAttempt />);
   expect(await screen.findByText(/without using another monthly attempt/)).toBeTruthy();
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+  try {
+    await act(async () => fireEvent.press(screen.getByRole('link', { name: 'Open provider site' })));
+    expect(open).toHaveBeenCalledWith('https://provider.example/form');
+    expect(request).toHaveBeenCalledTimes(1);
+  } finally {
+    open.mockRestore();
+  }
   fireEvent.press(screen.getByText('Retry preparation'));
   expect(await screen.findByText('Waiting to start')).toBeTruthy();
   expect(request).toHaveBeenNthCalledWith(2, '/me/auto-apply/attempts/attempt/control', {
@@ -849,6 +857,36 @@ test('refreshes work in progress and stops polling once the learner needs to act
   }
 });
 
+test('waits for a scheduled provider retry and backs off while the network is unavailable', async () => {
+  const previous = AppState.currentState;
+  AppState.currentState = 'active';
+  jest.useFakeTimers();
+  const request = jest.mocked(requestProductApi);
+  request.mockResolvedValueOnce({ id: 'attempt', state: 'queued', version: 2, waitingForProvider: true, retryAfterSeconds: 45 })
+    .mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ id: 'attempt', state: 'needs_input', version: 3, question: 'Which course?' });
+  const tick = (ms: number) => act(async () => { jest.advanceTimersByTime(ms); });
+  try {
+    const screen = render(<AutoApplyAttempt />);
+    await screen.findByText('Waiting to retry the provider');
+    await tick(44_000);
+    expect(request).toHaveBeenCalledTimes(1);
+    await tick(1_000);
+    expect(request).toHaveBeenCalledTimes(2);
+    await tick(8_000);
+    expect(request).toHaveBeenCalledTimes(3);
+    await tick(15_000);
+    expect(request).toHaveBeenCalledTimes(3);
+    await tick(1_000);
+    expect(await screen.findByText('Which course?')).toBeTruthy();
+    await tick(60_000);
+    expect(request).toHaveBeenCalledTimes(4);
+  } finally {
+    jest.useRealTimers();
+    AppState.currentState = previous;
+  }
+});
+
 test('edits a provider choice through the review picker and saves it', async () => {
   const request = jest.mocked(requestProductApi);
   const field = { label: 'Remote placement', value: 'Yes', choices: ['Yes', 'No'] };
@@ -1066,6 +1104,24 @@ test('records an application submitted on the provider site only after learner c
   } finally {
     dialog.mockRestore();
   }
+});
+
+test('finds a reviewed answer by the provider’s field label during handoff without another API call', async () => {
+  const request = jest.mocked(requestProductApi);
+  request.mockResolvedValue({ id: 'attempt', state: 'needs_review', version: 9, reviewingOnProvider: true,
+    review: ['Education', 'Experience', 'Skills', 'Projects', 'Email', 'Motivation'].map(label => ({
+      label, providerLabel: label === 'Motivation' ? 'Why this fellowship?' : label, value: label + ' answer',
+    })) });
+  const screen = render(<AutoApplyAttempt />);
+  const search = await screen.findByLabelText('Find a provider question');
+  fireEvent.changeText(search, 'fellowship');
+  expect(screen.getByText('Motivation answer')).toBeTruthy();
+  expect(screen.queryByText('Education answer')).toBeNull();
+  fireEvent.changeText(search, 'missing');
+  expect(screen.getByText('No matching questions.')).toBeTruthy();
+  fireEvent.press(screen.getByRole('button', { name: 'Clear search' }));
+  expect(screen.getByText('Education answer')).toBeTruthy();
+  expect(request).toHaveBeenCalledTimes(1);
 });
 
 test('preserves the draft and keeps submission on the provider site when the learner opts in', async () => {

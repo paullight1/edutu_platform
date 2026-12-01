@@ -24,7 +24,7 @@ type SelectionMode = 'multiple_required' | 'multiple_optional';
 
 type ReviewField = { label: string; generatedByAi?: true; providerLabel?: string; providerPage?: { number: number; total: number }; value: string; maxLength?: number; optional?: boolean; choices?: string[]; selectionMode?: SelectionMode; validationHint?: string; attachment?: { type: 'pdf'; sourceName?: string; uploadId?: string } };
 type PreviousAnswers = { version: number; answers: { label: string; value: string }[] };
-type Attempt = AutoApplyProgress & { waitingForProvider?: boolean; allowanceRestored?: boolean; hasPreviousAnswers?: boolean; question?: string; answerMaxLength?: number; answerHint?: string; savePhoneOffered?: boolean; statementRequested?: boolean; statementRetryAvailable?: boolean; choices?: string[]; selectionMode?: SelectionMode; attachmentRequired?: boolean; attachmentBytesRemaining?: number; canResetDocuments?: boolean; cvRequested?: boolean; handoffRequired?: boolean; handoffUrl?: string; exactHandoff?: boolean; opportunityId?: string; canPreviewCv?: boolean; canSubmit?: boolean; submissionUnavailable?: boolean; canCancel?: boolean; canPause?: boolean; canResume?: boolean; canCheckReceipt?: boolean; canStartManualSubmission?: boolean; reviewingOnProvider?: boolean; canRecordManualSubmission?: boolean; manuallySubmitted?: boolean; canRetry?: boolean; receipt?: string; destinationHost?: string; failureReason?: string; listingClosed?: boolean; applicantOnly?: boolean; review?: ReviewField[] };
+type Attempt = AutoApplyProgress & { waitingForProvider?: boolean; retryAfterSeconds?: number | null; allowanceRestored?: boolean; hasPreviousAnswers?: boolean; question?: string; answerMaxLength?: number; answerHint?: string; savePhoneOffered?: boolean; statementRequested?: boolean; statementRetryAvailable?: boolean; choices?: string[]; selectionMode?: SelectionMode; attachmentRequired?: boolean; attachmentBytesRemaining?: number; canResetDocuments?: boolean; cvRequested?: boolean; handoffRequired?: boolean; handoffUrl?: string; exactHandoff?: boolean; opportunityId?: string; canPreviewCv?: boolean; canSubmit?: boolean; submissionUnavailable?: boolean; canCancel?: boolean; canPause?: boolean; canResume?: boolean; canCheckReceipt?: boolean; canStartManualSubmission?: boolean; reviewingOnProvider?: boolean; canRecordManualSubmission?: boolean; manuallySubmitted?: boolean; canRetry?: boolean; receipt?: string; destinationHost?: string; failureReason?: string; listingClosed?: boolean; applicantOnly?: boolean; review?: ReviewField[] };
 type SavedCv = { id: string; name: string };
 type AttemptControl = 'cancel' | 'retry' | 'reset_documents' | 'pause' | 'resume';
 type ProviderVisit = { version: number; departed: boolean };
@@ -176,6 +176,7 @@ function AttemptScreen({ id, notice, owner }: { id?: string; notice?: string; ow
   const [draft, setDraft] = useState<{ version: number; answer: string; restored?: boolean }>({ version: 0, answer: '' });
   const draftTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pendingDraft = useRef<{ version: number; answer: string } | null>(null);
+  const [questionSearch, setQuestionSearch] = useState('');
   const [reviewEdit, setReviewEdit] = useState<{ version: number; fields: ReviewField[] } | null>(null);
   const [openReviewField, setOpenReviewField] = useState<number | null>(null);
   const [error, setError] = useState('');
@@ -266,6 +267,8 @@ function AttemptScreen({ id, notice, owner }: { id?: string; notice?: string; ow
     let refreshing = false;
     let refreshPending = false;
     let last: Attempt | undefined;
+    let unchangedChecks = 0;
+    let failedChecks = 0;
     function stopTimer() {
       if (timer) clearTimeout(timer);
       timer = undefined;
@@ -281,7 +284,13 @@ function AttemptScreen({ id, notice, owner }: { id?: string; notice?: string; ow
       refreshing = true;
       refreshPending = false;
       const fresh = await refresh(abort.signal);
-      last = fresh ?? last;
+      if (fresh) {
+        failedChecks = 0;
+        unchangedChecks = last?.version === fresh.version && last.state === fresh.state ? unchangedChecks + 1 : 0;
+        last = fresh;
+      } else {
+        failedChecks++;
+      }
       const visit = providerVisit.current;
       if (visit?.departed && fresh && !abort.signal.aborted && AppState.currentState === 'active') {
         providerVisit.current = null;
@@ -300,8 +309,13 @@ function AttemptScreen({ id, notice, owner }: { id?: string; notice?: string; ow
         return;
       }
       if (!abort.signal.aborted && AppState.currentState === 'active' &&
-          (!last || progressingStates.has(last.state))) {
-        timer = setTimeout(() => void check(), 8_000);
+          (!fresh || progressingStates.has(fresh.state))) {
+        // A push or foreground event still interrupts this timer immediately.
+        const retryWindow = fresh?.waitingForProvider ? fresh.retryAfterSeconds : null;
+        const delay = !fresh ? Math.min(60, 8 * 2 ** Math.min(failedChecks - 1, 3))
+          : retryWindow && retryWindow > 0 ? Math.min(60, Math.max(8, retryWindow))
+          : Math.min(30, 8 * (1 + unchangedChecks));
+        timer = setTimeout(() => void check(), delay * 1000);
       }
     }
     void check();
@@ -404,9 +418,13 @@ function AttemptScreen({ id, notice, owner }: { id?: string; notice?: string; ow
   const reviewFields = (reviewEdit?.fields ?? (attempt?.state === 'needs_review' ? attempt.review : undefined))
     ?.map((field, index) => ({ field, index }));
   const corrections = reviewFields?.filter(({ field }) => field.validationHint);
+  const searchHandoff = attempt?.reviewingOnProvider && !reviewEdit && replacementIndex === null &&
+    !reviewNeedsCorrection && (reviewFields?.length ?? 0) >= 6;
+  const query = searchHandoff ? questionSearch.trim().toLocaleLowerCase() : '';
   const displayedReview = correcting ? corrections : reviewNeedsCorrection && !reviewChanged
     ? [...(corrections ?? []), ...(reviewFields ?? []).filter(({ field }) => !field.validationHint)]
-    : reviewFields;
+    : query ? reviewFields?.filter(({ field }) => [field.label, field.providerLabel].some(label =>
+      label?.toLocaleLowerCase().includes(query))) : reviewFields;
   const reviewAttachments = attempt?.state === 'needs_review'
     ? (attempt.review ?? []).filter(field => field.attachment?.type === 'pdf')
     : [];
@@ -669,6 +687,7 @@ function AttemptScreen({ id, notice, owner }: { id?: string; notice?: string; ow
       });
       if (next?.id !== attempt.id || next.state !== 'needs_review' || next.reviewingOnProvider !== enabled) throw new Error();
       setAttempt(current => current?.id === next.id && current.version > next.version ? current : next);
+      setQuestionSearch('');
       if (enabled) await openProvider(next);
     } catch {
       await refresh();
@@ -1008,12 +1027,8 @@ function AttemptScreen({ id, notice, owner }: { id?: string; notice?: string; ow
         <Text accessibilityLiveRegion="polite" style={{ color: colors.textSecondary }}>
           The provider handoff is temporarily unavailable. Your review is saved. Refresh the status to try again.
         </Text>}
-      {attempt?.state === 'failed' && attempt.failureReason === 'mapping_changed' && !attempt.listingClosed && !attempt.applicantOnly && <>
-        <Text style={{ color: colors.foreground }}>The provider form changed. You can try preparing it again or finish the application on the provider’s website.</Text>
-        {attempt.handoffUrl && <Pressable accessibilityRole="link" onPress={() => void openProvider()}>
-          <Text style={{ color: colors.accent, paddingVertical: 8 }}>Open provider site</Text>
-        </Pressable>}
-      </>}
+      {attempt?.state === 'failed' && attempt.failureReason === 'mapping_changed' && !attempt.listingClosed && !attempt.applicantOnly &&
+        <Text style={{ color: colors.foreground }}>The provider form changed. You can try preparing it again or finish the application on the provider’s website.</Text>}
       {attempt?.state === 'failed' && attempt.failureReason === 'provider_busy' &&
         <Text style={{ color: colors.foreground }}>
           Auto Apply stayed busy after several tries.{!attempt.allowanceRestored && ' You can retry without using another monthly attempt.'}
@@ -1022,6 +1037,10 @@ function AttemptScreen({ id, notice, owner }: { id?: string; notice?: string; ow
         <Text style={{ color: colors.foreground }}>
           Edutu couldn’t load the provider form after several tries.{!attempt.allowanceRestored && ' You can retry without using another monthly attempt.'}
         </Text>}
+      {attempt?.state === 'failed' && attempt.handoffUrl && !attempt.listingClosed && !attempt.applicantOnly &&
+        <AnimatedPressable accessibilityRole="link" focusColor={colors.accent} onPress={() => void openProvider()} style={styles.utilityAction}>
+          <Text style={[styles.controlText, { color: colors.accent }]}>Open provider site</Text>
+        </AnimatedPressable>}
       {attempt?.state === 'failed' && attempt.allowanceRestored &&
         <Text accessibilityLiveRegion="polite" style={{ color: colors.textSecondary }}>
           Edutu restored this run to your monthly allowance. Retrying uses one available run and keeps this application.
@@ -1063,6 +1082,11 @@ function AttemptScreen({ id, notice, owner }: { id?: string; notice?: string; ow
           ) : <ActivityIndicator accessibilityLabel="Loading previous draft answers" />}
         </View>}
       </View>}
+      {searchHandoff && <SearchField placeholder="Find a provider question" value={questionSearch}
+        onChangeText={setQuestionSearch} onClear={questionSearch ? () => setQuestionSearch('') : undefined} />}
+      {query && !displayedReview?.length ? <Text accessibilityLiveRegion="polite" style={{ color: colors.textSecondary }}>
+        No matching questions.
+      </Text> : null}
       {replacementIndex === null && displayedReview?.map(({ field, index }, position) => {
         const page = field.providerPage;
         const pageLabel = page ? `Provider page ${page.number} of ${page.total}` : undefined;
