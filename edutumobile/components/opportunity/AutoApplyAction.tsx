@@ -228,6 +228,9 @@ export function AutoApplyAction({ opportunityId, opportunityTitle, userId, getTo
   if (!data?.available && !data?.attempt) return null;
   const startDisabled = pending || (choosingCv && !data.attempt);
   return <View style={{ borderRadius: 12, padding: 14, gap: 6, backgroundColor: colors.card }}>
+    {!data.attempt && <Text style={{ color: colors.textSecondary }}>
+      Edutu drafts your answers and CV from your saved details, then opens the provider in a separate browser page. Review the draft, copy answers, attach your CV and submit there yourself.
+    </Text>}
     {(!exhausted || data.attempt) && <Pressable accessibilityRole="button" disabled={startDisabled}
       accessibilityState={{ busy: pending, disabled: startDisabled }}
       style={[styles.start, { backgroundColor: colors.background, borderColor: startDisabled ? colors.border : colors.accent }]}

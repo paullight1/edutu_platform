@@ -281,16 +281,26 @@ test('keeps the answer draft available when the status still shows the same ques
   expect(screen.getByRole('button', { name: 'Send answer and continue' })).toBeEnabled();
 });
 
-test('shows the receipt when the approval response is lost after submission', async () => {
+test('opens the provider handoff instead of submitting from Edutu', async () => {
   const request = jest.mocked(requestProductApi);
-  request.mockResolvedValueOnce({ id: 'attempt', state: 'needs_review', version: 8, canSubmit: true })
-    .mockRejectedValueOnce(new Error('Timed out'))
-    .mockResolvedValueOnce({ id: 'attempt', state: 'submitted', version: 10, receipt: 'PROVIDER-2' });
-  const screen = render(<AutoApplyAttempt />);
-  fireEvent.press(await screen.findByRole('button', { name: 'Approve and submit with Edutu' }));
-  expect(await screen.findByText('Provider receipt PROVIDER-2')).toBeTruthy();
-  expect(screen.queryByText(/could not confirm approval/i)).toBeNull();
-  expect(request.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
+  const handoffUrl = 'https://provider.example/apply';
+  request.mockResolvedValueOnce({ id: 'attempt', state: 'needs_review', version: 8,
+    canSubmit: true, canStartManualSubmission: true, handoffUrl })
+    .mockResolvedValueOnce({ id: 'attempt', state: 'needs_review', version: 9,
+      canSubmit: false, canStartManualSubmission: false, reviewingOnProvider: true, handoffUrl });
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+  try {
+    const screen = render(<AutoApplyAttempt />);
+    fireEvent.press(await screen.findByRole('button', { name: 'Open provider site to submit' }));
+    expect(await screen.findByText('Complete submission on the provider site')).toBeTruthy();
+    expect(open).toHaveBeenCalledWith(handoffUrl);
+    expect(request).toHaveBeenNthCalledWith(2, '/me/auto-apply/attempts/attempt/manual-review', {
+      method: 'POST', body: JSON.stringify({ version: 8, enabled: true }),
+    });
+    expect(request.mock.calls.some(([path]) => path.endsWith('/approve'))).toBe(false);
+  } finally {
+    open.mockRestore();
+  }
 });
 
 test('reloads the current question when another notification reaches an open attempt', async () => {
@@ -436,7 +446,7 @@ test('keeps two document questions on the same attempt and shows both files for 
   ]);
 });
 
-test('replaces one reviewed PDF and returns to the updated review before approval', async () => {
+test('replaces one reviewed PDF and returns to the updated review before provider handoff', async () => {
   const request = jest.mocked(requestProductApi);
   const path = '/me/auto-apply/attempts/attempt';
   const review = { id: 'attempt', state: 'needs_review', version: 7, canSubmit: true, review: [
@@ -452,12 +462,12 @@ test('replaces one reviewed PDF and returns to the updated review before approva
     ] });
   const screen = render(<AutoApplyAttempt />);
   fireEvent.press(await screen.findByRole('button', { name: 'Replace PDF for Transcript' }));
-  expect(screen.queryByRole('button', { name: 'Approve and submit with Edutu' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Open provider site to submit' })).toBeNull();
   fireEvent.press(await screen.findByRole('button', { name: 'updated.pdf' }));
   expect(await screen.findByRole('link', { name: 'updated.pdf' })).toBeTruthy();
   expect(screen.getByRole('link', { name: 'letter.pdf' })).toBeTruthy();
   expect(screen.getByText('My revised statement')).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Approve and submit with Edutu' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Open provider site to submit' })).toBeTruthy();
   expect(request.mock.calls.filter(([, options]) => options?.method === 'POST')).toEqual([
     [path + '/attachment', { method: 'POST', body: JSON.stringify({ uploadId: 'new', version: 7, fieldIndex: 1 }) },
       undefined, 12_000, { throwOnError: true }],
@@ -608,7 +618,7 @@ test('keeps receipt checks available after an opportunity closes', async () => {
   const screen = render(<AutoApplyAttempt />);
   expect(await screen.findByText('Check for a receipt')).toBeTruthy();
   expect(screen.queryByText('Retry preparation')).toBeNull();
-  expect(screen.queryByText('Approve and submit with Edutu')).toBeNull();
+  expect(screen.queryByText('Open provider site to submit')).toBeNull();
 });
 
 test('shows closure and hides a pending question when the deadline has passed', async () => {
@@ -646,7 +656,7 @@ test.each([false, true])('saves a phone to the profile only with explicit consen
   expect(Boolean(screen.queryByText('Phone number saved to your application profile.'))).toBe(remember);
 });
 
-test('shows the provider format on the exact question and blocks approval of a flagged review', async () => {
+test('shows the provider format on the exact question and blocks handoff of a flagged review', async () => {
   const request = jest.mocked(requestProductApi);
   const hint = 'Enter + followed by 11 digits, without spaces.';
   request.mockResolvedValueOnce({ id: 'attempt', state: 'needs_input', version: 3,
@@ -661,10 +671,10 @@ test('shows the provider format on the exact question and blocks approval of a f
   fireEvent.press(await screen.findByRole('button', { name: 'Edit highlighted answers' }));
   expect(screen.getByLabelText('Phone number')).toBeTruthy();
   expect(screen.getByText(hint)).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Approve and submit with Edutu' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Open provider site to submit' })).toBeNull();
 });
 
-test('puts a flagged provider answer first, saves it in provider order, and reloads approval', async () => {
+test('puts a flagged provider answer first, saves it in provider order, and reloads the handoff', async () => {
   const request = jest.mocked(requestProductApi);
   const fields = [
     { label: 'Applicant', value: 'Test Learner' },
@@ -681,7 +691,7 @@ test('puts a flagged provider answer first, saves it in provider order, and relo
   expect(screen.queryByLabelText('Applicant')).toBeNull();
   fireEvent.changeText(screen.getByLabelText('Phone number'), '+12025550100');
   fireEvent.press(screen.getByRole('button', { name: 'Save corrections' }));
-  expect(await screen.findByRole('button', { name: 'Approve and submit with Edutu' })).toBeTruthy();
+  expect(await screen.findByRole('button', { name: 'Open provider site to submit' })).toBeTruthy();
   expect(screen.getByText('Test Learner')).toBeTruthy();
   expect(screen.queryByText('Use an international format.')).toBeNull();
   expect(request).toHaveBeenNthCalledWith(2, '/me/auto-apply/attempts/attempt/review', {
@@ -743,30 +753,44 @@ test('shows AI provenance only on a generated statement', async () => {
   expect(screen.getByText('Started from learner facts')).toBeTruthy();
 });
 
-test('only sends approval after a learner presses submit on the displayed review', async () => {
+test('opens the provider site only after the learner reviews the displayed draft', async () => {
   const request = jest.mocked(requestProductApi);
+  const handoffUrl = 'https://provider.example/apply';
   request.mockResolvedValueOnce({
-    id: 'attempt', state: 'needs_review', version: 8, canSubmit: true, destinationHost: 'provider.example',
+    id: 'attempt', state: 'needs_review', version: 8, canSubmit: true, canStartManualSubmission: true,
+    destinationHost: 'provider.example', handoffUrl,
     review: [{ label: 'Field of study', value: 'Engineering', providerLabel: 'Current degree subject' }, {
       label: 'CV', value: 'Example research background', attachment: { type: 'pdf', sourceName: 'Academic CV' },
     }],
-  }).mockResolvedValueOnce({ id: 'attempt' })
-    .mockResolvedValueOnce({ id: 'attempt', state: 'submitting', version: 9 });
-  const screen = render(<AutoApplyAttempt />);
-  expect(await screen.findByText('Engineering')).toBeTruthy();
-  expect(screen.getByText('On the provider form: Current degree subject')).toBeTruthy();
-  expect(screen.getByText('Application destination provider.example')).toBeTruthy();
-  expect(screen.getByText('Destination · provider.example')).toBeTruthy();
-  expect(screen.getByText('Generated CV PDF · based on Academic CV')).toBeTruthy();
-  expect(screen.getByText('Edutu will send these reviewed answers and files only after you approve.')).toBeTruthy();
-  expect(screen.getByText('PDF attachment based on Academic CV')).toBeTruthy();
-  expect(screen.getByText('Example research background')).toBeTruthy();
-  expect(request).toHaveBeenCalledTimes(1);
-  fireEvent.press(screen.getByText('Approve and submit with Edutu'));
-  expect(await screen.findByText('Submitting')).toBeTruthy();
-  expect(request).toHaveBeenNthCalledWith(2, '/me/auto-apply/attempts/attempt/approve', {
-    method: 'POST', body: JSON.stringify({ version: 8 }),
+  }).mockResolvedValueOnce({
+    id: 'attempt', state: 'needs_review', version: 9, canSubmit: false, canStartManualSubmission: false,
+    reviewingOnProvider: true, destinationHost: 'provider.example', handoffUrl,
+    review: [{ label: 'Field of study', value: 'Engineering', providerLabel: 'Current degree subject' }, {
+      label: 'CV', value: 'Example research background', attachment: { type: 'pdf', sourceName: 'Academic CV' },
+    }],
   });
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+  try {
+    const screen = render(<AutoApplyAttempt />);
+    expect(await screen.findByText('Engineering')).toBeTruthy();
+    expect(screen.getByText('On the provider form: Current degree subject')).toBeTruthy();
+    expect(screen.getByText('Application destination provider.example')).toBeTruthy();
+    expect(screen.getByText('Destination · provider.example')).toBeTruthy();
+    expect(screen.getByText('Generated CV PDF · based on Academic CV')).toBeTruthy();
+    expect(screen.getByText('Review every answer, then open the provider site. Copy your answers and attach your CV there before submitting yourself. Edutu will not submit for you.')).toBeTruthy();
+    expect(screen.getByText('PDF attachment based on Academic CV')).toBeTruthy();
+    expect(screen.getByText('Example research background')).toBeTruthy();
+    expect(request).toHaveBeenCalledTimes(1);
+    fireEvent.press(screen.getByRole('button', { name: 'Open provider site to submit' }));
+    expect(await screen.findByText('Complete submission on the provider site')).toBeTruthy();
+    expect(open).toHaveBeenCalledWith(handoffUrl);
+    expect(request).toHaveBeenNthCalledWith(2, '/me/auto-apply/attempts/attempt/manual-review', {
+      method: 'POST', body: JSON.stringify({ version: 8, enabled: true }),
+    });
+    expect(request.mock.calls.some(([path]) => path.endsWith('/approve'))).toBe(false);
+  } finally {
+    open.mockRestore();
+  }
 });
 
 test('keeps the review available until submission returns', async () => {
@@ -776,11 +800,11 @@ test('keeps the review available until submission returns', async () => {
   request.mockResolvedValueOnce({ ...review, canSubmit: false, submissionUnavailable: true })
     .mockResolvedValueOnce({ ...review, canSubmit: true });
   const screen = render(<AutoApplyAttempt />);
-  expect(await screen.findByText(/Submission is temporarily unavailable/)).toBeTruthy();
+  expect(await screen.findByText(/provider handoff is temporarily unavailable/i)).toBeTruthy();
   expect(screen.getByText('Engineering')).toBeTruthy();
-  expect(screen.queryByText('Approve and submit with Edutu')).toBeNull();
+  expect(screen.queryByText('Open provider site to submit')).toBeNull();
   fireEvent.press(screen.getByText('Refresh status'));
-  expect(await screen.findByText('Approve and submit with Edutu')).toBeTruthy();
+  expect(await screen.findByText('Open provider site to submit')).toBeTruthy();
   expect(request.mock.calls.every(([, options]) => options?.method !== 'POST')).toBe(true);
 });
 
@@ -838,34 +862,44 @@ test('edits a provider choice through the review picker and saves it', async () 
   fireEvent.press(screen.getByRole('radio', { name: 'No' }));
   expect(screen.queryByRole('radio', { name: 'No' })).toBeNull();
   fireEvent.press(screen.getByText('Save changes'));
-  expect(await screen.findByText('Approve and submit with Edutu')).toBeTruthy();
+  expect(await screen.findByText('Open provider site to submit')).toBeTruthy();
   expect(screen.getByText('No')).toBeTruthy();
   expect(request).toHaveBeenNthCalledWith(2, '/me/auto-apply/attempts/attempt/review', {
     method: 'PUT', body: JSON.stringify({ version: 5, values: ['No'] }),
   });
 });
 
-test('saves edited text and approves only the new draft version', async () => {
+test('saves edited text before opening the provider site', async () => {
   const request = jest.mocked(requestProductApi);
+  const handoffUrl = 'https://provider.example/apply';
   const review = [{ label: 'Statement of purpose', value: 'The first draft.' }];
-  request.mockResolvedValueOnce({ id: 'attempt', state: 'needs_review', version: 8, review, canSubmit: true })
-    .mockResolvedValueOnce({ id: 'attempt', version: 9, review: [{ ...review[0], value: 'My corrected statement.' }] })
-    .mockResolvedValueOnce({ id: 'attempt' })
-    .mockResolvedValueOnce({ id: 'attempt', state: 'submitting', version: 10 });
-  const screen = render(<AutoApplyAttempt />);
-  fireEvent.press(await screen.findByText('Edit application draft'));
-  expect(screen.queryByText('Approve and submit with Edutu')).toBeNull();
-  fireEvent.changeText(screen.getByLabelText('Statement of purpose'), 'My corrected statement.');
-  fireEvent.press(screen.getByText('Save changes'));
-  expect(await screen.findByText('My corrected statement.')).toBeTruthy();
-  fireEvent.press(screen.getByText('Approve and submit with Edutu'));
-  expect(await screen.findByText('Submitting')).toBeTruthy();
-  expect(request).toHaveBeenNthCalledWith(2, '/me/auto-apply/attempts/attempt/review', {
-    method: 'PUT', body: JSON.stringify({ version: 8, values: ['My corrected statement.'] }),
-  });
-  expect(request).toHaveBeenNthCalledWith(3, '/me/auto-apply/attempts/attempt/approve', {
-    method: 'POST', body: JSON.stringify({ version: 9 }),
-  });
+  request.mockResolvedValueOnce({ id: 'attempt', state: 'needs_review', version: 8, review, canSubmit: true,
+    canStartManualSubmission: true, handoffUrl })
+    .mockResolvedValueOnce({ id: 'attempt', version: 9, review: [{ ...review[0], value: 'My corrected statement.' }],
+      canSubmit: true, canStartManualSubmission: true, handoffUrl })
+    .mockResolvedValueOnce({ id: 'attempt', state: 'needs_review', version: 10, reviewingOnProvider: true,
+      canSubmit: false, canStartManualSubmission: false, handoffUrl });
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+  try {
+    const screen = render(<AutoApplyAttempt />);
+    fireEvent.press(await screen.findByText('Edit application draft'));
+    expect(screen.queryByText('Open provider site to submit')).toBeNull();
+    fireEvent.changeText(screen.getByLabelText('Statement of purpose'), 'My corrected statement.');
+    fireEvent.press(screen.getByText('Save changes'));
+    expect(await screen.findByText('My corrected statement.')).toBeTruthy();
+    fireEvent.press(screen.getByText('Open provider site to submit'));
+    expect(await screen.findByText('Complete submission on the provider site')).toBeTruthy();
+    expect(open).toHaveBeenCalledWith(handoffUrl);
+    expect(request).toHaveBeenNthCalledWith(2, '/me/auto-apply/attempts/attempt/review', {
+      method: 'PUT', body: JSON.stringify({ version: 8, values: ['My corrected statement.'] }),
+    });
+    expect(request).toHaveBeenNthCalledWith(3, '/me/auto-apply/attempts/attempt/manual-review', {
+      method: 'POST', body: JSON.stringify({ version: 9, enabled: true }),
+    });
+    expect(request.mock.calls.some(([path]) => path.endsWith('/approve'))).toBe(false);
+  } finally {
+    open.mockRestore();
+  }
 });
 
 test('recovers a saved review when the response is lost', async () => {
@@ -882,7 +916,7 @@ test('recovers a saved review when the response is lost', async () => {
   fireEvent.changeText(screen.getByLabelText('Statement of purpose'), '  Updated statement  ');
   fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
   expect(await screen.findByText('Updated statement')).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Approve and submit with Edutu' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Open provider site to submit' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
   expect(request.mock.calls.filter(([, options]) => options?.method === 'PUT')).toHaveLength(1);
 });
@@ -950,7 +984,7 @@ test('saves an optional answer as blank while preserving required answers', asyn
   fireEvent.changeText(screen.getByLabelText('Applicant name'), 'Example Learner');
   fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
   expect(await screen.findByText('Left blank')).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Approve and submit with Edutu' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Open provider site to submit' })).toBeTruthy();
   expect(request).toHaveBeenNthCalledWith(2, '/me/auto-apply/attempts/attempt/review', {
     method: 'PUT', body: JSON.stringify({ version: 2, values: ['Example Learner', ''] }),
   });
@@ -964,13 +998,13 @@ test('asks the learner to shorten an overlong answer before saving or approving'
     .mockResolvedValueOnce({ id: 'attempt', version: 3, review: [{ ...review[0], value: 'Yes' }] });
   const screen = render(<AutoApplyAttempt />);
   expect(await screen.findByText('Shorten this answer to 3 characters. 4 entered.')).toBeTruthy();
-  expect(screen.queryByText('Approve and submit with Edutu')).toBeNull();
+  expect(screen.queryByText('Open provider site to submit')).toBeNull();
   fireEvent.press(screen.getByText('Edit application draft'));
   expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
   fireEvent.changeText(screen.getByLabelText('Short answer'), 'Yes');
   fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
   expect(await screen.findByText('3 of 3 characters used')).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Approve and submit with Edutu' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Open provider site to submit' })).toBeTruthy();
   expect(request.mock.calls[1]?.[0]).toBe('/me/auto-apply/attempts/attempt/review');
 });
 
@@ -983,7 +1017,7 @@ test('checks for a receipt and displays a recovered confirmation', async () => {
   expect(await screen.findByText('Provider receipt RECOVERED-1')).toBeTruthy();
   expect(request).toHaveBeenNthCalledWith(2, '/me/auto-apply/attempts/attempt/check-receipt',
     { method: 'POST' }, undefined, 12000);
-  expect(screen.queryByText('Approve and submit with Edutu')).toBeNull();
+  expect(screen.queryByText('Open provider site to submit')).toBeNull();
 });
 
 test('opens the provider for an unconfirmed submission without offering another submit', async () => {
@@ -1001,7 +1035,7 @@ test('opens the provider for an unconfirmed submission without offering another 
     expect(open).toHaveBeenCalledWith(handoffUrl);
     expect(await screen.findByText('Could not open the provider site. Check your email for a confirmation.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Check for a receipt' })).toBeTruthy();
-    expect(screen.queryByText('Approve and submit with Edutu')).toBeNull();
+    expect(screen.queryByText('Open provider site to submit')).toBeNull();
     expect(screen.queryByText('Retry preparation')).toBeNull();
     expect(request).toHaveBeenCalledTimes(1);
   } finally {
@@ -1034,7 +1068,7 @@ test('records an application submitted on the provider site only after learner c
   }
 });
 
-test('preserves the draft and disables Edutu approval when the learner opts into provider-site submission', async () => {
+test('preserves the draft and keeps submission on the provider site when the learner opts in', async () => {
   const request = jest.mocked(requestProductApi);
   const review = {
     id: 'attempt', state: 'needs_review', version: 8, canSubmit: true, canStartManualSubmission: true,
@@ -1048,16 +1082,16 @@ test('preserves the draft and disables Edutu approval when the learner opts into
   const browser = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
   try {
     const screen = render(<AutoApplyAttempt />);
-    fireEvent.press(await screen.findByRole('button', { name: 'Submit on the provider site' }));
-    expect(await screen.findByText('Submitting on the provider site')).toBeTruthy();
+    fireEvent.press(await screen.findByRole('button', { name: 'Open provider site to submit' }));
+    expect(await screen.findByText('Complete submission on the provider site')).toBeTruthy();
     expect(browser).toHaveBeenCalledWith(review.handoffUrl);
     expect(screen.getByText('Reviewed project')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Approve and submit with Edutu' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open provider site to submit' })).toBeNull();
     expect(screen.getByRole('button', { name: 'I submitted on the provider site' })).toBeTruthy();
     fireEvent.press(screen.getByRole('button', { name: 'Switch back to Edutu' }));
     expect(request).toHaveBeenCalledTimes(2);
     await act(async () => alert.mock.lastCall?.[2]?.find(button => button.text === 'Switch back')?.onPress?.());
-    expect(await screen.findByRole('button', { name: 'Approve and submit with Edutu' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Open provider site to submit' })).toBeTruthy();
     expect(request.mock.calls.slice(1).map(([path, options]) => [path, JSON.parse(String(options?.body))]))
       .toEqual([
         ['/me/auto-apply/attempts/attempt/manual-review', { version: 8, enabled: true }],
@@ -1190,7 +1224,7 @@ test('requires an explicit provider recheck after the learner returns from the b
     expect(await screen.findByText('You’re back from the provider. Tap Recheck provider form when you’re ready.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Recheck provider form' })).toBeTruthy();
     fireEvent.press(screen.getByRole('button', { name: 'Recheck provider form' }));
-    expect(await screen.findByRole('button', { name: 'Approve and submit with Edutu' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Open provider site to submit' })).toBeTruthy();
     expect(request).toHaveBeenNthCalledWith(3, '/me/auto-apply/attempts/attempt/control', {
       method: 'POST', body: JSON.stringify({ action: 'retry', version: 3 }),
     });
@@ -1217,7 +1251,7 @@ test('opens the current provider link after a form change before submission', as
     fireEvent.press(await screen.findByRole('link', { name: 'Open provider site' }));
     expect(open).toHaveBeenCalledWith(handoffUrl);
     expect(screen.getByText('Retry preparation')).toBeTruthy();
-    expect(screen.queryByText('Approve and submit with Edutu')).toBeNull();
+    expect(screen.queryByText('Open provider site to submit')).toBeNull();
   } finally {
     open.mockRestore();
   }

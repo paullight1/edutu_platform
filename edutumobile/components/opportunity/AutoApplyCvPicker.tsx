@@ -70,7 +70,7 @@ export function AutoApplyCvPicker({ userId, opportunityId, getToken, onClose, st
   return <View style={{ gap: 6 }}>
     <Text accessibilityRole="header" style={{ color: colors.foreground, fontWeight: '700' }}>CV for this application</Text>
     {!!cvs?.length && <Text style={{ color: colors.textSecondary }}>
-      {startAfterSelection ? 'Select a CV to start Auto Apply.' : 'Edutu includes your CV when the provider asks for one.'}
+      {startAfterSelection ? 'Select a CV to start Auto Apply.' : 'Edutu prepares a CV for your review. You may need to attach it on the provider site.'}
     </Text>}
     {!cvs && !message && <ActivityIndicator accessibilityLabel="Loading saved CVs" />}
     {!cvs && message && <Text accessibilityRole="button" onPress={() => setReload(value => value + 1)} style={link}>Reload saved CVs</Text>}

@@ -436,7 +436,7 @@ function AttemptScreen({ id, notice, owner }: { id?: string; notice?: string; ow
     return true;
   }
 
-  async function advanceAttempt(action: 'answer' | 'approve' | 'retry-statement', current: Attempt, payload: { version: number; answer?: string; rememberPhone?: true }) {
+  async function advanceAttempt(action: 'answer' | 'retry-statement', current: Attempt, payload: { version: number; answer?: string; rememberPhone?: true }) {
     if (advancing.current) return;
     advancing.current = true;
     flushDraft();
@@ -458,8 +458,7 @@ function AttemptScreen({ id, notice, owner }: { id?: string; notice?: string; ow
       if (await recoverAttemptChange(current)) return;
       setError(action === 'answer'
         ? 'Could not confirm the answer was saved. Your draft is still here.'
-        : action === 'retry-statement' ? 'Could not start another draft. Refresh, or write your own statement.'
-          : 'Could not confirm approval. Refresh the attempt before trying again.');
+        : 'Could not start another draft. Refresh, or write your own statement.');
     } finally {
       advancing.current = false;
       setSending(false);
@@ -660,7 +659,7 @@ function AttemptScreen({ id, notice, owner }: { id?: string; notice?: string; ow
 
   async function changeManualReview(enabled: boolean) {
     if (!attempt || sending || advancing.current ||
-        !(enabled ? attempt.canStartManualSubmission : attempt.reviewingOnProvider)) return;
+        !(enabled ? (attempt.canStartManualSubmission || attempt.canSubmit) : attempt.reviewingOnProvider)) return;
     advancing.current = true;
     setSending(true);
     setError('');
@@ -784,11 +783,6 @@ function AttemptScreen({ id, notice, owner }: { id?: string; notice?: string; ow
     ]);
   }
 
-  function approve() {
-    if (!attempt?.canSubmit || sending || reviewEdit || reviewOverLimit) return;
-    return advanceAttempt('approve', attempt, { version: attempt.version });
-  }
-
   const hasProviderPages = attempt?.state === 'needs_review' && Boolean(attempt.review?.[0]?.providerPage);
   const editDraftAction = replacementIndex === null && attempt?.state === 'needs_review' &&
     !!attempt.review?.length && !reviewEdit && !reviewNeedsCorrection && (
@@ -816,7 +810,7 @@ function AttemptScreen({ id, notice, owner }: { id?: string; notice?: string; ow
     <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets
       contentContainerStyle={styles.content}>
       {attempt ? <AttemptProgress attempt={attempt} stale={statusUnavailable} busy={sending} onControl={changeAttempt}
-        status={attempt.manuallySubmitted ? 'Submission recorded' : attempt.reviewingOnProvider ? 'Submitting on the provider site'
+        status={attempt.manuallySubmitted ? 'Submission recorded' : attempt.reviewingOnProvider ? 'Complete submission on the provider site'
           : reviewNeedsCorrection ? 'Correction needed' : attempt.waitingForProvider &&
           (attempt.state === 'queued' || attempt.state === 'running') ? 'Waiting to retry the provider' : autoApplyStatus[attempt.state]} />
         : !statusUnavailable && <ActivityIndicator accessibilityLabel="Loading application status" />}
@@ -951,8 +945,9 @@ function AttemptScreen({ id, notice, owner }: { id?: string; notice?: string; ow
           You’re back from the provider. Tap Recheck provider form when you’re ready.
         </Text>}
         <Text style={{ color: colors.textSecondary }}>
-          {!attempt.canRetry ? 'After you finish, return to Edutu to check your application status.'
-            : 'After you finish, return to Edutu and tap Recheck provider form. You’ll review the form before submitting.'}
+          {!attempt.canRetry
+            ? 'The provider opens in a separate browser page. You may need to copy your answers and attach your CV there, then return to Edutu to check your application status.'
+            : 'The provider opens in a separate browser page. Copy your answers and attach your CV there, then return to Edutu and tap Recheck provider form. You’ll review the form before submitting.'}
         </Text>
         {attempt.handoffUrl && <Pressable accessibilityRole="link" onPress={() => void openProvider()}
           style={{ minHeight: 48, justifyContent: 'center', alignItems: 'center', padding: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.accent }}>
@@ -968,9 +963,12 @@ function AttemptScreen({ id, notice, owner }: { id?: string; notice?: string; ow
       {attempt?.state === 'needs_review' && <View accessibilityRole="summary" style={{ gap: 8, borderWidth: 1,
         borderColor: colors.border, borderRadius: 12, padding: 14 }}>
         <Text style={{ color: colors.foreground, fontWeight: '500' }}>
-          {attempt.reviewingOnProvider ? 'Your application draft' : 'Review before approval'}
+          {attempt.reviewingOnProvider ? 'Your application draft' : 'Review before submitting'}
         </Text>
         {!attempt.reviewingOnProvider && <Text style={{ color: colors.textSecondary }}>Nothing has been submitted yet.</Text>}
+        {attempt.reviewingOnProvider && <Text style={{ color: colors.textSecondary }}>
+          A separate provider page is open. Copy your answers and attach your CV there, then record your submission here when you’re done.
+        </Text>}
         {!!attempt.destinationHost && <Text style={{ color: colors.textSecondary }}>
           Destination · {attempt.destinationHost}
         </Text>}
@@ -992,10 +990,9 @@ function AttemptScreen({ id, notice, owner }: { id?: string; notice?: string; ow
             {field.label} · started with Edutu AI. Check it against your experience.
           </Text>)}
         </View>}
-        <Text style={{ color: colors.textSecondary }}>
-          {attempt.reviewingOnProvider ? 'Use this draft on the provider site. Record your submission here when you’re done.'
-            : 'Edutu will send these reviewed answers and files only after you approve.'}
-        </Text>
+        {!attempt.reviewingOnProvider && <Text style={{ color: colors.textSecondary }}>
+          Review every answer, then open the provider site. Copy your answers and attach your CV there before submitting yourself. Edutu will not submit for you.
+        </Text>}
       </View>}
       {attempt?.state === 'needs_review' && !!attempt.review?.length &&
         <Text style={{ color: colors.textSecondary }}>{reviewNeedsCorrection
@@ -1009,7 +1006,7 @@ function AttemptScreen({ id, notice, owner }: { id?: string; notice?: string; ow
         </Pressable>}
       {attempt?.state === 'needs_review' && attempt.submissionUnavailable &&
         <Text accessibilityLiveRegion="polite" style={{ color: colors.textSecondary }}>
-          Submission is temporarily unavailable. Your review is saved. Refresh the status to check again.
+          The provider handoff is temporarily unavailable. Your review is saved. Refresh the status to try again.
         </Text>}
       {attempt?.state === 'failed' && attempt.failureReason === 'mapping_changed' && !attempt.listingClosed && !attempt.applicantOnly && <>
         <Text style={{ color: colors.foreground }}>The provider form changed. You can try preparing it again or finish the application on the provider’s website.</Text>
@@ -1149,15 +1146,15 @@ function AttemptScreen({ id, notice, owner }: { id?: string; notice?: string; ow
           <Text style={{ color: colors.accent }}>Discard edits</Text>
         </Pressable>
       </>}
-      {replacementIndex === null && attempt?.canSubmit && !reviewEdit && !reviewOverLimit && <Pressable accessibilityRole="button" disabled={sending} onPress={approve}
-        style={{ minHeight: 48, padding: 12, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.accent, borderRadius: 12 }}>
-        <Text style={{ color: colors.accent, fontWeight: '500', textAlign: 'center' }}>{sending ? 'Saving…' : 'Approve and submit with Edutu'}</Text>
-      </Pressable>}
-      {replacementIndex === null && !reviewEdit && attempt?.canStartManualSubmission && <AnimatedPressable
-        accessibilityRole="button" disabled={sending} focusColor={colors.accent}
-        onPress={() => void changeManualReview(true)} style={[styles.utilityAction, { justifyContent: 'center' }]}>
-        <Text style={[styles.controlText, { color: colors.accent }]}>Submit on the provider site</Text>
-      </AnimatedPressable>}
+      {replacementIndex === null && !reviewEdit && !reviewOverLimit &&
+        (attempt?.canStartManualSubmission || attempt?.canSubmit) && (
+          <AnimatedPressable accessibilityRole="button" disabled={sending} focusColor={colors.accent}
+            onPress={() => void changeManualReview(true)} style={[styles.utilityAction, { justifyContent: 'center' }]}>
+            <Text style={[styles.controlText, { color: colors.accent }]}>
+              {sending ? 'Opening provider site…' : 'Open provider site to submit'}
+            </Text>
+          </AnimatedPressable>
+        )}
       {attempt?.reviewingOnProvider && !reviewEdit && replacementIndex === null && <>
         {attempt.handoffUrl && <AnimatedPressable accessibilityRole="link" disabled={sending} focusColor={colors.accent}
           onPress={() => void openProvider()} style={styles.utilityAction}>

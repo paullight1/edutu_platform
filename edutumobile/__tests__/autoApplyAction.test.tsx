@@ -37,6 +37,7 @@ test('starts from the tracked draft and opens the new attempt', async () => {
     .mockResolvedValueOnce({ id: 'attempt', state: 'running', version: 2 });
   track.mockResolvedValueOnce({ id: 'draft', status: 'draft', version: 1 });
   const screen = render(<AutoApplyAction opportunityId="opportunity" userId="learner" getToken={getToken} />);
+  expect(await screen.findByText(/opens the provider in a separate browser page/)).toBeTruthy();
   fireEvent.press(await screen.findByText('Auto Apply with Edutu'));
   await waitFor(() => expect(mockPush).toHaveBeenCalledWith({ pathname: '/(app)/auto-apply/[id]', params: { id: 'attempt' } }));
   expect(track).toHaveBeenCalledWith('opportunity', getToken);
