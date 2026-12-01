@@ -872,6 +872,14 @@ export interface LinkedInFileImportResult {
   imported: boolean;
 }
 
+export interface UploadedCvImportResult {
+  cv: CVData;
+  source: 'upload';
+  uploadId: string;
+  fileName: string;
+  imported: boolean;
+}
+
 /**
  * First-party LinkedIn import: upload the user's own export (profile "Save to
  * PDF" or the "Get a copy of your data" ZIP) to the backend, which parses it
@@ -923,6 +931,38 @@ export async function importLinkedInFromFile(
   } finally {
     clearTimeout(timeout);
   }
+}
+
+/**
+ * Map an already-ingested private upload into editable CV data. The original
+ * upload is deliberately not deleted or replaced: callers can save the mapped
+ * CV into user_cvs while My Documents continues to expose the source file.
+ */
+export async function importUploadedCv(
+  uploadId: string,
+  getToken: GetAuthToken,
+): Promise<UploadedCvImportResult> {
+  const result = await requestProductApi<UploadedCvImportResult>(
+    '/cv/ai/import-upload',
+    {
+      method: 'POST',
+      body: JSON.stringify({ uploadId }),
+    },
+    getToken,
+    AI_CV_TIMEOUT_MS,
+    { throwOnError: true },
+  );
+
+  if (!result?.cv || !result.uploadId) {
+    throw new Error('We could not turn that document into a CV.');
+  }
+  return {
+    ...result,
+    cv: normalizeCVData(result.cv),
+    source: 'upload',
+    fileName: result.fileName || 'uploaded-cv',
+    imported: result.imported !== false,
+  };
 }
 
 /**

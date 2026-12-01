@@ -134,7 +134,20 @@ jest.mock('@edutu/core/src/services/opportunities', () => ({
   fetchOpportunities: (...args: unknown[]) => mockFetchOpportunities(...args),
 }), { virtual: true });
 
+const mockImportUpload = jest.fn();
+const mockFilePicker = jest.fn();
+const mockUploadFile = jest.fn();
+const mockEditorRequest = jest.fn();
+jest.mock('expo-document-picker', () => ({ getDocumentAsync: (...args: unknown[]) => mockFilePicker(...args) }));
+jest.mock('@edutu/core/src/services/uploads', () => ({
+  inferDocumentMimeType: () => 'application/pdf', uploadDocument: (...args: unknown[]) => mockUploadFile(...args),
+}));
+jest.mock('@edutu/core/src/services/productApi', () => ({
+  ...jest.requireActual('@edutu/core/src/services/productApi'),
+  requestProductApi: (...args: unknown[]) => mockEditorRequest(...args),
+}));
 jest.mock('@edutu/core/src/services/cv', () => ({
+  importUploadedCv: (...args: unknown[]) => mockImportUpload(...args),
   fetchCVTemplates: (...args: unknown[]) => mockFetchCVTemplates(...args),
   fetchUserCVs: (...args: unknown[]) => mockFetchUserCVs(...args),
   getCvTrialStatus: (...args: unknown[]) => mockGetCvTrialStatus(...args),
@@ -263,6 +276,28 @@ describe('mobile CV builder', () => {
     mockOpportunities = [];
   });
 
+  it('imports two separate CVs even when a third file in the batch is unreadable', async () => {
+    mockFilePicker.mockResolvedValue({ canceled: false, assets: ['Materials', 'Unreadable', 'Research'].map(name => ({
+      name: name + '.pdf', uri: 'file:///' + name + '.pdf', mimeType: 'application/pdf',
+    })) });
+    mockUploadFile.mockImplementation(async (file: { name: string }) => ({
+      uploadId: file.name, parseStatus: file.name === 'Unreadable.pdf' ? 'failed' : 'done',
+    }));
+    mockImportUpload.mockImplementation(async (id: string) => ({ cv: { summary: id } }));
+    mockEditorRequest.mockImplementation(async (_path, options) => {
+      const { name } = JSON.parse(options.body);
+      return { id: name, name, updatedAt: '2026-12-01T00:00:00Z' };
+    });
+    const screen = render(<CVBuilderScreen />);
+    fireEvent.press(await screen.findByText('Import CV files'));
+    await waitFor(() => expect(mockEditorRequest).toHaveBeenCalledTimes(2));
+    expect(mockFilePicker.mock.calls[0][0].multiple).toBe(true);
+    expect(mockEditorRequest.mock.calls.map(([path, options]) => [path, JSON.parse(options.body)])).toEqual([
+      ['/cv/editor', { name: 'Materials', data: { summary: 'Materials.pdf' } }],
+      ['/cv/editor', { name: 'Research', data: { summary: 'Research.pdf' } }],
+    ]);
+  });
+
   it('creates a CV from a free template, then saves and shares it', async () => {
     mockTemplates = [
       {
@@ -294,7 +329,7 @@ describe('mobile CV builder', () => {
     await waitFor(() => expect(getByText('Modern Professional')).toBeTruthy());
     pressByText(getByText, 'Modern Professional');
 
-    pressByText(getByText, 'Use Template');
+    fireEvent.press(getByText(/^Use template$/i));
     // The editor is now a five-step wizard; step one is "Your details".
     await waitFor(() => expect(getByText('Your details')).toBeTruthy());
 
