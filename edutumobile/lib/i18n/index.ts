@@ -3,7 +3,7 @@ import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import { I18nManager } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { resources, namespaces } from './resources';
+import { resources, namespaces, loadLanguageResources } from './resources';
 import {
     DEFAULT_LANGUAGE,
     isRtlLanguage,
@@ -50,6 +50,16 @@ void i18n.use(initReactI18next).init({
     react: { useSuspense: false },
 });
 
+// English is always available as fallback. Other bundled catalogs are evaluated
+// only on selection; release packages still contain every supported language.
+function ensureLanguageResources(code: LanguageCode): void {
+    if (i18n.hasResourceBundle(code, 'common')) return;
+    const catalogs = loadLanguageResources(code);
+    for (const [namespace, catalog] of Object.entries(catalogs)) {
+        i18n.addResourceBundle(code, namespace, catalog);
+    }
+}
+
 /**
  * Restore the user's saved language (or fall back to the device locale on
  * first launch). Called once from the root layout.
@@ -58,6 +68,7 @@ export async function initStoredLanguage(): Promise<void> {
     try {
         const stored = await AsyncStorage.getItem(LANGUAGE_STORAGE_KEY);
         const language = isSupportedLanguage(stored) ? stored : detectDeviceLanguage();
+        ensureLanguageResources(language);
         if (language !== i18n.language) {
             await i18n.changeLanguage(language);
         }
@@ -75,6 +86,7 @@ export async function initStoredLanguage(): Promise<void> {
  */
 export async function setAppLanguage(code: LanguageCode): Promise<{ needsRestart: boolean }> {
     await AsyncStorage.setItem(LANGUAGE_STORAGE_KEY, code);
+    ensureLanguageResources(code);
     await i18n.changeLanguage(code);
 
     const shouldBeRtl = isRtlLanguage(code);

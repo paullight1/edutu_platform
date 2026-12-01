@@ -149,21 +149,3 @@ export async function saveAutoApplyTailoredCv(options: {
     templateId: response.templateId ?? options.sourceCv.templateId ?? null,
   };
 }
-
-/**
- * Rank a saved CV against the opportunity title without claiming that a
- * keyword count predicts acceptance. This is only a starting-point hint; the
- * learner still chooses the source and reviews every AI change.
- */
-export function cvTitleMatchCount(cv: AutoApplyEditorCv, opportunityTitle?: string): number {
-  const terms = new Set(
-    (opportunityTitle || '')
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter((term) => term.length > 3),
-  );
-  if (!terms.size) return 0;
-  const content = JSON.stringify(cv.data || {}).toLowerCase();
-  return [...terms].filter((term) => content.includes(term)).length;
-}
-

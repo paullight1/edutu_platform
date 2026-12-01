@@ -126,11 +126,12 @@ export default function DeadlinesScreen() {
     // reloads flip it back on via retryDeadlines/onRefresh below.
     const fetchDeadlines = useCallback(() => {
         if (!user) return Promise.resolve();
+        let timer: ReturnType<typeof setTimeout> | undefined;
         return Promise.race([
             fetchOpportunityDeadlines(supabase, user.id, getToken),
-            new Promise<never>((_, reject) =>
-                setTimeout(() => reject(new Error('deadlines fetch timed out')), 15000),
-            ),
+            new Promise<never>((_, reject) => {
+                timer = setTimeout(() => reject(new Error('deadlines fetch timed out')), 15000);
+            }),
         ])
             .then((result) => {
                 setDeadlines(result);
@@ -141,6 +142,7 @@ export default function DeadlinesScreen() {
                 setLoadError(true);
             })
             .finally(() => {
+                clearTimeout(timer);
                 setLoading(false);
                 setRefreshing(false);
             });

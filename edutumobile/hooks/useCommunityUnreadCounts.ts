@@ -1,7 +1,9 @@
+import { AppState } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   fetchGroups,
-  fetchMessages,
+  fetchGroupUnreadCount,
   type GroupWithMembership,
 } from '@edutu/core/src/services/communities';
 import { fetchDmConversations } from '@edutu/core/src/services/communityDms';
@@ -72,7 +74,7 @@ export function useCommunityUnreadCounts(
     countsRef.current = counts;
   }, [counts]);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (isCurrent: () => boolean) => {
     if (!userId) {
       setCounts(EMPTY_COUNTS);
       return;
@@ -102,16 +104,8 @@ export function useCommunityUnreadCounts(
         const cursor = readMap[group.id];
         if (!isAfterCursor(group.lastMessageAt, cursor)) return;
         try {
-          const messages = await fetchMessages(
-            group.id,
-            { limit: 50 },
-            getAuthTokenRef.current,
-          );
-          const unread = messages.filter(
-            (message) =>
-              message.userId !== userId &&
-              isAfterCursor(message.createdAt, cursor),
-          ).length;
+          if (!isCurrent()) return;
+          const unread = await fetchGroupUnreadCount(group.id, cursor, getAuthTokenRef.current);
           if (unread > 0) nextGroupCounts[group.id] = unread;
         } catch {
           nextGroupCounts[group.id] = 1;
@@ -119,6 +113,7 @@ export function useCommunityUnreadCounts(
       }),
     );
 
+    if (!isCurrent()) return;
     const chatsUnreadCount = dmsSettled.status === 'fulfilled'
       ? dmsSettled.value.reduce(
           (total, conversation) =>
@@ -137,41 +132,35 @@ export function useCommunityUnreadCounts(
     });
   }, [userId]);
 
-  useEffect(() => {
-    if (!userId) {
-      return undefined;
-    }
-
+  useFocusEffect(useCallback(() => {
+    if (!userId) return;
     let active = true;
-    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
-    let fallbackInterval: ReturnType<typeof setInterval> | undefined;
-
-    const runRefresh = () => {
-      void refresh().catch(() => {
-        // Badges are additive UI; the last good value is safer than flashing
-        // zero while a request is temporarily unavailable.
-      });
+    let running = false;
+    let pending = false;
+    const visible = () => active && (!AppState.currentState || AppState.currentState === 'active');
+    const reconcile = async () => {
+      if (!visible()) return;
+      if (running) { pending = true; return; }
+      running = true;
+      try {
+        do {
+          pending = false;
+          await refresh(visible);
+        } while (pending && visible());
+      } finally { running = false; }
     };
-    const scheduleRefresh = () => {
-      if (!active || refreshTimer) return;
-      refreshTimer = setTimeout(() => {
-        refreshTimer = undefined;
-        runRefresh();
-      }, 80);
-    };
-
-    runRefresh();
-    const unsubscribe = subscribeToCommunityGroupInbox(scheduleRefresh);
-    // Reconciles DMs and recovers from a websocket/API interruption.
-    fallbackInterval = setInterval(runRefresh, 5000);
-
+    const update = () => { void reconcile().catch(() => undefined); };
+    update();
+    const unsubscribe = subscribeToCommunityGroupInbox(update);
+    const listener = AppState.addEventListener('change', state => { if (state === 'active') update(); });
+    const fallback = setInterval(update, 60_000);
     return () => {
       active = false;
-      if (refreshTimer) clearTimeout(refreshTimer);
-      if (fallbackInterval) clearInterval(fallbackInterval);
+      listener.remove();
+      clearInterval(fallback);
       unsubscribe();
     };
-  }, [refresh, userId]);
+  }, [refresh, userId]));
 
-  return counts;
+  return previousUserIdRef.current === userId ? counts : EMPTY_COUNTS;
 }

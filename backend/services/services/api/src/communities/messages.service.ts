@@ -1036,6 +1036,17 @@ export class MessagesService {
     groupId: string,
     options: ListMessagesOptions = {},
   ): Promise<CommunityMessageView[]> {
+    const messages = await this.visiblePage(userId, groupId, options);
+    return this.withViews(messages, this.requireUserId(userId));
+  }
+
+  async unreadCount(userId: string, groupId: string, since?: Date) {
+    const reader = this.requireUserId(userId);
+    const recent = await this.visiblePage(reader, groupId, { limit: 50 });
+    return { count: recent.filter(row => row.userId !== reader && (!since || row.createdAt > since)).length };
+  }
+
+  private async visiblePage(userId: string, groupId: string, options: ListMessagesOptions) {
     const readerId = this.requireUserId(userId);
     const group = await this.requireGroup(groupId);
     const membership = await this.store.findMembership(groupId, readerId);
@@ -1076,7 +1087,7 @@ export class MessagesService {
       if (batch.length < fetchSize || visible.length >= limit) break;
     }
 
-    return this.withViews(visible.slice(0, limit), readerId);
+    return visible.slice(0, limit);
   }
 
   async getPinnedPreview(

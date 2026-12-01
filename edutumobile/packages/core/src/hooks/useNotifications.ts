@@ -1,3 +1,4 @@
+import { AppState } from 'react-native';
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { SupabaseClient } from '@supabase/supabase-js';
 import { AppNotification } from '../types/notification';
@@ -106,6 +107,7 @@ export function useNotifications(
   supabase: SupabaseClient,
   userId: string | null,
   getAuthToken?: GetAuthToken,
+  subscribeToPush?: (refresh: () => void) => { remove(): void },
 ) {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   // Starts true: the mount effect immediately fetches when a user is present,
@@ -236,44 +238,49 @@ export function useNotifications(
   }, [supabase, userId]);
 
   useEffect(() => {
-    if (userId) {
-      fetchNotifications();
-    }
-    if (!userId) return undefined;
-
-    // Realtime wakes the hook immediately after an API insert. The interval is
-    // deliberately only a recovery path for a dropped socket/background resume
-    // and keeps the bell correct even when the device reconnects silently.
-    const channelApi = supabase as SupabaseClient & {
-      channel?: (name: string) => {
-        on: (...args: any[]) => any;
-        subscribe: () => unknown;
-      };
-      removeChannel?: (channel: unknown) => Promise<unknown> | unknown;
+    if (!userId) return;
+    let live = false;
+    let lastFetch = 0;
+    let active = true;
+    let running = false;
+    let pending = false;
+    const refresh = async () => {
+      if (!active || (AppState.currentState && AppState.currentState !== 'active')) return;
+      if (running) { pending = true; return; }
+      running = true;
+      try {
+        do {
+          pending = false;
+          await fetchNotifications();
+          lastFetch = Date.now();
+        } while (active && pending && AppState.currentState === 'active');
+      } finally { running = false; }
     };
-    const channel = channelApi.channel?.(`notifications:${userId}`);
-    if (channel) {
-      channel
-        .on('postgres_changes', {
-          event: '*',
-          schema: 'public',
-          table: 'notifications',
-        }, () => {
-          void fetchNotifications();
-        })
-        .subscribe();
-    }
+    void refresh();
+    const channel = supabase.channel?.(`notifications:${userId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => { void refresh(); })
+      .subscribe(status => {
+        live = status === 'SUBSCRIBED';
+        if (live) void refresh();
+      });
+    const stateListener = AppState.addEventListener('change', state => {
+      if (state === 'active') void refresh();
+    });
+    const pushListener = subscribeToPush?.(() => { void refresh(); });
+    // A connected socket may still have missed an event during reconnection.
     const recoveryTimer = setInterval(() => {
-      void fetchNotifications();
-    }, 15000);
-
+      if (!live || Date.now() - lastFetch >= 300_000) void refresh();
+    }, 60_000);
     return () => {
+      active = false;
+      stateListener.remove();
+      pushListener?.remove();
       clearInterval(recoveryTimer);
-      if (channel && channelApi.removeChannel) {
-        void channelApi.removeChannel(channel);
+      if (channel && supabase.removeChannel) {
+        void supabase.removeChannel(channel);
       }
     };
-  }, [userId, fetchNotifications, supabase]);
+  }, [userId, fetchNotifications, supabase, subscribeToPush]);
 
   const unreadCount = useMemo(() => notifications.filter(n => !n.readAt).length, [notifications]);
 

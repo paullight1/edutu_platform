@@ -1,4 +1,5 @@
 import React from 'react';
+import { InboxProvider } from '../components/context/InboxContext';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { Alert } from 'react-native';
 
@@ -479,7 +480,7 @@ describe('mobile engagement routes', () => {
     ];
     mockUnreadCount = 1;
 
-    const { getByText } = render(<NotificationsScreen />);
+    const { getByText } = render(<InboxProvider><NotificationsScreen /></InboxProvider>);
 
     await waitFor(() => expect(getByText('Notifications')).toBeTruthy());
     expect(getByText('Add a password to your account')).toBeTruthy();
