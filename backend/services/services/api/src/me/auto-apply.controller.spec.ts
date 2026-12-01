@@ -30,6 +30,23 @@ it("rejects the legacy approve endpoint without changing the application", () =>
   expect(query.mock.calls).toHaveLength(callsBefore);
 });
 
+it("compares CVs using the stored active listing and the signed-in owner", async () => {
+  const suggested = { id: "my-cv", name: "Lab CV", reason: "Chemistry" };
+  const suggestForListing = jest.fn().mockResolvedValue(suggested);
+  const service = new AutoApplyController(
+    {} as BillingService, { suggestForListing } as unknown as CvEditorService,
+    {} as AutoApplyWorker, {} as UploadsService,
+  );
+  const query = jest.mocked(pool.query);
+  query.mockResolvedValueOnce({ rows: [{ title: "Lab intern", criteria: null, skills: ["Chemistry"] }] } as never);
+  await expect(service.suggestedCv("user_owner", "listing")).resolves.toEqual({ cv: suggested });
+  expect(query).toHaveBeenCalledWith(expect.stringContaining("status = 'active'"), ["listing"]);
+  expect(suggestForListing).toHaveBeenCalledWith("user_owner", "Lab intern", "", ["Chemistry"]);
+  query.mockResolvedValueOnce({ rows: [] } as never);
+  await expect(service.suggestedCv("user_owner", "missing")).rejects.toBeInstanceOf(NotFoundException);
+  expect(suggestForListing).toHaveBeenCalledTimes(1);
+});
+
 it("returns previous answers only through an owned draft attempt", async () => {
   const query = jest.mocked(pool.query);
   const attemptId = "d5aaba4e-d007-4428-9dd7-abc8fdca27f2";

@@ -112,6 +112,16 @@ describe("cross-platform CV editor", () => {
       ]);
     },
   );
+  it("suggests only matching CVs owned by the learner and explains the match", async () => {
+    const { rows, service } = fixture();
+    rows.push({ id: "private", user_id: "another-owner", skills: ["Python", "SQL"], name: "Analyst" });
+    rows.push({ id: "mine", user_id: owner, skills: ["Python"], name: "Data CV" });
+    await expect(service.suggestForListing(owner, "Analyst", "", ["Python", "SQL"])).resolves.toEqual({
+      id: "mine", name: "Data CV", reason: "Python",
+    });
+    await expect(service.suggestForListing(owner, "Violinist", "", [])).resolves.toBeNull();
+  });
+
   it("preserves complete mobile sections and unknown fields on edit", async () => {
     const { service, rows } = fixture();
     const cv = await service.get(owner, id);
