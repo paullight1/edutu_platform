@@ -1,10 +1,8 @@
 # Auto Apply browser provider
 
-Run the local Chromium check with `node scripts/auto-apply/pilot-smoke.mjs` from the web package. Add `--multi-page` to exercise a two-page provider with an intermediate POST. It creates a temporary form and synthetic learner, fills the form in Chrome, attaches a PDF generated from the reviewed CV text, submits the reviewed draft, checks the returned receipt and verifies that repeating the submission creates no second form post.
+Edutu prepares a draft. The learner reviews it, opens the provider website and submits there. The adapter visits mapped pages read-only, and can generate a PDF preview of the learner’s CV. Authenticated requests to the retired `/submit` endpoint receive HTTP 409. Existing receipt records remain readable.
 
-Mobile groups the review by provider page when a mapping has multiple steps. Start the local API pilot with `AUTO_APPLY_TEST_MULTI_PAGE=1` and run `node scripts/auto-apply/check-simulator-pilot.mjs --multi-page` to check the review grouping, first-page edits, and both posts after approval.
-
-Use `AUTO_APPLY_TEST_MULTI_PAGE_INTERRUPTION=1` and `--multi-page-interruption` to return HTTP 401 after the first POST. The test checks that Edutu preserves the unconfirmed state, allows a receipt check, and blocks replay of the first page.
+Run `node scripts/auto-apply/pilot-smoke.mjs` from the web package. Add `--multi-page` for a two-page review. Both checks require zero provider submissions. For the API-to-browser handoff, run `bash scripts/auto-apply/staging-acceptance.sh` from the API package with the test PostgreSQL tools and Chrome installed. The check selects a synthetic CV, edits the draft, verifies the legacy approval route is blocked, and checks the provider handoff.
 
 Run `node scripts/auto-apply/browser-provider.mjs` with Chrome installed and the following environment variables.
 
@@ -18,7 +16,11 @@ Run `node scripts/auto-apply/browser-provider.mjs` with Chrome installed and the
 | `AUTO_APPLY_BUNDLED_CHROMIUM` | Set to `true` to use the Chromium shell installed with Playwright |
 | `CHROME_PATH` | Optional Chrome executable path |
 
-Point the worker’s HTTPS prepare and submit URLs to the adapter’s `/prepare` and `/submit` paths through a TLS reverse proxy. Use the same origin for both. Configure the optional worker receipt URL to the adapter’s `/receipt` base path so Edutu can recover a stored receipt without replaying the form. The adapter listens on loopback. Supply the matching opportunity IDs to the worker through `AUTO_APPLY_PILOT_OPPORTUNITIES`. For the bundled Chromium adapter, set `AUTO_APPLY_PROVIDER_CAPABILITIES_URL` to its same-origin HTTPS `/capabilities` endpoint and set `AUTO_APPLY_PROVIDER_VERIFY_URL` to its same-origin HTTPS `/verify` endpoint. The API requires the read-only form verification before every new attempt. It sends only the opportunity ID and the adapter credential, and the verification opens mapped pages without filling controls or submitting them.
+Configure same-origin HTTPS endpoints for preparation, capabilities and verification. Configure CV preview for PDF previews and the receipt endpoint to look up historical receipts. Enroll the intended learner and opportunity in the pilot.
+
+## Previous automatic-submission pilot
+
+The following configuration examples and historical scenarios describe the earlier implementation. The current acceptance commands and submission policy are above.
 
 For each opportunity, configure `url`, `submitSelector`, `receiptSelector`, and `fields`. Each field has a unique `label` and `selector`, a `source` drawn from `background`, `statement`, `name`, `email`, `answer`, or `cv_pdf`, and an optional `question` shown when the source has no value. For a missing `statement` field, the worker can draft text using Edutu’s existing statement-of-purpose AI route. It sends the mapped question, the catalog summary, saved application background, and selected academic and work details from the chosen CV. If the AI cannot supply a usable draft, Edutu asks the learner to enter the statement. The learner reviews the draft before approval. For a dropdown, set `source: "answer"` and `control: "select"`. Edutu shows the currently enabled option labels and sends the provider’s corresponding value after review. The smoke test contains a complete mapping. For multiple pages, use a top-level `receiptSelector` and a `steps` array containing each page’s `url`, `fields`, and `submitSelector`. Each page must be directly viewable for review. Edutu opens each page without clicking submit during preparation, then follows the real step transitions after approval. Configure only approved forms with supported text inputs, single-choice dropdowns, or PDF attachment fields, same-origin POST submission, and an identifiable receipt. An optional `handoffSelector` identifies a sign-in or other provider-controlled step on a mapped page. Edutu can open the official listing link for the learner. Session transfer, other attachment types, and authenticated form preparation need provider-specific adapters.
 

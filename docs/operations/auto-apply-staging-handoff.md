@@ -1,6 +1,6 @@
 # Edutu Auto Apply staging handoff
 
-Updated 1 December 2026. The hosted staging API and browser worker completed one application to an Edutu-owned practice form. The independent receiver and Edutu recorded the same receipt. The hosted synthetic load run also finished with 100 unique receipts and zero duplicates. External provider acceptance and physical iPhone push delivery remain open.
+Updated 1 December 2026. The current release policy reserves final submission for the learner on the provider website. Verify that the learner can review and edit, open the correct provider page, and explicitly record their own submission. The acceptance check must see zero automated writes to the provider. The receipt and load results below are historical evidence from the earlier policy.
 
 ## 1 December hosted practice application
 
@@ -38,42 +38,19 @@ The services below are in the [`auto-apply-staging` environment of the existing 
 - **Worker standby** uses the internal overlay `edutu-auto-apply-staging-deny-egress` and the checked-in mapping under the reserved `.invalid` domain. The identical stage-only `AUTO_APPLY_PROVIDER_TOKEN` is saved in both services. The worker TLS private key lives in its named volume. The staging API has the public CA mounted at `/app/auto-apply-staging-ca.crt` with `NODE_EXTRA_CA_CERTS` pointing to it. Provider activation requires the approved mapping and filtered provider egress.
 - **Private API–data network** is `edutu-auto-apply-staging-data`, an internal, attachable overlay. Dokploy deployed `dbf6f5dc` with PostgreSQL at `edutu-postgres-staging.internal:5432` and the Supabase gateway at `supabase-staging.internal:8000`. Both attachments, all five container health states, and persistence of the Edutu schema and private CV bucket were verified after redeploy. The API has the network saved and is configured with the staging database URL and Supabase service key. The adapter stays on its separate network.
 
-## Verified behavior
+## Earlier verification under the automatic-submission policy
 
 - The local API went through the browser worker's HTTPS listener with Chromium sandboxing enabled. It selected one of two fake CVs, answered a prompt, edited a draft, rejected stale approval, approved the current version once, and received `SIMULATOR-CV-f008d200`. The simulator fixtures provide synthetic drafts and receipts.
 - iPhone simulator journeys covered first-use setup, a supporting PDF upload, a returning learner, background progress, Pause and Resume, review, and notification links to the correct attempt. Simulator-injected push and Live Activity links exercised navigation. Physical APNs delivery remains pending.
 - Targeted verification passed for 147 backend tests, 127 mobile tests, three mobile release configuration tests, and TypeScript. The Applied tracker distinguishes a learner-recorded submission from a provider-confirmed receipt.
 - The adapter supports explicitly mapped forms. Google Forms support and a provider-approved live sandbox run remain unverified. Earlier staging checks found the API runtime still lacked staging database, Clerk, and OpenAI settings. A local live OpenAI attempt returned a quota or credit error. Check the actual OpenAI project and route during staging.
 
-## Deploy and verify in staging
+## Verify the learner handoff in staging
 
-### Provider approval
-
-Lever provides sandbox accounts through its partner review. Ask through the [Lever Partnership Interest form](https://www.lever.co/partnershipinterest). If Edutu already has a partner with Greenhouse Recruiting Pro, a Greenhouse sandbox admin can arrange a mock posting and confirm the sandbox-only job board URL. Neither provider's sandbox has been approved or mapped for Edutu yet. Verify the exact form read-only against the adapter before claiming compatibility. [Lever sandbox process](https://hire.lever.co/developer/partner), [Greenhouse sandbox guidance](https://support.greenhouse.io/hc/en-us/articles/17053185557787-Use-a-sandbox)
-
-Suggested staging listing title after approval: **Auto Apply sandbox · Lever** (or the approved provider's name).
-
-> **Subject:** Request for one fictional application in a Lever sandbox
->
-> Hello Lever Partnerships team,
->
-> Edutu is testing a learner-controlled application assistant. The learner reviews the completed form and explicitly approves submission. Could you authorize one automated browser submission on a sandbox-only test posting, or direct us to the appropriate tenant administrator or testing program?
->
-> We would use a fictional applicant and a synthetic résumé. We would submit once, confirm that the sandbox received the application, and stop. We will run our load tests against our own isolated fixture.
->
-> If this test is permitted, please share the exact candidate-facing sandbox application URL, any restrictions on browser-based testing, and a ticket or written approval reference we can retain. We can follow a different supported test method if a hosted sandbox form is unavailable.
->
-> Thank you,
-> Edutu
-
-### Deployment steps
-
-1. **Confirm the sandbox and staging credentials.** Obtain an authorized provider sandbox form and the corresponding Edutu staging listing. Use a fictional profile and CV. Provision a separate staging database and storage, a Clerk test instance, a staging learner, and an OpenAI project key with available quota. Keep values in the relevant secrets stores.
-2. **Connect the staging database and deploy the API.** The API database has the rehearsed schema through `20261127083000_auto_apply_manual_review.sql`. Attach the API and the staging data endpoints to a private network dedicated to data access. In **Auto Apply Staging API → Environment → Environment Settings**, configure the staging database, Supabase, Clerk, and `OPENAI_API_KEY`. Verify the Auto Apply drafting route selects OpenAI and record a successful request using only synthetic data. Add the intended HTTPS staging API domain so the test build can reach it.
-3. **Deploy the Compose adapter.** Configure the existing private overlay, filtered egress, shared `AUTO_APPLY_PROVIDER_TOKEN`, approved mapping file, and TLS certificate, key, and CA mounts. Keep Chromium sandboxing enabled and retain durable receipt storage. Configure the API's same-origin adapter endpoints and CA trust. Confirm readiness from the staging API and run the read-only mapping and learner availability check before enabling the test listing and learner. The [adapter runbook](../../edutu-web-app/scripts/auto-apply/README.md) specifies the Compose variables, endpoints, and verification command.
-4. **Build and test on the physical iPhone.** Supply the staging API URL, staging Supabase URL and public key, and a Clerk `pk_test_` key through the EAS environment used by the staging profiles. The shared preview environment was observed using a live Clerk key. Use an isolated configuration for this build and preserve other preview consumers. Keep in mind that the staging build retains Edutu's native application identifiers. Verify push credentials and device registration, then receive a real Expo/APNs notification and tap it to the exact attempt.
-5. **Run the acceptance journey and capture evidence.** Start from the opportunity page, select the fictional CV, answer missing information, verify a live OpenAI draft, edit and review what will be sent, approve the current version, and confirm a single submission and the sandbox receipt. Check that reopening the app retains progress. Verify the original acceptance checks for first-time and returning users, pause and resume, handoff and errors, edits and stale approval, allowance and recovery, and notification settings. Keep deployment IDs, sanitized logs, and receipt evidence beside the test results.
-6. **Verify capacity before inviting 100 learners.** The adapter runs one browser operation at a time. Exercise realistic bursts in staging against a separate synthetic portal fixture and reserve the approved provider sandbox for the single acceptance submission. Record admission and worker queue times, container memory, retry outcomes, and duplicate submissions. Start with a small, opt-in learner cohort on supported forms when authorized, then expand only when the measured results meet the agreed capacity and reliability targets. Keep the manual Apply path available and preserve pending receipt lookup during a rollback.
+1. Use an Edutu-owned test listing, a fictional learner and a synthetic CV. Keep the staging API, database, adapter and Clerk configuration isolated.
+2. Release the read-only adapter first. An authenticated call to the retired submission endpoint must return HTTP 409. Deploy the API and worker, then check readiness and the preparation mapping before enabling a staging learner.
+3. From the staging app, select the CV, answer a missing field, review the draft and edit an answer. Open the provider link and return to Edutu. The draft should still be pending and the test form should have received zero submissions. Record an application in the tracker only after the learner explicitly confirms sending it.
+4. Use the separate synthetic cohort to measure queue times, retries and handoffs. Check zero automated provider writes. Check push delivery separately on a signed staging build and verify the notification opens the exact attempt.
 
 ## 28 November staging recheck
 
@@ -188,9 +165,5 @@ The current authorization covers staging and synthetic learner data. A productio
 ## Paste into a new Codex chat
 
 ```text
-Finish Edutu Auto Apply in this workspace. Read AGENTS.md and docs/operations/auto-apply-staging-handoff.md. Read the original goal at /Users/MAC/.codex/attachments/397fb383-8fee-4a04-8ed1-5a1ac55c5c97/goal-objective.md if it is available. Use the published staging branches and current Dokploy/EAS state as the starting point. Preserve the dirty working tree and use an isolated checkout where needed.
-
-Get the staging API and sandboxed browser adapter deployed and connected in Dokploy. Use fake applicant data and one explicitly authorized provider sandbox. Run through Edutu Mobile from the opportunity page to a verified provider receipt. Show that OpenAI generated the draft in staging, an actual push arrived on my physical iPhone and opened the correct attempt, the learner could edit and approve the final version, and the provider received exactly one application. Check the recovery, allowance, and notification cases in the handoff. Then verify readiness for a 100-learner pilot with a realistic staging load test and clearly report the queue and reliability results.
-
-Use the staging secrets stores and preserve existing project settings and data. If access, a provider sandbox, credentials, or the physical phone require my involvement, identify the exact missing item and location and continue any independent work. Keep deployment in staging unless I explicitly authorize production after reviewing the staging evidence. Update the handoff with deployment IDs, tests, and remaining gaps. Only call the goal complete when the agreed gates are verified.
+Verify the learner-submit-only release in staging. Read AGENTS.md and this handoff. Use synthetic data and the staging branches. Exercise CV selection, drafting, review and editing, then the learner handoff to the correct provider URL. Verify that review, opening the browser, and app return leave the tracker pending. Only the learner's explicit confirmation may record a new submission. Verify zero automated provider writes, including from an older mobile client or an already-queued job. Keep historical provider receipts distinct from learner-recorded submissions. Verify the physical iPhone notification opens the exact attempt. Report which checks were observed on a simulator, physical device, or staging service. Keep production deployment subject to a separate release decision.
 ```

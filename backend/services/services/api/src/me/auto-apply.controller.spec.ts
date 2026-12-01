@@ -23,6 +23,13 @@ const controller = new AutoApplyController(
   {} as UploadsService,
 );
 
+it("rejects the legacy approve endpoint without changing the application", () => {
+  const query = jest.mocked(pool.query);
+  const callsBefore = query.mock.calls.length;
+  expect(() => controller.approve()).toThrow("submit it on the provider’s website");
+  expect(query.mock.calls).toHaveLength(callsBefore);
+});
+
 it("returns previous answers only through an owned draft attempt", async () => {
   const query = jest.mocked(pool.query);
   const attemptId = "d5aaba4e-d007-4428-9dd7-abc8fdca27f2";
@@ -244,7 +251,6 @@ it("rejects an exhausted new start before opening the provider form", async () =
   process.env = {
     ...originalEnv,
     AUTO_APPLY_PROVIDER_PREPARE_URL: "https://provider.example/prepare",
-    AUTO_APPLY_PROVIDER_SUBMIT_URL: "https://provider.example/submit",
     AUTO_APPLY_PROVIDER_VERIFY_URL: "https://provider.example/verify",
     AUTO_APPLY_PROVIDER_TOKEN: "fixture",
     AUTO_APPLY_PILOT_OPPORTUNITIES: "listing",
@@ -279,7 +285,6 @@ it("blocks a non-enrolled learner's new start without closing an existing attemp
   process.env = {
     ...originalEnv,
     AUTO_APPLY_PROVIDER_PREPARE_URL: "https://provider.example/prepare",
-    AUTO_APPLY_PROVIDER_SUBMIT_URL: "https://provider.example/submit",
     AUTO_APPLY_PROVIDER_CAPABILITIES_URL: "https://provider.example/capabilities",
     AUTO_APPLY_PROVIDER_VERIFY_URL: "https://provider.example/verify",
     AUTO_APPLY_PROVIDER_TOKEN: "fixture",
@@ -330,7 +335,6 @@ it("hides Auto Apply when the read-only provider form check fails", async () => 
   process.env = {
     ...originalEnv,
     AUTO_APPLY_PROVIDER_PREPARE_URL: "https://provider.example/prepare",
-    AUTO_APPLY_PROVIDER_SUBMIT_URL: "https://provider.example/submit",
     AUTO_APPLY_PROVIDER_VERIFY_URL: "https://provider.example/verify",
     AUTO_APPLY_PROVIDER_TOKEN: "fixture",
     AUTO_APPLY_PILOT_OPPORTUNITIES: "listing",
@@ -374,7 +378,6 @@ it("fails closed when a new provider has no verification endpoint", async () => 
   process.env = {
     ...originalEnv,
     AUTO_APPLY_PROVIDER_PREPARE_URL: "https://provider.example/prepare",
-    AUTO_APPLY_PROVIDER_SUBMIT_URL: "https://provider.example/submit",
     AUTO_APPLY_PROVIDER_CAPABILITIES_URL: "https://provider.example/capabilities",
     AUTO_APPLY_PROVIDER_TOKEN: "fixture",
     AUTO_APPLY_PILOT_OPPORTUNITIES: "listing",

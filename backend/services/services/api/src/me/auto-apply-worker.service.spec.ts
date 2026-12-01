@@ -31,24 +31,15 @@ describe("AutoApplyWorker", () => {
     process.env = env;
   });
 
-  it("gives submission and preparation one sequential turn on each scheduler tick", async () => {
+  it("prepares drafts without invoking provider submission", async () => {
     const service = worker();
-    let finishSubmission!: () => void;
-    const submission = new Promise<void>(resolve => { finishSubmission = resolve; });
-    const submit = jest.spyOn(service, "submitApproved").mockReturnValueOnce(submission).mockResolvedValue(undefined);
+    const submit = jest.spyOn(service, "submitApproved");
     const prepare = jest.spyOn(service, "process").mockResolvedValue(undefined);
 
-    const active = service.runScheduledBatch();
     await service.runScheduledBatch();
-    expect(submit).toHaveBeenCalledTimes(1);
-    expect(prepare).not.toHaveBeenCalled();
-    finishSubmission();
-    await active;
-    expect(prepare).toHaveBeenCalledTimes(1);
+    await service.runScheduledBatch();
 
-    submit.mockRejectedValueOnce(new Error("Synthetic submission query failure"));
-    await service.runScheduledBatch();
-    expect(submit).toHaveBeenCalledTimes(2);
+    expect(submit).not.toHaveBeenCalled();
     expect(prepare).toHaveBeenCalledTimes(2);
   });
 
@@ -340,217 +331,36 @@ describe("AutoApplyWorker", () => {
     );
   });
 
-  it("stops before contacting the provider when a reviewed PDF has changed", async () => {
-    process.env.AUTO_APPLY_PROVIDER_SUBMIT_URL =
-      "https://provider.example/submit";
-    const document = {
-      uploadId: "id",
-      name: "letter.pdf",
-      sha256: "a".repeat(64),
-    };
-    const uploads = {
-      getApplicationPdf: jest.fn(async () => ({
-        ...document,
-        sha256: "b".repeat(64),
-      })),
-    };
-    query
-      .mockResolvedValueOnce({ rows: [] } as never)
-      .mockResolvedValueOnce({
-        rows: [
-          {
-            id: "attempt",
-            version: 9,
-            ownerId: "learner",
-            document,
-            fields: [
-              {
-                label: "Letter",
-                value: "letter.pdf",
-                attachment: { uploadId: "id" },
-              },
-            ],
-          },
-        ],
-      } as never)
-      .mockResolvedValueOnce({ rows: [] } as never);
-    const request = jest.spyOn(global, "fetch");
-
-    await new AutoApplyWorker(
-      ai as unknown as AiService,
-      uploads as unknown as UploadsService,
-    ).submitApproved();
-
-    expect(request).not.toHaveBeenCalled();
-    expect(query).toHaveBeenNthCalledWith(
-      3,
-      expect.stringContaining("failure_reason = $3"),
-      ["attempt", 9, "attachment_changed"],
-    );
-  });
-
-  it("stops before contacting the provider when the approved PDFs exceed 10 MiB together", async () => {
+  it("never submits a reviewed application to a provider", async () => {
     process.env.AUTO_APPLY_PROVIDER_SUBMIT_URL = "https://provider.example/submit";
-    const bytes = Buffer.alloc(6 * 1024 * 1024);
-    const sha256 = "a".repeat(64);
-    const documents = {
-      Letter: { uploadId: "letter", question: "Letter", name: "letter.pdf", sha256 },
-      Transcript: { uploadId: "transcript", question: "Transcript", name: "transcript.pdf", sha256 },
-    };
-    const uploads = {
-      getApplicationPdf: jest.fn(async (_owner: string, id: string) => ({ name: id + ".pdf", sha256, bytes })),
-    };
-    query
-      .mockResolvedValueOnce({ rows: [] } as never)
-      .mockResolvedValueOnce({ rows: [{
-        id: "attempt",
-        version: 9,
-        ownerId: "learner",
-        documents,
-        fields: Object.values(documents).map(({ uploadId, name, question }) => ({
-          value: name,
-          attachment: { uploadId, question },
-        })),
-      }] } as never)
-      .mockResolvedValueOnce({ rows: [] } as never);
-    const request = jest.spyOn(global, "fetch");
+    const fetchMock = jest.spyOn(global, "fetch");
+    query.mockResolvedValueOnce({ rows: [] } as never);
 
-    await new AutoApplyWorker(
-      ai as unknown as AiService,
-      uploads as unknown as UploadsService,
-    ).submitApproved();
+    await worker().submitApproved();
 
-    expect(request).not.toHaveBeenCalled();
-    expect(query).toHaveBeenNthCalledWith(
-      3,
-      expect.stringContaining("failure_reason = $3"),
-      ["attempt", 9, "attachment_size_limit"],
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining("or (submission_dispatched is null and lease_until is null) then 'needs_review'"),
     );
+    expect(query.mock.calls[0]?.[0]).toEqual(expect.stringContaining("reviewing_on_provider = false"));
   });
 
-  it.each([
-    ["https://catalog.example/apply?year=2027#details", true],
-    ["https://catalog.example/apply?year=2028", false],
-  ])(
-    "rechecks the catalog link after reading the approved PDF (%s)", async (liveUrl, matches) => {
-      process.env.AUTO_APPLY_PROVIDER_SUBMIT_URL = "https://provider.example/submit";
-      const approvedUrl = "https://catalog.example/apply?year=2027";
-      const document = { uploadId: "id", name: "letter.pdf", sha256: "a".repeat(64), question: "Choose your letter." };
-      const upload = { ...document, bytes: Buffer.from("%PDF-1.4") };
-      const uploads = { getApplicationPdf: jest.fn(async () => upload) };
-      query.mockResolvedValueOnce({ rows: [] } as never)
-        .mockResolvedValueOnce({ rows: [{
-          id: "attempt", version: 9, opportunityId: "pilot", ownerId: "learner", document,
-          catalogUrl: approvedUrl, fallbackCatalogUrl: null, mappingRevision,
-          fields: [{ label: "Letter", value: document.name, attachment: { uploadId: document.uploadId } }],
-        }] } as never)
-        .mockResolvedValueOnce({ rows: [{ catalogUrl: liveUrl, fallbackCatalogUrl: null }] } as never)
-        .mockResolvedValueOnce({ rows: [] } as never);
-      const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue(Response.json({ receipt: "APPROVED" }));
-      await new AutoApplyWorker(ai as unknown as AiService, uploads as unknown as UploadsService).submitApproved();
-      expect(uploads.getApplicationPdf).toHaveBeenCalledTimes(1);
-      expect(query).toHaveBeenNthCalledWith(3, expect.stringContaining("lease_until > now()"), ["attempt", 9]);
-      if (matches) {
-        expect(fetchMock).toHaveBeenCalledTimes(1);
-        const sent = JSON.parse(fetchMock.mock.calls[0]![1]!.body as string);
-        expect(sent.document.base64).toBe(upload.bytes.toString("base64"));
-        expect(sent.catalogFingerprint).toBe(createHash("sha256").update(approvedUrl).digest("hex"));
-      } else {
-        expect(fetchMock).not.toHaveBeenCalled();
-        expect(query).toHaveBeenNthCalledWith(
-          4, expect.stringContaining("failure_reason = 'mapping_changed'"), ["attempt", 9, "submitting"],
-        );
-      }
-    },
-  );
+  it("recovers legacy leases without resubmitting or losing an already-dispatched receipt check", async () => {
+    const fetchMock = jest.spyOn(global, "fetch");
+    query.mockResolvedValueOnce({ rows: [] } as never);
 
-  it.each(["provider_busy", "upstream_unavailable"])(
-    "preserves the approved version only on a confirmed preflight rejection (%s)",
-    async (code) => {
-      process.env.AUTO_APPLY_PROVIDER_SUBMIT_URL =
-        "https://provider.example/submit";
-      query.mockResolvedValueOnce({ rows: [] } as never);
-      query.mockResolvedValueOnce({
-        rows: [{ id: "attempt", version: 9, fields: [] }],
-      } as never);
-      query.mockResolvedValueOnce({ rows: [{ catalogUrl: null, fallbackCatalogUrl: null }] } as never);
-      query.mockResolvedValueOnce({ rows: [] } as never);
-      jest
-        .spyOn(global, "fetch")
-        .mockResolvedValue(Response.json({ code }, { status: 503 }));
+    await worker().submitApproved();
 
-      await worker().submitApproved();
-
-      expect(query).toHaveBeenNthCalledWith(
-        2,
-        expect.stringContaining("attempt.provider_retry_after <= now()"),
-        [["pilot"]],
-      );
-      if (code === "provider_busy") {
-        expect(query).toHaveBeenNthCalledWith(
-          4,
-          expect.stringContaining("then version + 1 else version end"),
-          ["attempt", 9, "submitting", "provider_busy"],
-        );
-      } else {
-        expect(query).toHaveBeenNthCalledWith(
-          4,
-          expect.stringContaining("provider_receipt = $3"),
-          ["attempt", 9, null, "submitting"],
-        );
-      }
-    },
-  );
-  it.each(["PROVIDER-001", null])(
-    "records the receipt (%s) or leaves submission unconfirmed",
-    async (receipt) => {
-      process.env.AUTO_APPLY_PROVIDER_SUBMIT_URL =
-        "https://provider.example/submit";
-      const job = {
-        id: "attempt",
-        version: 9,
-        opportunityId: "pilot",
-        fields: [
-          {
-            label: "Field of study",
-            value: "Physics",
-            choices: ["Physics", "Engineering"],
-          },
-        ],
-      };
-      query.mockResolvedValueOnce({ rows: [] } as never);
-      query.mockResolvedValueOnce({ rows: [job] } as never);
-      query.mockResolvedValueOnce({ rows: [{ catalogUrl: null, fallbackCatalogUrl: null }] } as never);
-      query.mockResolvedValueOnce({ rows: [] } as never);
-      const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue(
-        new Response(JSON.stringify(receipt ? { receipt } : {}), {
-          status: receipt ? 200 : 504,
-        }),
-      );
-
-      await worker().submitApproved();
-
-      expect(fetchMock).toHaveBeenCalledWith(
-        "https://provider.example/submit",
-        expect.objectContaining({
-          body: JSON.stringify({
-            ...job,
-            fields: [{ label: "Field of study", value: "Physics" }],
-          }),
-          headers: expect.objectContaining({ "Idempotency-Key": job.id }),
-        }),
-      );
-      expect(query).toHaveBeenNthCalledWith(
-        1,
-        expect.stringContaining("lease_until <= now()"),
-      );
-      expect(query).toHaveBeenNthCalledWith(
-        4,
-        expect.stringContaining("provider_receipt = $3"),
-        [job.id, job.version, receipt, "submitting"],
-      );
-    },
-  );
+    expect(fetchMock).not.toHaveBeenCalled();
+    const sql = query.mock.calls[0]?.[0] as string;
+    expect(sql).toContain("submission_dispatched is false");
+    expect(sql).toContain("submission_dispatched is null and lease_until is null");
+    expect(sql).toContain("or (submission_dispatched is null and lease_until is null) then null");
+    expect(sql).toContain("NULL is the legacy marker");
+    expect(sql).toContain("submission_dispatched = null");
+    expect(sql).toContain("where state = 'submitting' and (lease_until is null or lease_until <= now())");
+  });
   it("drafts a missing statement from saved facts and forwards it for review", async () => {
     const job = {
       id: "attempt",
@@ -792,48 +602,6 @@ describe("AutoApplyWorker", () => {
     expect(query).toHaveBeenNthCalledWith(3, expect.stringContaining("provider_receipt = $3"),
       ["attempt", 7, "RESTORED-1", "unconfirmed"]);
   });
-  it("requires a fresh review when the provider rejects the old mapping before submission", async () => {
-    process.env.AUTO_APPLY_PROVIDER_SUBMIT_URL =
-      "https://provider.example/submit";
-    query.mockResolvedValueOnce({ rows: [] } as never);
-    query.mockResolvedValueOnce({
-      rows: [{ id: "attempt", version: 9, mappingRevision, fields: [] }],
-    } as never);
-    query.mockResolvedValueOnce({ rows: [{ catalogUrl: null, fallbackCatalogUrl: null }] } as never);
-    query.mockResolvedValueOnce({ rows: [] } as never);
-    jest.spyOn(global, "fetch").mockResolvedValueOnce(
-      new Response(JSON.stringify({ code: "mapping_changed" }), {
-        status: 409,
-      }),
-    );
-    await worker().submitApproved();
-    expect(query).toHaveBeenNthCalledWith(
-      4,
-      expect.stringContaining("failure_reason = 'mapping_changed'"),
-      ["attempt", 9, "submitting"],
-    );
-    expect(query).toHaveBeenCalledTimes(4);
-  });
-  it.each([
-    ["https://provider.example/check#identity", "https://provider.example/check#identity"],
-    ["https://provider.example/check?session=private", null],
-  ])("pauses an approved attempt for a verified pre-submit handoff (%s)", async (url, savedUrl) => {
-    process.env.AUTO_APPLY_PROVIDER_SUBMIT_URL = "https://provider.example/submit";
-    query.mockResolvedValueOnce({ rows: [] } as never);
-    query.mockResolvedValueOnce({ rows: [{ id: "attempt", version: 9, mappingRevision, fields: [] }] } as never);
-    query.mockResolvedValueOnce({ rows: [{ catalogUrl: null, fallbackCatalogUrl: null }] } as never);
-    query.mockResolvedValueOnce({ rows: [] } as never);
-    const question = "Complete the security check on the provider’s website.";
-    jest.spyOn(global, "fetch").mockResolvedValueOnce(Response.json({
-      code: "provider_handoff", question, handoffUrl: url,
-    }, { status: 409 }));
-
-    await worker().submitApproved();
-
-    expect(query).toHaveBeenNthCalledWith(4, expect.stringContaining("handoff_required = true, handoff_step_url = $4"),
-      ["attempt", 9, question, savedUrl, null]);
-    expect(query).toHaveBeenCalledTimes(4);
-  });
   it.each([true, false])("records a cross-origin handoff only for the matching catalog binding (%s)", async (matches) => {
     const catalogUrl = "https://listing.example/opportunity";
     const fingerprint = createHash("sha256").update(catalogUrl).digest("hex");
@@ -848,19 +616,6 @@ describe("AutoApplyWorker", () => {
     const [, params] = query.mock.calls[1]!;
     expect(params?.[9]).toBe(matches ? handoffUrl : null);
     expect(params?.[14]).toBe(matches ? fingerprint : null);
-  });
-  it("leaves an incomplete handoff response unconfirmed", async () => {
-    process.env.AUTO_APPLY_PROVIDER_SUBMIT_URL = "https://provider.example/submit";
-    query.mockResolvedValueOnce({ rows: [] } as never);
-    query.mockResolvedValueOnce({ rows: [{ id: "attempt", version: 9, fields: [] }] } as never);
-    query.mockResolvedValueOnce({ rows: [{ catalogUrl: null, fallbackCatalogUrl: null }] } as never);
-    query.mockResolvedValueOnce({ rows: [] } as never);
-    jest.spyOn(global, "fetch").mockResolvedValueOnce(Response.json({ code: "provider_handoff" }, { status: 409 }));
-
-    await worker().submitApproved();
-
-    expect(query).toHaveBeenNthCalledWith(4, expect.stringContaining("provider_receipt = $3"),
-      ["attempt", 9, null, "submitting"]);
   });
   it("persists allowed provider choices with the pending question", async () => {
     query.mockResolvedValueOnce({

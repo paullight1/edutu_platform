@@ -78,24 +78,24 @@ async function advance(learner) {
     learner.answered = Date.now();
     await api(path + '/answer', index, 'POST', { version: data.version, answer: 'Physics' });
   } else if (data.state === 'needs_review') {
-    assert(!learner.approved, 'An approved attempt unexpectedly returned to review');
+    assert.equal(data.canSubmit, false);
     assert(data.review.some(field => field.attachment?.sourceName === 'Synthetic CV'));
-    await api(path + '/approve', index, 'POST', { version: data.version });
-    learner.approved = Date.now();
-  } else if (data.state === 'submitted') {
-    assert.match(data.receipt, /^SIMULATOR-CV-/);
-    assert(learner.approved);
+    const { data: handoff } = await api(path + '/manual-review', index, 'POST', { version: data.version, enabled: true });
+    assert.equal(handoff.reviewingOnProvider, true);
+    assert.equal(handoff.receipt, null);
+    assert.equal(handoff.state, 'needs_review');
     const { data: allowance } = await api('/me/auto-apply/allowance', index);
     assert.equal(allowance.used, 1);
-    learner.receipt = data.receipt;
     learner.completed = Date.now();
-    learner.phase = 'submitted';
+    learner.phase = 'handoff';
+  } else if (data.state === 'submitted' || data.state === 'submitting') {
+    assert.fail('A review-only attempt entered submission');
   } else if (['failed', 'cancelled', 'unconfirmed'].includes(data.state)) {
     learner.phase = data.state;
   }
 }
 
-const terminal = ['submitted', 'failed', 'cancelled', 'unconfirmed'];
+const terminal = ['handoff', 'failed', 'cancelled', 'unconfirmed'];
 let stats = initial;
 let nextSample = started;
 let testError;
@@ -129,14 +129,14 @@ try {
     startRetries: learners.reduce((sum, learner) => sum + learner.startRetries, 0),
     admissionMs: timings(learners.filter(learner => learner.admitted).map(learner => learner.admitted - learner.admitAt)),
     firstPromptMs: timings(learners.filter(learner => learner.answered).map(learner => learner.answered - learner.admitted)),
-    approvalToReceiptMs: timings(learners.filter(learner => learner.completed).map(learner => learner.completed - learner.approved)),
+    admissionToHandoffMs: timings(learners.filter(learner => learner.completed).map(learner => learner.completed - learner.admitted)),
     ...stats,
   }));
 }
 if (testError) throw testError;
-assert.equal(learners.filter(learner => learner.phase === 'submitted').length, initial.learners,
-  'Every learner must receive a confirmed receipt before the load deadline');
-assert.equal(new Set(learners.map(learner => learner.receipt)).size, initial.learners);
-assert.equal(stats.portalWrites, initial.learners);
-assert.equal(stats.portalApplicants, initial.learners);
+assert.equal(learners.filter(learner => learner.phase === 'handoff').length, initial.learners,
+  'Every learner must reach the provider handoff before the load deadline');
+assert.equal(new Set(learners.map(learner => learner.id)).size, initial.learners);
+assert.equal(stats.portalWrites, 0);
+assert.equal(stats.portalApplicants, 0);
 assert.equal(stats.duplicateWrites, 0);

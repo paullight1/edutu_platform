@@ -413,7 +413,7 @@ export class AutoApplyController {
         allowance: null,
         ...(manualApplication ? { manualApplication } : {}),
       };
-    if (!config?.submitEndpoint || !(await this.worker.supportsOpportunity(
+    if (!config || !(await this.worker.supportsOpportunity(
       id, false, rows[0].catalogUrl, rows[0].fallbackCatalogUrl,
     ))) {
       return {
@@ -556,7 +556,6 @@ export class AutoApplyController {
       step.href !== listing.href
         ? step
         : null;
-    const submissionConfigured = Boolean(config?.submitEndpoint && config.pilotIds.includes(attempt.opportunityId));
     return {
       ...attempt,
       ...(attempt.state === "needs_input" && attempt.attachmentRequired ? {
@@ -587,15 +586,14 @@ export class AutoApplyController {
           (attempt.state === "submitting" && submissionNotClaimed)),
       canPause: applicationIsDraft && ["queued", "running"].includes(attempt.state),
       canResume: applicationIsDraft && blockReason === null && attempt.state === "paused" &&
-        submissionConfigured,
+        Boolean(config?.pilotIds.includes(attempt.opportunityId)),
       canRetry:
         applicationIsDraft &&
         blockReason === null &&
         (["failed", "cancelled"].includes(attempt.state) || needsProvider) &&
         Boolean(config?.pilotIds.includes(attempt.opportunityId)),
-      canSubmit: readyReview && submissionConfigured && !attempt.reviewingOnProvider &&
-        !attempt.review?.some((field: { validationHint?: string }) => field.validationHint),
-      submissionUnavailable: readyReview && !submissionConfigured && !attempt.reviewingOnProvider,
+      canSubmit: false,
+      submissionUnavailable: false,
     };
   }
 
@@ -798,7 +796,7 @@ export class AutoApplyController {
                and private.auto_apply_block_reason(opportunity) is null)
            )
          returning attempt.id, attempt.state, attempt.version`,
-        [id, owner, toDatabaseUserId(owner), body.version, pause, config?.submitEndpoint ? config.pilotIds : []],
+        [id, owner, toDatabaseUserId(owner), body.version, pause, config?.pilotIds ?? []],
       );
       if (rows.length) return rows[0];
       await this.attempt(owner, id);
@@ -853,7 +851,7 @@ export class AutoApplyController {
     const current = await this.attempt(owner, id);
     if (body.action === "retry" && current.version === body.version && current.canRetry && current.allowanceRestored) {
       const config = autoApplyProviderConfig();
-      if (config?.submitEndpoint) {
+      if (config) {
         const { planTier } = await this.billing.getStatus(owner);
         try {
           const retried = await pool.query(
@@ -1006,63 +1004,8 @@ export class AutoApplyController {
   }
 
   @Post("attempts/:id/approve")
-  async approve(
-    @CurrentUser("authId") owner: string,
-    @Param("id", new ParseUUIDPipe()) id: string,
-    @Body(
-      new ZodValidationPipe(
-        z.object({ version: z.number().int().positive() }).strict(),
-      ),
-    )
-    body: { version: number },
-  ) {
-    const config = autoApplyProviderConfig();
-    if (!config?.submitEndpoint)
-      throw new ConflictException("Provider submission is unavailable");
-    const { rows } = await pool.query(
-      `update private.auto_apply_attempts attempt
-       set state = 'submitting', version = attempt.version + 1
-       from public.opportunity_applications application
-       join public.opportunities opportunity on opportunity.id = application.opportunity_id
-       where attempt.id = $1 and application.id = attempt.application_id
-         and application.user_id in ($2,$3) and application.status = 'draft'
-         and application.opportunity_id::text = any($5::text[])
-         and attempt.state = 'needs_review' and attempt.version = $4 and attempt.review is not null
-         and attempt.mapping_revision is not null and not attempt.reviewing_on_provider
-         and not exists (
-           select from jsonb_array_elements(attempt.review) field
-           where field ? 'validationHint' or not private.auto_apply_review_value_fits(field, field->>'value')
-             or (field ? 'choices' and not private.auto_apply_choices_value_allowed(
-               field -> 'choices', field ->> 'value', field ->> 'selectionMode'))
-         )
-         and private.auto_apply_block_reason(opportunity) is null
-       returning attempt.id`,
-      [id, owner, toDatabaseUserId(owner), body.version, config.pilotIds],
-    );
-    if (rows.length) return rows[0];
-    const current = await this.attempt(owner, id);
-    if (current.state === "submitting" && current.version === body.version + 1)
-      return { id };
-    if (current.reviewingOnProvider)
-      throw new ConflictException("This draft is set for submission on the provider site.");
-    if (current.state === "needs_review" && current.version === body.version &&
-        current.review?.some((field: { validationHint?: string }) => field.validationHint)) {
-      throw new UnprocessableEntityException("Correct the highlighted field before approving.");
-    }
-    if (current.state === "needs_review" && current.version === body.version &&
-      current.review?.some((field: { maxLength?: number; value: string }) =>
-        field.maxLength !== undefined && field.value.length > field.maxLength,
-      )
-    ) throw new UnprocessableEntityException("Shorten answers that exceed the provider's character limits.");
-    if (current.listingClosed)
-      throw new ConflictException("This opportunity has closed.");
-    if (current.applicantOnly)
-      throw new ConflictException(
-        "Complete and submit your own application on the provider’s website.",
-      );
-    throw new ConflictException(
-      "This draft has changed. Refresh it before approving.",
-    );
+  approve(): never {
+    throw new ConflictException("Review your application and submit it on the provider’s website.");
   }
 
   @Post("attempts/:id/retry-statement")
@@ -1337,9 +1280,8 @@ export class AutoApplyController {
     const config = autoApplyProviderConfig();
     const eligibleConfig = canJoinAutoApplyPilot(owner) ? config : null;
     const verifyForm = eligibleConfig?.verifyEndpoint !== undefined;
-    const canStart = Boolean(eligibleConfig?.submitEndpoint);
-    const planTier = canStart ? (await this.billing.getStatus(owner)).planTier : "none";
-    if (eligibleConfig?.submitEndpoint) {
+    const planTier = eligibleConfig ? (await this.billing.getStatus(owner)).planTier : "none";
+    if (eligibleConfig) {
       const { rows } = await pool.query<{
         opportunityId: string;
         catalogUrl: string | null;
@@ -1381,7 +1323,7 @@ export class AutoApplyController {
         );
       }
     }
-    const cv = canStart && body.cvId ? await this.applicationCvSnapshot(owner, body.cvId) : null;
+    const cv = eligibleConfig && body.cvId ? await this.applicationCvSnapshot(owner, body.cvId) : null;
     try {
       const { rows } = await pool.query<{ id: string }>(
         "select private.start_auto_apply($1,$2,$3,$4,$5,$6::jsonb) as id",
@@ -1390,7 +1332,7 @@ export class AutoApplyController {
           id,
           planTier,
           toDatabaseUserId(owner),
-          eligibleConfig?.submitEndpoint ? eligibleConfig.pilotIds : [],
+          eligibleConfig?.pilotIds ?? [],
           cv,
         ],
       );
@@ -1406,9 +1348,6 @@ export class AutoApplyController {
         case "application_not_found":
           throw new NotFoundException("Application not found");
         case "auto_apply_unavailable":
-          if (eligibleConfig && !canStart) {
-            throw new ServiceUnavailableException("Auto Apply is temporarily unavailable for this opportunity");
-          }
           throw new ConflictException(
             "Auto Apply is unavailable for this opportunity",
           );

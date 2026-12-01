@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, mkdir, open, readFile, realpath } from 'node:fs/promises';
+import { access, mkdir, readFile, realpath } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
 import { join } from 'node:path';
@@ -12,17 +12,14 @@ import { z } from 'zod';
 const text = z.string().max(16000);
 const cvPreviewRequest = z.object({ value: text.refine(value => Boolean(value.trim())) }).strict();
 const maxCvPreviewBytes = 512 * 1024;
-const field = z.object({ label: z.string().trim().min(1).max(200), value: text });
 const identity = z.object({
   id: z.string().uuid(), opportunityId: z.string().uuid(), version: z.number().int().positive(),
   catalogFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 });
-const maxPdfBytes = 10 * 1024 * 1024;
 const maxSupportingDocuments = 3;
 const educationSources = ['school', 'degree', 'major', 'graduationYear'];
 const documentMetadata = z.object({ name: z.string().regex(/^[A-Za-z0-9._-]{1,120}$/), sha256: z.string().regex(/^[a-f0-9]{64}$/) });
 const selectedDocument = documentMetadata.extend({ uploadId: z.string().uuid(), question: z.string().min(1).max(1000) });
-const submittedDocument = documentMetadata.extend({ base64: z.string().max(Math.ceil(maxPdfBytes / 3) * 4) });
 const prepareRequest = identity.extend({
   background: text,
   statement: text,
@@ -41,14 +38,8 @@ const prepareRequest = identity.extend({
   document: selectedDocument.optional(),
   documents: z.array(selectedDocument).optional(),
 });
-const submitRequest = identity.extend({
-  fields: z.array(field).min(1).max(60),
-  mappingRevision: z.string().regex(/^[a-f0-9]{64}$/),
-  document: submittedDocument.optional(),
-  documents: z.array(submittedDocument.extend({ question: z.string().min(1).max(1000) })).max(maxSupportingDocuments).optional(),
-});
 const configuredField = z.object({
-  label: field.shape.label,
+  label: z.string().trim().min(1).max(200),
   selector: z.string().min(1),
   source: z.enum(['background', 'statement', 'name', 'email', 'phone', 'answer', 'cv_pdf', 'support_pdf', ...educationSources]),
   question: z.string().trim().min(1).max(1000).optional(),
@@ -93,7 +84,7 @@ async function readJson(request) {
   let size = 0;
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > (request.url === '/submit' ? 16 : 1) * 1024 * 1024) return null;
+    if (size > 1024 * 1024) return null;
     chunks.push(chunk);
   }
   try {
@@ -268,7 +259,6 @@ async function inspectStep(page, step, fields, origin) {
   }, { index: formId, attributes: validationAttributes });
   const inputs = step.fields.map(item => page.locator(item.selector));
   const controls = [];
-  const selectedOptions = [];
   const maxLengths = [];
   const displayLabels = [];
   for (const [index, item] of step.fields.entries()) {
@@ -313,11 +303,9 @@ async function inspectStep(page, step, fields, origin) {
             selected.some(label => !labels.includes(label))) {
           throw new NeedChoice(questionFor(item), labels, selectionMode);
         }
-        selectedOptions[index] = options.filter(option => selected.includes(option.label));
       } else if (fields) {
         const option = options.find(option => option.label === fields[index].value);
         if (!option) throw new NeedChoice(questionFor(item), labels);
-        selectedOptions[index] = option;
       }
     } else if (item.source === 'cv_pdf' || item.source === 'support_pdf') {
       if (control.type !== 'file') throw new FormChanged();
@@ -358,7 +346,7 @@ async function inspectStep(page, step, fields, origin) {
   if (controls.some(control => control.type === 'file') && shape.encoding !== 'multipart/form-data') {
     throw new FormChanged();
   }
-  return { submit, inputs, selectedOptions, maxLengths, displayLabels, shape: { ...shape, controls } };
+  return { maxLengths, displayLabels, shape: { ...shape, controls } };
 }
 
 async function invalidNativeAnswer(context, steps) {
@@ -400,61 +388,6 @@ async function invalidNativeAnswer(context, steps) {
     }, { fields: candidates, attributes: validationAttributes });
   } finally {
     await checker.close();
-  }
-}
-
-async function fillApprovedStep(context, step, fields, inspected, supportingPdfs) {
-  for (const [index, item] of step.fields.entries()) {
-    const input = inspected.inputs[index];
-    const value = fields[index].value;
-    if (item.control === 'multi-select') {
-      await input.selectOption(inspected.selectedOptions[index].map(option => ({ value: option.value })));
-    } else if (item.control === 'select') {
-      await input.selectOption({ value: inspected.selectedOptions[index].value });
-    } else if (item.control === 'radio') {
-      await input.nth(inspected.selectedOptions[index].choiceIndex).check();
-    } else if (item.control === 'checkbox') {
-      await input.setChecked(inspected.selectedOptions[index].value === 'checked');
-    } else if (item.source === 'cv_pdf') {
-      const buffer = await cvPdf(context, value);
-      await input.setInputFiles({ name: 'edutu-cv.pdf', mimeType: 'application/pdf', buffer });
-    } else if (item.source === 'support_pdf') {
-      const supportingPdf = supportingPdfs.get(questionFor(item));
-      await input.setInputFiles({ name: supportingPdf.name, mimeType: 'application/pdf', buffer: supportingPdf.bytes });
-    } else if (value !== '' || !item.optional) {
-      await input.fill(value);
-    }
-  }
-
-  for (const [index, item] of step.fields.entries()) {
-    if (item.control === 'radio') {
-      const option = inspected.selectedOptions[index];
-      const checked = await inspected.inputs[index].evaluateAll(elements => elements.flatMap((element, choiceIndex) =>
-        element.checked && !element.matches(':disabled') && element.validity.valid ? [choiceIndex] : []));
-      if (checked.length !== 1 || checked[0] !== option.choiceIndex) throw new FormChanged();
-      continue;
-    }
-    if (item.control === 'multi-select') {
-      const expected = inspected.selectedOptions[index].map(option => option.value);
-      const actual = await inspected.inputs[index].evaluate(element => ({
-        selected: Array.from(element.selectedOptions, option => option.value),
-        valid: element.validity.valid,
-      }));
-      if (!actual.valid || actual.selected.length !== expected.length ||
-          actual.selected.some(value => !expected.includes(value))) throw new FormChanged();
-      continue;
-    }
-    const actual = await inspected.inputs[index].evaluate(element => ({
-      value: element.value, label: element.selectedOptions?.[0]?.label.trim(),
-      filename: element.files?.[0]?.name, valid: element.validity?.valid,
-      checked: element.checked, indeterminate: element.indeterminate,
-    }));
-    const expectedValue = item.control === 'checkbox'
-      ? (actual.checked ? 'Check this box' : 'Leave unchecked')
-      : item.control === 'select' ? actual.label : actual.value;
-    const matches = item.source === 'cv_pdf' ? actual.filename === 'edutu-cv.pdf'
-      : item.source === 'support_pdf' ? actual.filename === supportingPdfs.get(questionFor(item)).name : expectedValue === fields[index].value;
-    if (!actual.valid || actual.indeterminate || !matches) throw new FormChanged();
   }
 }
 
@@ -550,23 +483,19 @@ export function createBrowserProvider({ browser, forms, token, receiptsDirectory
       }
       return send(404, {});
     }
-    const submitting = request.url === '/submit';
+    if (request.url === '/submit') return send(409, { code: 'learner_submission_required' });
     const previewingCv = request.url === '/preview-cv';
     const verifyRoute = request.method === 'GET' && /^\/verify\/([a-f\d-]+)$/i.exec(request.url ?? '');
-    if (!verifyRoute && (request.method !== 'POST' || (!submitting && !previewingCv && request.url !== '/prepare'))) return send(404, {});
+    if (!verifyRoute && (request.method !== 'POST' || (!previewingCv && request.url !== '/prepare'))) return send(404, {});
     if (verifyRoute && !await ready()) return send(503, { code: 'provider_unavailable' });
     if (!healthy || !browser.isConnected()) return send(503, { code: 'provider_unavailable' });
     if (busy) return send(503, { code: 'provider_busy' });
     busy = true;
     // The API can send its next operation as soon as it receives a response.
-    // Release the browser slot first, after closing the context and receipt file.
+    // Release the browser slot first, after closing the browser context.
     let respondAfterCleanup;
     send = (status, payload) => { respondAfterCleanup = () => reply(status, payload); };
     let context;
-    let reservation;
-    let digest;
-    let receiptFile;
-    let writesStarted = false;
     let blockedNavigation = false;
     let activeStep;
     let catalogFingerprint;
@@ -597,7 +526,7 @@ export function createBrowserProvider({ browser, forms, token, receiptsDirectory
         opportunityId = id.data;
         verifiedOpportunityId = opportunityId;
       } else {
-        const parsed = (submitting ? submitRequest : prepareRequest).safeParse(await readJson(request));
+        const parsed = prepareRequest.safeParse(await readJson(request));
         if (!parsed.success) return send(400, {});
         job = parsed.data;
         opportunityId = job.opportunityId;
@@ -610,54 +539,14 @@ export function createBrowserProvider({ browser, forms, token, receiptsDirectory
       }
       const configuredFields = form.steps.flatMap(step => step.fields);
       const documentFields = configuredFields.filter(item => item.source === 'support_pdf');
-      const originalCvText = job && !submitting ? cvText(job.cv?.data) : '';
+      const originalCvText = job ? cvText(job.cv?.data) : '';
       let fields;
-      const supportingPdfs = new Map();
       let selectedDocuments;
       let documentQuestion;
       let statementQuestion;
       let statementMaxLength;
       if (verifyRoute) {
         fields = null;
-      } else if (submitting) {
-        if (request.headers['idempotency-key'] !== job.id) return send(400, {});
-        fields = job.fields;
-        if (fields.length !== configuredFields.length || fields.some((item, index) => item.label !== configuredFields[index].label)) {
-          return send(409, {});
-        }
-        const files = job.documents ?? (job.document && documentFields.length === 1
-          ? [{ ...job.document, question: questionFor(documentFields[0]) }] : []);
-        if ((job.document && job.documents) || files.length !== documentFields.length) throw new FormChanged();
-        let totalBytes = 0;
-        for (const document of files) {
-          const index = configuredFields.findIndex(item => item.source === 'support_pdf' && questionFor(item) === document.question);
-          if (index < 0 || supportingPdfs.has(document.question) || document.name !== fields[index].value) throw new FormChanged();
-          const bytes = Buffer.from(document.base64, 'base64');
-          totalBytes += bytes.length;
-          if (totalBytes > maxPdfBytes || bytes.subarray(0, 5).toString() !== '%PDF-' ||
-              createHash('sha256').update(bytes).digest('hex') !== document.sha256) throw new FormChanged();
-          supportingPdfs.set(document.question, { name: document.name, bytes });
-        }
-        receiptFile = join(receiptsDirectory, job.id);
-        const document = job.document ? { name: job.document.name, sha256: job.document.sha256 } : undefined;
-        const { catalogFingerprint: _, ...receiptJob } = job;
-        const documents = job.documents?.map(({ name, sha256, question }) => ({ name, sha256, question }));
-        digest = createHash('sha256').update(JSON.stringify({ ...receiptJob, document, documents })).digest('hex');
-        let existing;
-        try {
-          existing = await readFile(receiptFile, 'utf8');
-        } catch (error) {
-          if (error.code !== 'ENOENT') throw error;
-        }
-        if (existing !== undefined) {
-          try {
-            const saved = JSON.parse(existing);
-            if (saved.digest === digest && saved.receipt) return send(200, { receipt: saved.receipt });
-          } catch {
-            // An existing reservation without a receipt has an unknown outcome.
-          }
-          return send(409, {});
-        }
       } else {
         selectedDocuments = new Map((job.documents ?? (job.document ? [job.document] : [])).map(document => [document.question, document]));
         const profile = {
@@ -701,9 +590,8 @@ export function createBrowserProvider({ browser, forms, token, receiptsDirectory
       }
 
       const expected = new URL(form.steps[0].url);
-      browserDeadline = setTimeout(quarantineBrowser, submitting ? 50_000 : 22_000);
+      browserDeadline = setTimeout(quarantineBrowser, 22_000);
       context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false });
-      let allowedPost = null;
       const page = await context.newPage();
       await context.routeWebSocket('**/*', socket => socket.close());
       await context.route('**/*', route => {
@@ -717,15 +605,12 @@ export function createBrowserProvider({ browser, forms, token, receiptsDirectory
       // Playwright routes only the first URL in a redirect chain. Chromium pauses every hop.
       const network = await context.newCDPSession(page);
       const { frameTree } = await network.send('Page.getFrameTree');
-      network.on('Fetch.requestPaused', ({ requestId, request, resourceType, frameId, redirectedRequestId }) => {
+      network.on('Fetch.requestPaused', ({ requestId, request, resourceType, frameId }) => {
         const url = new URL(request.url);
         const sameOrigin = url.origin === expected.origin && url.protocol === expected.protocol && !url.username && !url.password;
         const mainFrame = frameId === frameTree.frame.id;
         const readOnly = request.method === 'GET' || request.method === 'HEAD';
-        const approvedPost = !redirectedRequestId && request.method === 'POST' &&
-          resourceType === 'Document' && url.href === allowedPost;
-        if (sameOrigin && mainFrame && (readOnly || approvedPost)) {
-          if (approvedPost) allowedPost = null;
+        if (sameOrigin && mainFrame && readOnly) {
           void network.send('Fetch.continueRequest', { requestId }).catch(() => {});
         } else {
           if (mainFrame && resourceType === 'Document') blockedNavigation = true;
@@ -735,14 +620,11 @@ export function createBrowserProvider({ browser, forms, token, receiptsDirectory
       await network.send('Fetch.enable', { patterns: [{ requestStage: 'Request' }] });
       page.setDefaultTimeout(5000);
       const receipt = page.locator(form.receiptSelector);
-      const inspect = async (step, values, navigate) => {
+      const inspect = async (step, values) => {
         activeStep = step;
         const stepUrl = new URL(step.url).href;
-        let status;
-        if (navigate) {
-          const portal = await page.goto(stepUrl, { waitUntil: 'domcontentloaded', timeout: 8000 });
-          status = portal?.status();
-        } else await page.waitForURL(stepUrl, { waitUntil: 'domcontentloaded', timeout: 8000 });
+        const portal = await page.goto(stepUrl, { waitUntil: 'domcontentloaded', timeout: 8000 });
+        const status = portal?.status();
         if (new URL(page.url()).origin !== expected.origin) throw new FormChanged();
         if (step.handoffSelector && await page.locator(step.handoffSelector).filter({ visible: true }).first().isVisible()) {
           throw new NeedPortalHandoff(step.handoffQuestion);
@@ -759,7 +641,7 @@ export function createBrowserProvider({ browser, forms, token, receiptsDirectory
       for (const step of form.steps) {
         stepNumber++;
         const values = fields?.slice(fieldIndex, fieldIndex + step.fields.length) ?? null;
-        const inspected = await inspect(step, values, true);
+        const inspected = await inspect(step, values);
         if (statementQuestion && statementQuestion.index >= fieldIndex &&
             statementQuestion.index < fieldIndex + step.fields.length) {
           statementMaxLength = inspected.maxLengths[statementQuestion.index - fieldIndex];
@@ -776,93 +658,45 @@ export function createBrowserProvider({ browser, forms, token, receiptsDirectory
           mappingRevision, ...(catalogFingerprint ? { catalogFingerprint } : {}),
         });
       }
-      if (submitting && job.mappingRevision !== mappingRevision) throw new FormChanged();
       const invalid = await invalidNativeAnswer(context, steps);
       if (invalid) {
-        return submitting
-          ? send(409, { code: 'invalid_review_answer', fieldIndex: invalid.index, hint: invalid.hint })
-          : send(200, { state: 'needs_input', question: invalid.question, answerHint: invalid.hint });
+        return send(200, { state: 'needs_input', question: invalid.question, answerHint: invalid.hint });
       }
-      if (!submitting) {
-        if (documentQuestion) return send(200, { state: 'needs_input', question: documentQuestion, attachmentRequired: true });
-        if (statementQuestion) {
-          const statementContextQuestions = configuredFields.filter(field => field.statementContext).map(questionFor).slice(0, 8);
-          return send(200, { state: 'needs_input', question: statementQuestion.question, draftStatement: true,
-            ...(statementMaxLength ? { statementMaxLength } : {}),
-            ...(statementContextQuestions.length ? { statementContextQuestions } : {}),
-          });
+      if (documentQuestion) return send(200, { state: 'needs_input', question: documentQuestion, attachmentRequired: true });
+      if (statementQuestion) {
+        const statementContextQuestions = configuredFields.filter(field => field.statementContext).map(questionFor).slice(0, 8);
+        return send(200, { state: 'needs_input', question: statementQuestion.question, draftStatement: true,
+          ...(statementMaxLength ? { statementMaxLength } : {}),
+          ...(statementContextQuestions.length ? { statementContextQuestions } : {}),
+        });
+      }
+      const review = steps.flatMap(({ step, values, shape, maxLengths, displayLabels }, pageIndex) => values.map((value, index) => {
+        const control = shape.controls[index];
+        const options = control.options;
+        const item = step.fields[index];
+        const providerLabel = item.control === 'checkbox' ? item.checkboxLabel : displayLabels[index];
+        const reviewed = { ...value,
+          ...(providerLabel && providerLabel !== value.label ? { providerLabel } : {}),
+          ...(steps.length > 1 ? { providerPage: { number: pageIndex + 1, total: steps.length } } : {}),
+        };
+        if (item.source === 'cv_pdf') {
+          const sourceName = value.value === originalCvText ? job.cv?.name : undefined;
+          return { ...reviewed, attachment: { type: 'pdf', ...(sourceName ? { sourceName } : {}) } };
         }
-        const review = steps.flatMap(({ step, values, shape, maxLengths, displayLabels }, pageIndex) => values.map((value, index) => {
-          const control = shape.controls[index];
-          const options = control.options;
-          const item = step.fields[index];
-          const providerLabel = item.control === 'checkbox' ? item.checkboxLabel : displayLabels[index];
-          const reviewed = { ...value,
-            ...(providerLabel && providerLabel !== value.label ? { providerLabel } : {}),
-            ...(steps.length > 1 ? { providerPage: { number: pageIndex + 1, total: steps.length } } : {}),
-          };
-          if (item.source === 'cv_pdf') {
-            const sourceName = value.value === originalCvText ? job.cv?.name : undefined;
-            return { ...reviewed, attachment: { type: 'pdf', ...(sourceName ? { sourceName } : {}) } };
-          }
-          if (item.source === 'support_pdf') {
-            const question = questionFor(item);
-            return { ...reviewed, attachment: { type: 'pdf', uploadId: selectedDocuments.get(question).uploadId,
-              ...(documentFields.length > 1 ? { question } : {}) } };
-          }
-          if (options) return { ...reviewed, choices: options.map(option => option.label),
-            ...(item.control === 'multi-select' ? {
-              selectionMode: control.required ? 'multiple_required' : 'multiple_optional',
-            } : {}),
-          };
-          return { ...reviewed, ...(maxLengths[index] ? { maxLength: maxLengths[index] } : {}),
-            ...(item.optional ? { optional: true } : {}) };
-        }));
-        return send(200, { state: 'needs_review', fields: review, mappingRevision, destinationHost: expected.host });
-      }
-      if (steps.some(({ values, maxLengths }) => maxLengths.some((limit, index) => values[index].value.length > limit))) {
-        throw new FormChanged();
-      }
-      if (steps.some(({ step, values }) => step.fields.some((item, index) => !item.optional && !values[index].value.trim()))) {
-        throw new FormChanged();
-      }
-
-      for (const [index, { step, values, shape }] of steps.entries()) {
-        const inspected = steps.length === 1
-          ? steps[0]
-          : await inspect(step, values, index === 0);
-        if (JSON.stringify(inspected.shape) !== JSON.stringify(shape)) throw new FormChanged();
-        await fillApprovedStep(context, step, values, inspected, supportingPdfs);
-        const filled = await inspectStep(page, step, values, expected.origin);
-        if (blockedNavigation || JSON.stringify(filled.shape) !== JSON.stringify(shape)) throw new FormChanged();
-        if (index === 0) {
-          await mkdir(receiptsDirectory, { recursive: true, mode: 0o700 });
-          try {
-            reservation = await open(receiptFile, 'wx', 0o600);
-          } catch (error) {
-            if (error.code === 'EEXIST') return send(409, {});
-            throw error;
-          }
-          if (process.platform === 'linux') {
-            const directory = await open(receiptsDirectory, 'r');
-            try {
-              await directory.sync();
-            } finally {
-              await directory.close();
-            }
-          }
+        if (item.source === 'support_pdf') {
+          const question = questionFor(item);
+          return { ...reviewed, attachment: { type: 'pdf', uploadId: selectedDocuments.get(question).uploadId,
+            ...(documentFields.length > 1 ? { question } : {}) } };
         }
-        allowedPost = shape.action;
-        writesStarted = true;
-        await filled.submit.click();
-        if (blockedNavigation || allowedPost !== null) throw new FormChanged();
-      }
-      await receipt.waitFor({ state: 'visible' });
-      const reference = (await receipt.innerText()).trim();
-      if (blockedNavigation || !reference || reference.length > 500 || new URL(page.url()).origin !== expected.origin) return send(502, {});
-      await reservation.writeFile(JSON.stringify({ receipt: reference, digest }));
-      await reservation.sync();
-      return send(200, { receipt: reference });
+        if (options) return { ...reviewed, choices: options.map(option => option.label),
+          ...(item.control === 'multi-select' ? {
+            selectionMode: control.required ? 'multiple_required' : 'multiple_optional',
+          } : {}),
+        };
+        return { ...reviewed, ...(maxLengths[index] ? { maxLength: maxLengths[index] } : {}),
+          ...(item.optional ? { optional: true } : {}) };
+      }));
+      return send(200, { state: 'needs_review', fields: review, mappingRevision, destinationHost: expected.host });
     } catch (error) {
       if (!response.headersSent) {
         if (verifyRoute) {
@@ -873,21 +707,21 @@ export function createBrowserProvider({ browser, forms, token, receiptsDirectory
           if (error instanceof FormChanged) return send(409, { code: 'mapping_changed', step: stepNumber });
           return send(502, { code: 'provider_unavailable', step: stepNumber });
         }
-        if (error instanceof NeedChoice && !submitting) {
+        if (error instanceof NeedChoice) {
           return send(200, { state: 'needs_input', question: error.question, choices: error.choices,
             ...(error.selectionMode ? { selectionMode: error.selectionMode } : {}),
           });
         }
-        if ((error instanceof NeedPortalHandoff || blockedNavigation) && !writesStarted && !reservation) {
+        if (error instanceof NeedPortalHandoff || blockedNavigation) {
           const handoffUrl = mappedHandoffUrl(activeStep);
-          return send(submitting ? 409 : 200, {
-            ...(submitting ? { code: 'provider_handoff' } : { state: 'needs_input', handoffRequired: true }),
+          return send(200, {
+            state: 'needs_input', handoffRequired: true,
             question: (error instanceof NeedPortalHandoff && error.message) ||
               'This provider requires you to continue on its website.',
             ...(handoffUrl ? { handoffUrl, ...(catalogFingerprint ? { handoffCatalogFingerprint: catalogFingerprint } : {}) } : {}),
           });
         }
-        if ((error instanceof FormChanged || error instanceof NeedChoice) && !writesStarted) return send(409, { code: 'mapping_changed' });
+        if (error instanceof FormChanged) return send(409, { code: 'mapping_changed' });
         send(502, {});
       }
     } finally {
@@ -895,7 +729,7 @@ export function createBrowserProvider({ browser, forms, token, receiptsDirectory
       const cleanupDeadline = new AbortController();
       try {
         const closed = await Promise.race([
-          Promise.allSettled([context?.close(), reservation?.close()]).then(() => true),
+          Promise.allSettled([context?.close()]).then(() => true),
           delay(5000, false, { signal: cleanupDeadline.signal }),
         ]);
         if (!closed) quarantineBrowser();

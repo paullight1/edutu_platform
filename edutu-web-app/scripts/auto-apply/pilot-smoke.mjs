@@ -281,11 +281,6 @@ try {
     destinationHost: new URL(base).host, catalogFingerprint: educationJob.catalogFingerprint,
     mappingRevision: prefilled.body.mappingRevision,
   } });
-  assert.deepEqual(await send('/submit', {
-    id: educationJob.id, version: 4, opportunityId: educationId, catalogFingerprint: '0'.repeat(64),
-    fields: prefilled.body.fields.map(({ label, value }) => ({ label, value })),
-    mappingRevision: prefilled.body.mappingRevision,
-  }), { status: 409, body: { code: 'mapping_changed' } });
   assert.equal(submitted.length, 0);
   assert.equal(prefilled.body.fields.find(field => field.label === 'Applicant').maxLength, 80);
   assert.equal(prefilled.body.fields.find(field => field.label === 'Field of study').value, 'Physics');
@@ -330,14 +325,6 @@ try {
       handoffCatalogFingerprint: educationJob.catalogFingerprint,
     },
   });
-  assert.deepEqual(await send('/submit', {
-    id: educationJob.id, version: 4, opportunityId: educationId, catalogFingerprint: educationJob.catalogFingerprint,
-    fields: prefilled.body.fields.map(({ label, value }) => ({ label, value })),
-    mappingRevision: prefilled.body.mappingRevision,
-  }), { status: 409, body: {
-    code: 'provider_handoff', question: securityHandoff.handoffQuestion, handoffUrl: base + '/documents#references',
-    handoffCatalogFingerprint: educationJob.catalogFingerprint,
-  } });
   assert.equal((await readReceipt()).status, 404);
   assert.equal(inputEvents, 0);
   assert.equal(intermediate.length, 0);
@@ -368,7 +355,7 @@ try {
       portalEntered.promise,
       pendingReview.then(() => { throw new Error('Review completed without visiting the portal'); }),
     ]);
-    const competing = await fetch(origin + '/submit', {
+    const competing = await fetch(origin + '/prepare', {
       method: 'POST', headers: { Authorization: 'Bearer fixture-only-token' },
     });
     assert.equal(competing.status, 503);
@@ -412,99 +399,11 @@ try {
   assert.equal(submitted.length, 0);
   assert.equal(intermediate.length, 0);
   const approved = { id, opportunityId, version: 5, fields: review.body.fields, mappingRevision: review.body.mappingRevision };
-  const invalidAnswer = { ...approved, fields: approved.fields.map(field =>
-    field.label === 'Remote placement' ? { ...field, value: 'Maybe' } : field) };
-  assert.deepEqual(await send('/submit', invalidAnswer), { status: 409, body: { code: 'mapping_changed' } });
-  assert.deepEqual(await send('/submit', { ...approved, mappingRevision: '0'.repeat(64) }),
-    { status: 409, body: { code: 'mapping_changed' } });
-  assert.equal(submitted.length, 0);
-  assert.equal(intermediate.length, 0);
-  formAction = '/changed';
-  assert.deepEqual(await send('/submit', approved), { status: 409, body: { code: 'mapping_changed' } });
-  assert.equal(unexpectedWrites, 0);
-  assert.equal(intermediate.length, 0);
-  assert.equal(submitted.length, 0);
-  formAction = '/send';
-  studyLabel = 'What do you study now?';
-  assert.deepEqual(await send('/submit', approved), { status: 409, body: { code: 'mapping_changed' } });
-  assert.equal(intermediate.length, 0);
-  const renamedStudy = await send('/prepare', job);
-  assert.equal(renamedStudy.body.fields.find(field => field.label === 'Field of study').providerLabel, 'What do you study now?');
-  studyLabel = 'Field of study';
-  applicantMaxLength = 40;
-  assert.deepEqual(await send('/submit', approved), { status: 409, body: { code: 'mapping_changed' } });
-  applicantMaxLength = 80;
-  const overLimit = { ...approved, fields: approved.fields.map(field =>
-    field.label === 'Applicant' ? { ...field, value: '🙂'.repeat(41) } : field) };
-  assert.deepEqual(await send('/submit', overLimit), { status: 409, body: { code: 'mapping_changed' } });
+  assert.deepEqual(await send('/submit', approved), { status: 409, body: { code: 'learner_submission_required' } });
+  assert.equal((await readReceipt()).status, 404);
   assert.equal(inputEvents, 0);
-  applicantAccessibleLabel = 'Emergency contact name';
-  assert.deepEqual(await send('/submit', approved), { status: 409, body: { code: 'mapping_changed' } });
-  const updatedReview = await send('/prepare', job);
-  assert.equal(updatedReview.body.fields.find(field => field.label === 'Applicant').providerLabel, 'Emergency contact name');
-  applicantAccessibleLabel = 'Applicant full name';
-  submitLabel = 'Withdraw application';
-  assert.deepEqual(await send('/submit', approved), { status: 409, body: { code: 'mapping_changed' } });
-  submitLabel = 'Send application';
-  remoteNoValue = 'not-available';
-  assert.deepEqual(await send('/submit', approved), { status: 409, body: { code: 'mapping_changed' } });
-  remoteNoValue = 'no';
-  unexplainedConsent = true;
-  assert.deepEqual(await send('/submit', approved), { status: 409, body: { code: 'mapping_changed' } });
-  assert.equal(intermediate.length, 0);
   assert.equal(submitted.length, 0);
-  unexplainedConsent = false;
-  assert.equal(inputEvents, 0);
-  const confirmation = await send('/submit', approved);
-  assert.deepEqual(confirmation, { status: 200, body: { receipt: 'Pilot receipt 001' } });
-  assert.ok(inputEvents > 0);
-  const closed = once(provider, 'close');
-  provider.close();
-  await closed;
-  provider = createBrowserProvider(providerOptions);
-  origin = await address(provider);
-  assert.equal((await fetch(origin + '/receipt/' + id)).status, 401);
-  const recovered = await readReceipt();
-  assert.equal(recovered.status, 200);
-  assert.deepEqual(await recovered.json(), confirmation.body);
-  assert.deepEqual(await send('/submit', approved), confirmation);
-  assert.equal((await send('/submit', { ...approved, version: 6 })).status, 409);
-  assert.deepEqual(submitted, [{ name: 'Example Learner', background: 'Research assistant', study: 'physics', remote: 'no' }]);
-  assert.equal(intermediate.length, multiPage ? 1 : 0);
-  if (multiPage) {
-    driftAfterFirstPost = true;
-    const changedMidFlight = await send('/submit', { ...approved, id: 'a0000000-0000-4000-8000-000000000003' });
-    assert.equal(changedMidFlight.status, 502);
-    assert.notEqual(changedMidFlight.body.code, 'mapping_changed');
-    assert.equal(intermediate.length, 2);
-    assert.equal(submitted.length, 1);
-    assert.equal(unexpectedWrites, 0);
-    formAction = '/send';
-    driftAfterFirstPost = false;
-
-    handoffAfterFirstPost = true;
-    const interrupted = { ...approved, id: 'a0000000-0000-4000-8000-000000000006' };
-    assert.deepEqual(await send('/submit', interrupted), { status: 502, body: {} });
-    assert.deepEqual(await send('/submit', interrupted), { status: 409, body: {} });
-    assert.equal(intermediate.length, 3);
-    assert.equal(submitted.length, 1);
-    handoffAfterFirstPost = false;
-    showHandoff = false;
-  }
-  replaySubmittedForm = true;
-  const redirected = { ...approved, id: 'a0000000-0000-4000-8000-000000000004' };
-  assert.equal((await send('/submit', redirected)).status, 502);
-  // The portal accepted the final POST but no usable receipt reached the adapter.
-  // A fresh adapter must preserve the reservation and refuse to send it again.
-  const stopped = once(provider, 'close');
-  provider.close();
-  await stopped;
-  provider = createBrowserProvider(providerOptions);
-  origin = await address(provider);
-  const unknownReceipt = await fetch(origin + '/receipt/' + redirected.id, { headers });
-  assert.equal(unknownReceipt.status, 404);
-  assert.equal((await send('/submit', redirected)).status, 409);
-  assert.equal(submitted.length, 2);
+  assert.equal(intermediate.length, 0);
   assert.equal(unexpectedWrites, 0);
   if (!multiPage) {
     const cleanupStarted = Promise.withResolvers();
@@ -573,7 +472,7 @@ try {
       stalledProvider.close();
     }
   }
-  console.log('Passed: read-only review, CV upload after approval, supporting PDF prompts, form revisions, redirects, and receipt recovery.');
+  console.log('Passed: read-only review, CV preview, supporting PDF prompts, and zero provider submissions.');
 } finally {
   provider?.close();
   portal.close();

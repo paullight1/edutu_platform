@@ -15,8 +15,6 @@ export type SupportingDocument = {
   question: string;
   bytes?: number;
 };
-type ProviderPdf = { name: string; sha256: string; base64: string };
-type ProviderSupportingPdf = ProviderPdf & { question: string };
 export const maxSupportingPdfBytes = 10 * 1024 * 1024;
 
 function savedDocuments(job: { document: SupportingDocument | null; documents?: Record<string, SupportingDocument> | null }) {
@@ -413,9 +411,9 @@ export class AutoApplyWorker {
     if (this.batchRunning) return;
     this.batchRunning = true;
     try {
-      // Both operations use the same browser slot. Schedule them together so
-      // a submission tick cannot keep preparation from ever claiming work.
-      await this.submitApproved().catch(() => this.logger.warn("Auto Apply submission batch could not run"));
+      // Auto Apply prepares drafts only. The learner reviews the prepared
+      // answers and submits on the provider's site. Keep recovery of any
+      // legacy submission leases in the receipt reconciliation job below.
       await this.process();
     } finally {
       this.batchRunning = false;
@@ -423,191 +421,10 @@ export class AutoApplyWorker {
   }
 
   async submitApproved() {
-    const config = autoApplyProviderConfig();
-    if (!config?.submitEndpoint || this.busy) return;
-    this.busy = true;
-    try {
-      await this.recoverExpiredSubmissions();
-      const { rows } = await pool.query<{
-        id: string;
-        version: number;
-        opportunityId: string;
-        catalogUrl: string | null;
-        fallbackCatalogUrl: string | null;
-        mappingRevision: string;
-        ownerId: string;
-        document: SupportingDocument | null;
-        fields: {
-          label: string;
-          value: string;
-          attachment?: { uploadId?: string; question?: string };
-        }[];
-        documents?: Record<string, SupportingDocument> | null;
-      }>(
-        `with candidate as (
-           select attempt.id, application.opportunity_id, opportunity.application_url, opportunity.apply_url
-           from private.auto_apply_attempts attempt
-           join public.opportunity_applications application on application.id = attempt.application_id
-           join public.opportunities opportunity on opportunity.id = application.opportunity_id
-           where attempt.state = 'submitting' and attempt.lease_until is null
-             and (attempt.provider_retry_after is null or attempt.provider_retry_after <= now())
-             and attempt.mapping_revision is not null
-             and application.status = 'draft' and application.opportunity_id::text = any($1::text[])
-             and private.auto_apply_block_reason(opportunity) is null
-           order by attempt.created_at limit 1 for update of attempt skip locked
-         )
-         update private.auto_apply_attempts attempt
-           set lease_until = now() + interval '90 seconds', submission_dispatched = false
-         from candidate where attempt.id = candidate.id
-         returning attempt.id, attempt.version, candidate.opportunity_id as "opportunityId", attempt.review as fields,
-           candidate.application_url as "catalogUrl", candidate.apply_url as "fallbackCatalogUrl",
-           attempt.mapping_revision as "mappingRevision", attempt.owner_id as "ownerId",
-           attempt.supporting_document as document, attempt.supporting_documents as documents`,
-        [config.pilotIds],
-      );
-      const job = rows[0];
-      if (!job) return;
-
-      const claimedCatalogFingerprint = catalogFingerprint(job.catalogUrl, job.fallbackCatalogUrl);
-      let supportingPayload: { document?: ProviderPdf; documents?: ProviderSupportingPdf[] } = {};
-      const attachments = job.fields.filter((field) => field.attachment?.uploadId);
-      if (attachments.length) {
-        let failureReason = "attachment_changed";
-        try {
-          const saved = savedDocuments(job);
-          const documents: ProviderSupportingPdf[] = [];
-          let totalBytes = 0;
-          for (const { attachment, value } of attachments) {
-            const matches = saved.filter(item => item.uploadId === attachment?.uploadId && item.name === value &&
-              (!attachment?.question || attachment.question === item.question));
-            if (matches.length !== 1) throw new Error();
-            const [selected] = matches;
-            const file = await this.uploads.getApplicationPdf(toDatabaseUserId(job.ownerId), selected.uploadId);
-            if (file.sha256 !== selected.sha256 || file.name !== selected.name) throw new Error();
-            totalBytes += file.bytes.length;
-            if (totalBytes > maxSupportingPdfBytes) {
-              failureReason = "attachment_size_limit";
-              throw new Error();
-            }
-            documents.push({ name: file.name, sha256: file.sha256, base64: file.bytes.toString("base64"), question: selected.question });
-          }
-          if (documents.length === 1 && !attachments[0]?.attachment?.question) {
-            const { question: _, ...document } = documents[0]!;
-            supportingPayload = { document };
-          } else supportingPayload = { documents };
-        } catch {
-          await pool.query(
-            `update private.auto_apply_attempts set state = 'failed', failure_reason = $3,
-             supporting_document = null, supporting_documents = null, review = null, mapping_revision = null, destination_host = null,
-             lease_until = null, version = version + 1
-             where id = $1 and version = $2 and state = 'submitting' and lease_until is not null`,
-            [job.id, job.version, failureReason],
-          );
-          return;
-        }
-      }
-
-      // Record the boundary before handing any personal data to the provider adapter.
-      const { rows: live } = await pool.query<{ catalogUrl: string | null; fallbackCatalogUrl: string | null }>(
-        `update private.auto_apply_attempts attempt
-         set lease_until = now() + interval '90 seconds', submission_dispatched = true
-         from public.opportunity_applications application
-         join public.opportunities opportunity on opportunity.id = application.opportunity_id
-         where attempt.id = $1 and attempt.version = $2 and attempt.state = 'submitting'
-           and attempt.submission_dispatched is false and attempt.lease_until > now()
-           and application.id = attempt.application_id and application.status = 'draft'
-           and private.auto_apply_block_reason(opportunity) is null
-         returning opportunity.application_url as "catalogUrl", opportunity.apply_url as "fallbackCatalogUrl"`,
-        [job.id, job.version],
-      );
-      if (!live[0]) return;
-      if (catalogFingerprint(live[0].catalogUrl, live[0].fallbackCatalogUrl) !== claimedCatalogFingerprint) {
-        await this.failChangedMapping(job.id, job.version, "submitting");
-        return;
-      }
-
-      let receipt: string | null = null;
-      let deferred = false;
-      let rejected: unknown;
-      try {
-        const response = await fetch(config.submitEndpoint, {
-          method: "POST",
-          redirect: "error",
-          headers: {
-            Authorization: `Bearer ${config.token}`,
-            "Content-Type": "application/json",
-            "Idempotency-Key": job.id,
-          },
-          body: JSON.stringify({
-            id: job.id,
-            version: job.version,
-            opportunityId: job.opportunityId,
-            catalogFingerprint: claimedCatalogFingerprint,
-            mappingRevision: job.mappingRevision,
-            fields: job.fields.map(({ label, value }) => ({ label, value })),
-            ...supportingPayload,
-          }),
-          signal: AbortSignal.timeout(60_000),
-        });
-        if (response.ok) {
-          receipt = receiptResponse.parse(await response.json()).receipt;
-        } else if (await wasProviderBusy(response)) {
-          deferred = true;
-        } else if (response.status === 409) {
-          rejected = await response.json().catch(() => null);
-        }
-      } catch {
-        this.logger.warn("Auto Apply submission confirmation unavailable");
-      }
-
-      if (deferred) {
-        // The adapter reports this specific response before opening a browser context.
-        await this.deferProviderAttempt(
-          job.id,
-          job.version,
-          "submitting",
-          "provider_busy",
-        );
-        return;
-      }
-      if (providerMappingChangedResponse.safeParse(rejected).success) {
-        await this.failChangedMapping(job.id, job.version, "submitting");
-        return;
-      }
-      const invalidAnswer = z.object({
-        code: z.literal("invalid_review_answer"),
-        fieldIndex: z.number().int().min(0).max(job.fields.length - 1),
-        hint: z.string().trim().min(1).max(400),
-      }).safeParse(rejected);
-      if (invalidAnswer.success) {
-        await pool.query(
-          `update private.auto_apply_attempts set state = 'needs_review',
-           review = jsonb_set(review, array[$3::text, 'validationHint'], to_jsonb($4::text)),
-           lease_until = null, submission_dispatched = null, version = version + 1
-           where id = $1 and version = $2 and state = 'submitting' and lease_until is not null`,
-          [job.id, job.version, invalidAnswer.data.fieldIndex, invalidAnswer.data.hint],
-        );
-        return;
-      }
-      const handoff = providerHandoffResponse.safeParse(rejected);
-      if (handoff.success) {
-        const [handoffUrl, fingerprint] = validatedHandoff(handoff.data.handoffUrl,
-          handoff.data.handoffCatalogFingerprint, claimedCatalogFingerprint);
-        await pool.query(
-          `update private.auto_apply_attempts set state = 'needs_input', question = $3,
-           handoff_required = true, handoff_step_url = $4, handoff_catalog_fingerprint = $5,
-           destination_host = null,
-           lease_until = null, submission_dispatched = null, version = version + 1,
-           provider_busy_retries = 0, provider_retry_after = null
-           where id = $1 and version = $2 and state = 'submitting' and lease_until is not null`,
-          [job.id, job.version, handoff.data.question, handoffUrl, fingerprint],
-        );
-        return;
-      }
-      await this.completeSubmission(job.id, job.version, receipt, "submitting");
-    } finally {
-      this.busy = false;
-    }
+    // Kept as a compatibility hook for callers from older deployments. A
+    // reviewed application is never submitted by the worker. Recovery only
+    // deals with an attempt that was already in the old submitting state.
+    await this.recoverExpiredSubmissions();
   }
 
   @Cron("10,40 * * * * *")
@@ -635,8 +452,8 @@ export class AutoApplyWorker {
 
   @Cron("*/30 * * * * *")
   async reconcileUnconfirmed() {
+    await this.recoverExpiredSubmissions();
     if (!autoApplyReceiptConfig()) return;
-    if (!autoApplyProviderConfig()?.submitEndpoint) await this.recoverExpiredSubmissions();
     const { rows } = await pool.query<{ id: string; version: number }>(
       `with due as (
          select attempt.id from private.auto_apply_attempts attempt
@@ -659,12 +476,29 @@ export class AutoApplyWorker {
 
   private async recoverExpiredSubmissions() {
     await pool.query(`update private.auto_apply_attempts
-      set state = case when submission_dispatched is false then 'submitting' else 'unconfirmed' end,
+      set state = case
+          when submission_dispatched is false
+            or (submission_dispatched is null and lease_until is null) then 'needs_review'
+          else 'unconfirmed'
+        end,
         lease_until = null, version = version + 1, submission_dispatched = null,
-        receipt_check_after = case when submission_dispatched is false then null else now() end,
-        profile_snapshot = case when submission_dispatched is false then profile_snapshot else null end,
+        -- NULL is the legacy marker: the old worker may have reached the
+        -- provider when its lease expired, so preserve uncertainty and never
+        -- make that attempt re-submittable. An unleased NULL marker is the
+        -- older queued approval path and is safe to return to review.
+        receipt_check_after = case
+          when submission_dispatched is false
+            or (submission_dispatched is null and lease_until is null) then null
+          else now()
+        end,
+        profile_snapshot = case
+          when submission_dispatched is false
+            or (submission_dispatched is null and lease_until is null) then profile_snapshot
+          else null
+        end,
+        reviewing_on_provider = false,
         provider_busy_retries = 0, provider_retry_after = null
-      where state = 'submitting' and lease_until <= now()`);
+      where state = 'submitting' and (lease_until is null or lease_until <= now())`);
   }
 
   async reconcileReceipt(id: string, version: number) {
@@ -1066,9 +900,6 @@ export function autoApplyProviderConfig() {
     pilotIds,
     capabilitiesEndpoint,
     verifyEndpoint,
-    submitEndpoint: sameOriginEndpoint(
-      process.env.AUTO_APPLY_PROVIDER_SUBMIT_URL,
-    ),
     cvPreviewEndpoint: sameOriginEndpoint(
       process.env.AUTO_APPLY_PROVIDER_CV_PREVIEW_URL,
     ),

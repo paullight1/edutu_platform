@@ -41,132 +41,53 @@ async function migrateAutoApply() {
   );
 }
 
-it("reclaims submissions interrupted before dispatch and preserves uncertainty after dispatch", async () => {
+it("returns safe legacy approvals to review and preserves uncertainty without resubmitting", async () => {
   await migrateAutoApply();
   const second = "33333333-3333-4333-8333-333333333333";
   const third = "44444444-4444-4444-8444-444444444444";
+  const fourth = "55555555-5555-4555-8555-555555555555";
   await database.query(
-    "insert into opportunities(id,title) values($1,'Dispatched'),($2,'Legacy')",
-    [second, third],
+    "insert into opportunities(id,title) values($1,'Dispatched'),($2,'Legacy'),($3,'Queued legacy')",
+    [second, third, fourth],
   );
-  const trackers = (
-    await database.query<{ id: string; opportunity_id: string }>(
-      `insert into opportunity_applications(user_id, opportunity_id) values ($1,$2),($1,$3),($1,$4)
+  const trackers = (await database.query<{ id: string; opportunity_id: string }>(
+    `insert into opportunity_applications(user_id, opportunity_id) values ($1,$2),($1,$3),($1,$4),($1,$5)
        returning id,opportunity_id`,
-      [OWNER, OPP, second, third],
-    )
-  ).rows;
+    [OWNER, OPP, second, third, fourth],
+  )).rows;
   for (const [index, tracker] of trackers.entries()) {
     await database.query(
       `insert into private.auto_apply_attempts(application_id, owner_id, state, version, lease_until, submission_dispatched,
           mapping_revision, destination_host, review, profile_snapshot)
-        values($1,$2,'submitting',7,now()-interval '1 minute',$3,repeat('a',64),'provider.example',
+        values($1,$2,'submitting',7,${index === 3 ? "null" : "now()-interval '1 minute'"},$3,repeat('a',64),'provider.example',
           '[{"label":"Name","value":"Example Learner"}]', '{"education":{"school":"Example school"}}')`,
-      [tracker.id, OWNER, [false, true, null][index]],
+      [tracker.id, OWNER, [false, true, null, null][index]],
     );
   }
-  const snapshot = async () =>
-    (
-      await database.query<{
-        id: string;
-        opportunity_id: string;
-        state: string;
-        version: number;
-        profile_snapshot: unknown;
-        receipt: string | null;
-      }>(
-        `select attempt.id, application.opportunity_id, attempt.state, attempt.version, attempt.profile_snapshot,
+  const snapshot = async () => (await database.query<{
+    id: string; opportunity_id: string; state: string; version: number; profile_snapshot: unknown; receipt: string | null;
+  }>(
+    `select attempt.id, application.opportunity_id, attempt.state, attempt.version, attempt.profile_snapshot,
         attempt.provider_receipt as receipt
        from private.auto_apply_attempts attempt join opportunity_applications application on application.id=attempt.application_id
        order by application.opportunity_id`,
-      )
-    ).rows;
-  const fetchMock = jest
-    .spyOn(global, "fetch")
-    .mockImplementation(async (_input, options) => {
-      const [ready, sent, legacy] = await snapshot();
-      expect(ready).toMatchObject({
-        state: "submitting",
-        version: 8,
-        profile_snapshot: expect.any(Object),
-      });
-      for (const row of [sent, legacy]) {
-        expect(row).toMatchObject({
-          state: "unconfirmed",
-          version: 8,
-          profile_snapshot: null,
-        });
-      }
-      expect(JSON.parse(String(options?.body))).toMatchObject({
-        id: ready.id,
-        version: 8,
-        opportunityId: OPP,
-      });
-      return Response.json({ receipt: "RECOVERED-BEFORE-DISPATCH" });
-    });
+  )).rows;
+  const fetchMock = jest.spyOn(global, "fetch");
   const env = process.env;
-  process.env = {
-    ...env,
-    AUTO_APPLY_PROVIDER_PREPARE_URL: "https://provider.example/prepare",
-    AUTO_APPLY_PROVIDER_SUBMIT_URL: "https://provider.example/submit",
-    AUTO_APPLY_PROVIDER_TOKEN: "fixture",
-    AUTO_APPLY_PILOT_OPPORTUNITIES: [OPP, second, third].join(","),
-  };
+  process.env = { ...env, AUTO_APPLY_PROVIDER_PREPARE_URL: "https://provider.example/prepare",
+    AUTO_APPLY_PROVIDER_SUBMIT_URL: "https://provider.example/submit", AUTO_APPLY_PROVIDER_TOKEN: "fixture",
+    AUTO_APPLY_PILOT_OPPORTUNITIES: [OPP, second, third, fourth].join(",") };
   try {
     const worker = new AutoApplyWorker({} as never, {} as never);
     await worker.submitApproved();
     await worker.submitApproved();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
     expect(await snapshot()).toMatchObject([
-      { state: "submitted", version: 9, receipt: "RECOVERED-BEFORE-DISPATCH" },
+      { state: "needs_review", version: 8, profile_snapshot: expect.any(Object) },
       { state: "unconfirmed", version: 8, receipt: null },
       { state: "unconfirmed", version: 8, receipt: null },
+      { state: "needs_review", version: 8, profile_snapshot: expect.any(Object) },
     ]);
-    const [verified, manuallyRecorded] = await snapshot();
-    await database.query(
-      `update opportunity_applications set status = 'submitted',
-        metadata = '{"submission_source":"auto_apply","auto_apply_confirmation":{"attemptId":"forged","attemptVersion":999}}'
-        where opportunity_id = $1`,
-      [manuallyRecorded.opportunity_id],
-    );
-    const outbox = await database.query<{
-      payload: {
-        title: string;
-        body: string;
-        metadata: Record<string, unknown>;
-      };
-    }>(
-      "select payload from notification_queue where payload #>> '{metadata,status}' = 'submitted'",
-    );
-    expect(outbox.rows).toHaveLength(2);
-    const verifiedNotice = outbox.rows.find(
-      ({ payload }) => payload.metadata.opportunityId === OPP,
-    )?.payload;
-    expect(verifiedNotice).toMatchObject({
-      title: "Application receipt confirmed",
-      body: expect.stringContaining("Example Fellowship"),
-      metadata: {
-        source: "application-status",
-        status: "submitted",
-        submissionVerified: true,
-        attemptId: verified.id,
-        attemptVersion: verified.version,
-        url: "/auto-apply/" + verified.id,
-      },
-    });
-    expect(JSON.stringify(verifiedNotice)).not.toContain(
-      "RECOVERED-BEFORE-DISPATCH",
-    );
-    const manualNotice = outbox.rows.find(
-      ({ payload }) =>
-        payload.metadata.opportunityId === manuallyRecorded.opportunity_id,
-    )?.payload;
-    expect(manualNotice).toMatchObject({
-      title: "Submission recorded",
-      metadata: { url: "/applied" },
-    });
-    expect(manualNotice?.metadata).not.toHaveProperty("submissionVerified");
-    expect(manualNotice?.metadata).not.toHaveProperty("attemptId");
   } finally {
     process.env = env;
     fetchMock.mockRestore();

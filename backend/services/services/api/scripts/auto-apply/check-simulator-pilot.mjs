@@ -121,47 +121,12 @@ async function checkQuota() {
 }
 
 async function checkSubmitConfig() {
-  const { id: opportunityId } = fixtures[0];
-  const tracker = await api('/me/applications', 'POST', { opportunityId });
-  const availability = '/me/auto-apply/opportunities/' + opportunityId;
-  const start = '/me/auto-apply/applications/' + tracker.id;
-  const configure = mode => api('/fixture/auto-apply/submit-config', 'PUT', { mode });
-  for (const mode of ['missing', 'invalid']) {
-    await configure(mode);
-    const listing = await api(availability);
-    assert.equal(listing.available, false);
-    assert.equal(listing.providerUnavailable, true);
-    await api(start, 'POST', {}, 503);
-    assert.equal((await api('/me/auto-apply/allowance')).used, 0);
+  const listing = '/me/auto-apply/opportunities/' + fixtures[1].id;
+  for (const mode of ['ready', 'invalid', 'missing']) {
+    await api('/fixture/auto-apply/submit-config', 'PUT', { mode });
+    assert.equal((await api(listing)).available, true);
   }
-
-  await configure('ready');
-  assert.equal((await api(availability)).available, true);
-  const { id } = await api(start, 'POST', {});
-  await configure('missing');
-  assert.equal((await api(start, 'POST', {})).id, id);
-  assert.equal((await api(availability)).attempt.id, id);
-  const path = '/me/auto-apply/attempts/' + id;
-  const question = await waitFor(path, value => value.state === 'needs_input');
-  await api(path + '/answer', 'POST', { version: question.version, answer: 'Digital access for students in rural communities' });
-  const review = await waitFor(path, value => value.state === 'needs_review');
-  assert.equal(review.canSubmit, false);
-  assert.equal(review.submissionUnavailable, true);
-  assert.match((await api(path + '/approve', 'POST', { version: review.version }, 409)).message, /submission is unavailable/i);
-  await configure('ready');
-  const restored = await api(path);
-  assert.equal(restored.id, id);
-  assert.equal(restored.version, review.version);
-  assert.deepEqual(restored.review, review.review);
-  assert.equal(restored.canSubmit, true);
-  assert.equal(restored.submissionUnavailable, false);
-  const corrected = await api(path + '/review', 'PUT', { version: restored.version,
-    values: restored.review.map(field => field.label === 'Applicant name' ? profile.contact.name : field.value),
-  });
-  await api(path + '/approve', 'POST', { version: corrected.version });
-  assert.match((await waitFor(path, value => value.state === 'submitted')).receipt, /^SIMULATOR-ITU-/);
-  assert.equal((await api('/me/auto-apply/allowance')).used, 1);
-  console.log('Incomplete submission configuration used no allowance and the saved attempt finished after restoration.');
+  await checkSelectedCv();
 }
 
 async function checkFormPreflight() {
@@ -251,7 +216,7 @@ async function checkManualReview() {
   await api(path + '/approve', 'POST', { version: manual.version }, 409);
   await api(path + '/control', 'POST', { version: manual.version, action: 'cancel' }, 409);
   const edutu = await switchMode(manual.version, false);
-  assert.equal(edutu.canSubmit, true);
+  assert.equal(edutu.canSubmit, false);
   assert.equal(edutu.canRecordManualSubmission, false);
   assert.deepEqual(await api('/fixture/auto-apply/portal-posts'), { posts: 0 });
   const resumed = await switchMode(edutu.version, true);
@@ -262,7 +227,7 @@ async function checkManualReview() {
   await api(path + '/approve', 'POST', { version: resumed.version }, 409);
   assert.deepEqual(await api('/fixture/auto-apply/portal-posts'), { posts: 1 });
   assert.equal((await api('/me/auto-apply/allowance')).used, 1);
-  console.log('Provider-site submission kept the reviewed draft and blocked Edutu approval until the learner switched back.');
+  console.log('Provider-site submission kept the reviewed draft and blocked Edutu submission in both review modes.');
 }
 
 async function checkTrackerSync() {
@@ -882,8 +847,9 @@ async function checkSelectedCv() {
   const opportunityId = fixtures[1].id;
   assert.equal((await api('/me/auto-apply/opportunities/' + opportunityId)).available, true);
   const cvs = await api('/me/auto-apply/cvs');
-  assert.equal(cvs.length, 2);
-  const selected = cvs.find(cv => cv.name === 'Synthetic Research CV');
+  const chooseResearchCv = process.argv.includes('--selected-cv');
+  if (chooseResearchCv) assert.equal(cvs.length, 2);
+  const selected = chooseResearchCv ? cvs.find(cv => cv.name === 'Synthetic Research CV') : cvs[0];
   assert(selected);
   const tracker = await api('/me/applications', 'POST', { opportunityId });
   const attempt = await api('/me/auto-apply/applications/' + tracker.id, 'POST', { cvId: selected.id });
@@ -904,7 +870,8 @@ async function checkSelectedCv() {
     console.log(`${liveAiProvider} drafted a statement for the fictional learner through Edutu.`);
   }
   const file = review.review.find(field => field.attachment?.sourceName === selected.name);
-  assert.match(file?.value ?? '', /optics/i);
+  assert(file?.value);
+  if (chooseResearchCv) assert.match(file.value, /optics/i);
   const preview = await api(path + '/cv-preview', 'POST', { version: review.version, fieldIndex: review.review.indexOf(file) });
   assert.equal(Buffer.from(preview.pdf, 'base64').subarray(0, 5).toString(), '%PDF-');
   assert.equal(review.receipt, null);
@@ -913,18 +880,23 @@ async function checkSelectedCv() {
   const values = review.review.map(field => field.label === 'Statement of purpose' ? statement : field.value);
   const edited = await api(path + '/review', 'PUT', { version: review.version, values });
   assert(edited.version > review.version);
-  await api(path + '/approve', 'POST', { version: review.version }, 409);
+  const saved = await api(path);
+  assert.equal(saved.canSubmit, false);
+  assert.equal(saved.canStartManualSubmission, true);
+  await api(path + '/approve', 'POST', { version: edited.version }, 409);
+  await api(path + '/manual-review', 'POST', { version: review.version, enabled: true }, 409);
+  const handoff = await api(path + '/manual-review', 'POST', { version: edited.version, enabled: true });
+  assert.equal(handoff.state, 'needs_review');
+  assert.equal(handoff.reviewingOnProvider, true);
+  assert.equal(handoff.review.find(field => field.label === 'Statement of purpose').value, statement);
+  assert.equal(handoff.handoffUrl, 'https://provider.example/application/' + opportunityId);
+  assert.equal(handoff.receipt, null);
   assert.deepEqual(await api('/fixture/auto-apply/cv-submissions'), []);
-  await api(path + '/approve', 'POST', { version: edited.version });
-  const completed = await waitFor(path, value => value.state === 'submitted');
-  assert.match(completed.receipt, fixtures[1].receipt);
-  assert.equal(completed.manuallySubmitted, false);
-  assert.deepEqual(await api('/fixture/auto-apply/cv-submissions'), [{ answer: 'Physics', statement, filename: 'edutu-cv.pdf' }]);
   assert.equal((await api('/me/auto-apply/allowance')).used, 1);
-  console.log(`Selected ${selected.name} from two CVs, answered the notification, reviewed and edited the draft, rejected stale approval, approved once, and received ${completed.receipt}.`);
+  console.log(`Selected ${selected.name}, edited the draft, and opened the learner handoff with zero provider submissions.`);
 }
 
-if (process.argv.includes('--selected-cv')) await checkSelectedCv();
+if (process.argv.includes('--selected-cv') || process.argv.length === 2) await checkSelectedCv();
 else if (quotaCheck) await checkQuota();
 else if (process.argv.includes('--submit-config')) await checkSubmitConfig();
 else if (checkPhoneReuse) await checkRememberPhone();
