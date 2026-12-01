@@ -1,6 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-export type SelectedApplicationCv = { id: string; name: string };
+export type SelectedApplicationCv = {
+  id: string;
+  name: string;
+  /** Present for a copy created for one opportunity; never replaces the source. */
+  tailoredForOpportunityId?: string;
+};
 type SelectionListener = (value: SelectedApplicationCv | null) => void;
 const listeners = new Map<string, Set<SelectionListener>>();
 

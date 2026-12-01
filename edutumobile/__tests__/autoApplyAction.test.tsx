@@ -347,3 +347,25 @@ test('rechecks an exhausted allowance and enables Auto Apply when an admin adds 
   expect(screen.getByRole('button', { name: 'Auto Apply with Edutu' })).toBeEnabled();
   expect(track).not.toHaveBeenCalled();
 });
+
+test('reviews an opportunity-specific copy before creating and using its own CV id', async () => {
+  const source = { id: 'industry', name: 'Industry CV', data: { summary: 'Engineer', skills: ['Testing'] } };
+  const tailored = { ...source.data, summary: 'Relevant skills: Testing. Engineer' };
+  request.mockResolvedValueOnce({ available: true, attempt: null })
+    .mockResolvedValueOnce([source, { id: 'research', name: 'Research CV' }])
+    .mockResolvedValueOnce(source).mockResolvedValueOnce({ tailored_cv: tailored, source: 'ai' })
+    .mockResolvedValueOnce({ id: 'copy', name: 'Placement CV', data: tailored });
+  const screen = render(<AutoApplyAction opportunityId="placement" opportunityTitle="Materials placement" userId="learner" getToken={getToken} />);
+  fireEvent.press(await screen.findByText('Choose a CV'));
+  fireEvent.press(await screen.findByLabelText('Tailor a copy of Industry CV'));
+  await screen.findByText('Review tailored copy');
+  expect(JSON.parse(String(request.mock.calls[3][1]?.body))).toEqual({ cvId: 'industry', opportunityId: 'placement' });
+  expect(request).toHaveBeenCalledTimes(4);
+  fireEvent.press(screen.getByText('Read full CV'));
+  expect(screen.getByText(/SKILLS[\s\S]*Testing/)).toBeTruthy();
+  fireEvent.changeText(screen.getByLabelText('Tailored CV name'), 'Placement CV');
+  fireEvent.press(screen.getByText('Save tailored CV'));
+  await waitFor(() => expect(AsyncStorage.getItem(applicationCvKey('learner', 'placement'))).resolves.toBe('copy'));
+  expect(request.mock.calls[4][0]).toBe('/cv/editor');
+  expect(JSON.parse(String(request.mock.calls[4][1]?.body))).toMatchObject({ name: 'Placement CV', data: tailored });
+});

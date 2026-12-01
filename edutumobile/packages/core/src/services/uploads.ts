@@ -42,6 +42,31 @@ export interface PickedDocument {
 }
 
 /**
+ * Document pickers do not consistently provide a MIME type for files picked
+ * from iCloud/Files (especially .docx and .txt). Resolve it from the extension
+ * before reserving the upload so the API can validate the same type used for
+ * the storage PUT. Unknown types stay unknown and are rejected by the API.
+ */
+export function inferDocumentMimeType(name: string, mimeType?: string | null): string {
+  const supplied = String(mimeType || '').toLowerCase();
+  if (supplied && supplied !== 'application/octet-stream') return supplied;
+
+  const extension = String(name || '').toLowerCase().split('.').pop();
+  switch (extension) {
+    case 'pdf':
+      return 'application/pdf';
+    case 'doc':
+      return 'application/msword';
+    case 'docx':
+      return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    case 'txt':
+      return 'text/plain';
+    default:
+      return supplied || 'application/octet-stream';
+  }
+}
+
+/**
  * Full upload flow: reserve a slot (+ signed URL), PUT the file straight to
  * storage, then ask the backend to parse it. Returns the upload id and parse
  * status so the caller can attach it to a fit-check / review.
@@ -51,13 +76,14 @@ export async function uploadDocument(
   options: { kind?: UploadKind; opportunityId?: string },
   getAuthToken: GetAuthToken,
 ): Promise<{ uploadId: string; parseStatus: string }> {
+  const mimeType = inferDocumentMimeType(file.name, file.mimeType);
   const signed = await requestProductApi<SignedUpload>(
     '/uploads',
     {
       method: 'POST',
       body: JSON.stringify({
         fileName: file.name,
-        mimeType: file.mimeType,
+        mimeType,
         kind: options.kind ?? 'other',
         opportunityId: options.opportunityId,
       }),
@@ -72,7 +98,7 @@ export async function uploadDocument(
   const put = await uploadAsync(signed.uploadUrl, file.uri, {
     httpMethod: 'PUT',
     uploadType: FileSystemUploadType.BINARY_CONTENT,
-    headers: { 'Content-Type': file.mimeType, 'x-upsert': 'true' },
+    headers: { 'Content-Type': mimeType, 'x-upsert': 'true' },
   });
   if (put.status < 200 || put.status >= 300) {
     throw new Error('Uploading the file failed. Please try again.');

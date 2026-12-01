@@ -25,6 +25,8 @@ import {
     Import,
     Target,
     Upload,
+    CheckCircle2,
+    AlertCircle,
     Sparkles,
     GraduationCap,
     Code2,
@@ -38,12 +40,13 @@ import { useTheme } from '../../../components/context/ThemeContext';
 import { CVData, CVTemplate, UserCV } from '@edutu/core/src/types/cv';
 import * as cvService from '@edutu/core/src/services/cv';
 import { useProStatus } from '@edutu/core/src/hooks/useProStatus';
-import { isAiBillingError } from '@edutu/core/src/services/productApi';
+import { isAiBillingError, requestProductApi } from '@edutu/core/src/services/productApi';
 import { useUpgradeSheet } from '../../../components/context/UpgradeSheetContext';
 import { buildExportName, exportCVAsPdf, exportCVAsText } from '../../../lib/exportCv';
 import { resolveTemplateDesign } from '@edutu/core/src/services/templateDesigns';
 import { Opportunity } from '@edutu/core/src/types/opportunity';
 import { fetchOpportunities } from '@edutu/core/src/services/opportunities';
+import { inferDocumentMimeType, uploadDocument } from '@edutu/core/src/services/uploads';
 
 // Import extracted components
 import { CVTemplateCard } from '../../../components/cv/CVTemplateCard';
@@ -77,6 +80,15 @@ interface DraftSheetContent {
     message?: string;
     suggestions: string[];
 }
+
+type CvImportItem = {
+    id: string;
+    fileName: string;
+    status: 'queued' | 'uploading' | 'reading' | 'ready' | 'failed';
+    uploadId?: string;
+    cvId?: string;
+    error?: string;
+};
 
 const DRAFT_SUGGESTION_ICONS = [GraduationCap, Code2, FolderOpen];
 
@@ -232,6 +244,9 @@ export default function CVBuilderScreen() {
     const [previewCvId, setPreviewCvId] = useState<string | null>(null);
     const [linkedInUrl, setLinkedInUrl] = useState('');
     const [isLinkedInImporting, setIsLinkedInImporting] = useState(false);
+    const [showCvImportModal, setShowCvImportModal] = useState(false);
+    const [cvImportItems, setCvImportItems] = useState<CvImportItem[]>([]);
+    const [isCvImporting, setIsCvImporting] = useState(false);
     // The one-off free CV trial grants premium access for the session so the
     // "Upgrade to Pro" nag disappears the moment the user starts it.
     const [trialActive, setTrialActive] = useState(false);
@@ -417,6 +432,131 @@ export default function CVBuilderScreen() {
         } finally {
             setIsLinkedInImporting(false);
         }
+    };
+
+    const updateCvImportItem = (id: string, updates: Partial<CvImportItem>) => {
+        setCvImportItems((items) =>
+            items.map((item) => (item.id === id ? { ...item, ...updates } : item)),
+        );
+    };
+
+    const cvFileStem = (name: string) => {
+        const stem = name.replace(/\.[^/.]+$/, '').replace(/\s+/g, ' ').trim();
+        return stem || 'Imported CV';
+    };
+
+    const importErrorMessage = (error: unknown) => {
+        if (isAiBillingError(error)) return error.message;
+        if (error instanceof Error && error.message.trim()) return error.message;
+        return t('cvImport.fileFailed');
+    };
+
+    /**
+     * Imports one file at a time so a multi-select never holds several binary
+     * buffers in memory. Every source is first stored in My Documents, then
+     * mapped into its own editable user_cvs row. A failed mapping never deletes
+     * the source file and never appears as a usable Auto Apply CV.
+     */
+    const handleCvFileImport = async () => {
+        if (isCvImporting || !user) return;
+        try {
+            const picked = await DocumentPicker.getDocumentAsync({
+                type: [
+                    'application/pdf',
+                    'application/msword',
+                    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    'text/plain',
+                ],
+                copyToCacheDirectory: true,
+                multiple: true,
+            });
+            if (picked.canceled || !picked.assets?.length) return;
+
+            const items: CvImportItem[] = picked.assets.map((asset, index) => ({
+                id: `${asset.name}-${index}-${Date.now()}`,
+                fileName: asset.name,
+                status: 'queued',
+            }));
+            setCvImportItems(items);
+            setShowCvImportModal(true);
+            setIsCvImporting(true);
+
+            let importedCount = 0;
+            for (let index = 0; index < picked.assets.length; index += 1) {
+                const asset = picked.assets[index];
+                const item = items[index];
+                updateCvImportItem(item.id, { status: 'uploading', error: undefined });
+                try {
+                    const upload = await uploadDocument(
+                        {
+                            uri: asset.uri,
+                            name: asset.name,
+                            mimeType: inferDocumentMimeType(asset.name, asset.mimeType),
+                        },
+                        { kind: 'cv' },
+                        getToken,
+                    );
+                    if (upload.parseStatus !== 'done') {
+                        throw new Error(t('cvImport.parseFailed'));
+                    }
+
+                    updateCvImportItem(item.id, {
+                        status: 'reading',
+                        uploadId: upload.uploadId,
+                    });
+                    const imported = await cvService.importUploadedCv(upload.uploadId, getToken);
+                    const name = cvFileStem(asset.name).slice(0, 150);
+                    const record = await requestProductApi<{ id: string; name: string; updatedAt: string }>(
+                        '/cv/editor', { method: 'POST', body: JSON.stringify({ name, data: imported.cv }) },
+                        getToken, 15000, { throwOnError: true },
+                    );
+                    if (!record?.id) throw new Error(t('cvImport.syncRequired'));
+                    const saved: UserCV = { id: record.id, user_id: user.id, name: record.name,
+                        data_json: imported.cv, is_primary: false, match_score: 0,
+                        created_at: record.updatedAt, updated_at: record.updatedAt };
+
+                    importedCount += 1;
+                    setUserCVs((current) => [saved, ...current.filter((cv) => cv.id !== saved.id)]);
+                    updateCvImportItem(item.id, {
+                        status: 'ready',
+                        uploadId: upload.uploadId,
+                        cvId: saved.id,
+                    });
+                } catch (error) {
+                    const message = importErrorMessage(error);
+                    updateCvImportItem(item.id, { status: 'failed', error: message });
+                    // Billing refusals are account-wide for this operation; do
+                    // not spend more upload/AI work on the remaining files.
+                    if (isAiBillingError(error)) {
+                        for (let next = index + 1; next < items.length; next += 1) {
+                            updateCvImportItem(items[next].id, {
+                                status: 'failed',
+                                error: message,
+                            });
+                        }
+                        break;
+                    }
+                }
+            }
+
+            if (importedCount > 0) {
+                setToast(t('cvImport.completed', { count: importedCount }));
+            }
+            await loadData();
+        } catch (error) {
+            console.error('CV file import error:', error);
+            Alert.alert(t('common:states.error'), importErrorMessage(error));
+        } finally {
+            setIsCvImporting(false);
+        }
+    };
+
+    const handleReviewImportedCv = (cvId?: string) => {
+        if (!cvId) return;
+        const cv = userCVs.find((item) => item.id === cvId);
+        if (!cv) return;
+        setShowCvImportModal(false);
+        handleEditCV(cv);
     };
 
     // Rewrite just the summary with the backend LLM (falls back locally).
@@ -923,6 +1063,15 @@ export default function CVBuilderScreen() {
                             onPress={() => setShowLinkedInModal(true)}
                         />
                         <QuickActionCard
+                            icon={Upload}
+                            accent={colors.primary}
+                            isDark={isDark}
+                            title={t('quickActions.import.title')}
+                            subtitle={t('quickActions.import.subtitle')}
+                            colors={colors}
+                            onPress={() => void handleCvFileImport()}
+                        />
+                        <QuickActionCard
                             title={t('quickActions.tailor.title')}
                             subtitle={t('quickActions.tailor.subtitle')}
                             icon={Target}
@@ -1288,6 +1437,87 @@ export default function CVBuilderScreen() {
                                 )}
                             </TouchableOpacity>
                         </View>
+                    </View>
+                </View>
+            </Modal>
+
+            <Modal
+                visible={showCvImportModal}
+                animationType="fade"
+                transparent
+                onRequestClose={() => {
+                    if (!isCvImporting) setShowCvImportModal(false);
+                }}
+            >
+                <View style={styles.modalOverlay}>
+                    <CvModalBackdrop
+                        onPress={isCvImporting ? undefined : () => setShowCvImportModal(false)}
+                    />
+                    <View style={[styles.modalCard, { backgroundColor: colors.card }]}>
+                        <Text style={[styles.modalTitle, { color: colors.foreground }]}>
+                            {t('cvImport.title')}
+                        </Text>
+                        <Text style={styles.modalDesc}>{t('cvImport.description')}</Text>
+
+                        <View style={styles.cvImportList}>
+                            {cvImportItems.map((item) => {
+                                const active = item.status === 'uploading' || item.status === 'reading';
+                                const statusText = item.status === 'queued'
+                                    ? t('cvImport.queued')
+                                    : item.status === 'uploading'
+                                        ? t('cvImport.uploading')
+                                        : item.status === 'reading'
+                                            ? t('cvImport.reading')
+                                            : item.status === 'ready'
+                                                ? t('cvImport.ready')
+                                                : item.error || t('cvImport.fileFailed');
+                                return (
+                                    <View key={item.id} style={[styles.cvImportRow, { borderColor: colors.border }]}>
+                                        <View style={styles.cvImportRowIcon}>
+                                            {active ? (
+                                                <ActivityIndicator size="small" color={colors.primary} />
+                                            ) : item.status === 'ready' ? (
+                                                <CheckCircle2 size={18} color={colors.success} />
+                                            ) : item.status === 'failed' ? (
+                                                <AlertCircle size={18} color={colors.error} />
+                                            ) : (
+                                                <Upload size={18} color={colors.textSecondary} />
+                                            )}
+                                        </View>
+                                        <View style={styles.cvImportRowCopy}>
+                                            <Text style={[styles.cvImportFileName, { color: colors.foreground }]} numberOfLines={1}>
+                                                {item.fileName}
+                                            </Text>
+                                            <Text style={[styles.cvImportStatus, { color: item.status === 'failed' ? colors.error : colors.textSecondary }]} numberOfLines={2}>
+                                                {statusText}
+                                            </Text>
+                                        </View>
+                                        {item.status === 'ready' && item.cvId && (
+                                            <TouchableOpacity
+                                                onPress={() => handleReviewImportedCv(item.cvId)}
+                                                accessibilityRole="button"
+                                            >
+                                                <Text style={[styles.cvImportReview, { color: colors.primary }]}>
+                                                    {t('cvImport.review')}
+                                                </Text>
+                                            </TouchableOpacity>
+                                        )}
+                                    </View>
+                                );
+                            })}
+                        </View>
+
+                        <Text style={[styles.cvImportFootnote, { color: colors.textSecondary }]}>
+                            {t('cvImport.footnote')}
+                        </Text>
+                        {!isCvImporting && (
+                            <TouchableOpacity
+                                style={[styles.modalBtnConfirm, { backgroundColor: colors.primary }]}
+                                onPress={() => setShowCvImportModal(false)}
+                            >
+                                <Text style={styles.modalBtnConfirmText}>{t('common:actions.close')}</Text>
+                            </TouchableOpacity>
+                        )}
                     </View>
                 </View>
             </Modal>
@@ -1790,6 +2020,47 @@ const styles = StyleSheet.create({
         color: '#64748B',
         marginBottom: 20,
         lineHeight: 20,
+    },
+    cvImportList: {
+        gap: 8,
+        marginBottom: 14,
+    },
+    cvImportRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        minHeight: 58,
+        paddingVertical: 9,
+        paddingHorizontal: 10,
+        borderWidth: 1,
+        borderRadius: 10,
+    },
+    cvImportRowIcon: {
+        width: 22,
+        alignItems: 'center',
+    },
+    cvImportRowCopy: {
+        flex: 1,
+        minWidth: 0,
+    },
+    cvImportFileName: {
+        fontSize: 14,
+        fontWeight: '500',
+    },
+    cvImportStatus: {
+        fontSize: 12,
+        lineHeight: 17,
+        marginTop: 2,
+    },
+    cvImportReview: {
+        fontSize: 13,
+        fontWeight: '500',
+        paddingVertical: 8,
+    },
+    cvImportFootnote: {
+        fontSize: 12,
+        lineHeight: 17,
+        marginBottom: 16,
     },
     linkInput: {
         height: 48,

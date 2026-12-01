@@ -1312,3 +1312,24 @@ test('opens the current provider link after a form change before submission', as
     open.mockRestore();
   }
 });
+
+test('remembers checked provider fields for this draft and resets them for a revised draft', async () => {
+  const request = jest.mocked(requestProductApi);
+  const handoff = { id: 'checklist-attempt', state: 'needs_review', version: 7, reviewingOnProvider: true,
+    review: [{ label: 'Motivation', value: 'Reviewed answer' }, { label: 'Portfolio', value: '', optional: true }] };
+  mockAttemptId = handoff.id;
+  request.mockResolvedValue(handoff);
+  let screen = render(<AutoApplyAttempt />);
+  const checkbox = () => screen.getByRole('checkbox', { name: 'Mark Motivation complete on the provider form', disabled: false });
+  await screen.findByRole('checkbox', { disabled: false });
+  fireEvent.press(checkbox());
+  expect(screen.getByText('1 of 1 marked complete on the provider form')).toBeTruthy();
+  expect(request).toHaveBeenCalledTimes(1);
+  screen.unmount();
+  screen = render(<AutoApplyAttempt />);
+  expect(await screen.findByRole('checkbox', { checked: true })).toBeTruthy();
+  request.mockResolvedValue({ ...handoff, version: 8 });
+  await act(async () => fireEvent.press(screen.getByRole('button', { name: 'Refresh status' })));
+  expect(await screen.findByRole('checkbox', { checked: false, disabled: false })).toBeTruthy();
+  expect(screen.getByText('0 of 1 marked complete on the provider form')).toBeTruthy();
+});

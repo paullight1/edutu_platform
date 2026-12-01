@@ -242,6 +242,7 @@ export function AutoApplyAction({ opportunityId, opportunityTitle, userId, getTo
     </Pressable>}
     {data.available && !data.attempt && !exhausted && !onboarding && (choosingCv
       ? <AutoApplyCvPicker userId={userId} opportunityId={opportunityId} getToken={getToken}
+          opportunityTitle={opportunityTitle}
           startAfterSelection={Boolean(resumeTrackerId)}
           onClose={selection => {
             setChoosingCv(false);

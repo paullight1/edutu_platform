@@ -1,3 +1,4 @@
+import { useProviderChecklist } from '../../../lib/useProviderChecklist';
 import { SearchField } from '../../../components/ui/SearchField';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -417,6 +418,9 @@ function AttemptScreen({ id, notice, owner }: { id?: string; notice?: string; ow
   const correcting = Boolean(reviewNeedsCorrection && reviewEdit && !reviewChanged);
   const reviewFields = (reviewEdit?.fields ?? (attempt?.state === 'needs_review' ? attempt.review : undefined))
     ?.map((field, index) => ({ field, index }));
+  const checklist = useProviderChecklist(owner, attempt?.id, attempt?.reviewingOnProvider ? attempt.version : undefined);
+  const checklistVisible = attempt?.reviewingOnProvider && !reviewEdit && replacementIndex === null && !reviewNeedsCorrection;
+  const checklistFields = reviewFields?.filter(({ field }) => !!field.value.trim() || !!field.attachment) ?? [];
   const corrections = reviewFields?.filter(({ field }) => field.validationHint);
   const searchHandoff = attempt?.reviewingOnProvider && !reviewEdit && replacementIndex === null &&
     !reviewNeedsCorrection && (reviewFields?.length ?? 0) >= 6;
@@ -988,6 +992,9 @@ function AttemptScreen({ id, notice, owner }: { id?: string; notice?: string; ow
         {attempt.reviewingOnProvider && <Text style={{ color: colors.textSecondary }}>
           A separate provider page is open. Copy your answers and attach your CV there, then record your submission here when you’re done.
         </Text>}
+        {checklistVisible && checklistFields.length > 0 && <Text accessibilityLiveRegion="polite" style={{ color: colors.foreground }}>
+          {checklistFields.filter(({ index }) => checklist.fields.includes(index)).length} of {checklistFields.length} marked complete on the provider form
+        </Text>}
         {!!attempt.destinationHost && <Text style={{ color: colors.textSecondary }}>
           Destination · {attempt.destinationHost}
         </Text>}
@@ -1137,6 +1144,17 @@ function AttemptScreen({ id, notice, owner }: { id?: string; notice?: string; ow
               </> : <TextInput accessibilityLabel={field.label} multiline maxLength={16000}
                 editable={!sending} value={field.value} onChangeText={value => setReviewValue(index, value)}
                 style={{ minHeight: 76, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.border, color: colors.foreground }} />}
+            {checklistVisible && (!!field.value.trim() || !!field.attachment) && <Pressable
+              accessibilityRole="checkbox" accessibilityLabel={`Mark ${field.label} complete on the provider form`}
+              accessibilityState={{ checked: checklist.fields.includes(index), disabled: !checklist.ready }}
+              disabled={!checklist.ready} onPress={() => checklist.toggle(index)}
+              style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <View style={{ width: 22, height: 22, borderRadius: 5, alignItems: 'center', justifyContent: 'center',
+                borderWidth: 1, borderColor: checklist.fields.includes(index) ? colors.accent : colors.textSecondary }}>
+                {checklist.fields.includes(index) && <Text style={{ color: colors.accent }}>✓</Text>}
+              </View>
+              <Text style={{ color: colors.foreground }}>{field.attachment ? 'Attached on provider form' : 'Entered on provider form'}</Text>
+            </Pressable>}
             {field.attachment?.uploadId && !reviewEdit && !attempt?.listingClosed && !attempt?.applicantOnly &&
               <Pressable accessibilityRole="button" accessibilityLabel={`Replace PDF for ${field.label}`}
                 disabled={sending} style={{ minHeight: 44, justifyContent: 'center' }}
