@@ -175,14 +175,26 @@ describe("persisted shared catalog visibility", () => {
       expect(second).toMatchObject({ total: 13, hasNext: false });
       expect(first.items).toHaveLength(12);
       expect(second.items).toHaveLength(1);
-      expect(first.items.map(card => card.id)).not.toContain(second.items[0].id);
+      expect(first.items.map((card) => card.id)).not.toContain(
+        second.items[0].id,
+      );
       expect(first.items[0]).not.toHaveProperty("metadata");
       expect(first.items[0]).not.toHaveProperty("description");
-      expect((await publicArchivePage(1, "scholarships")).items.map(card => card.id)).toEqual([APPROVED_ID]);
-      expect((await publicArchivePage(1, "internships")).items.map(card => card.id)).toEqual([MISCLASSIFIED_ID]);
+      expect(
+        (await publicArchivePage(1, "scholarships")).items.map(
+          (card) => card.id,
+        ),
+      ).toEqual([APPROVED_ID]);
+      expect(
+        (await publicArchivePage(1, "internships")).items.map(
+          (card) => card.id,
+        ),
+      ).toEqual([MISCLASSIFIED_ID]);
       expect((await publicArchivePage(1, "grants", "%")).total).toBe(0);
     } finally {
-      await database.exec("delete from opportunities where title like 'Archive fixture %'");
+      await database.exec(
+        "delete from opportunities where title like 'Archive fixture %'",
+      );
     }
   });
 

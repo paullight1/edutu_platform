@@ -1461,7 +1461,10 @@ export class OpportunitiesService {
     if (this.supabase) {
       const { data, error } = await this.supabase
         .from("opportunities")
-        .insert({ ...this.toCanonicalOpportunityPayload(dto, "pending_review"), verified_provider_url: dto.verifiedProviderUrl })
+        .insert({
+          ...this.toCanonicalOpportunityPayload(dto, "pending_review"),
+          verified_provider_url: dto.verifiedProviderUrl,
+        })
         .select()
         .single();
 
@@ -1805,7 +1808,8 @@ export class OpportunitiesService {
       updatedAt: new Date(),
     };
 
-    if (data.verifiedProviderUrl !== undefined) updateData.verifiedProviderUrl = data.verifiedProviderUrl;
+    if (data.verifiedProviderUrl !== undefined)
+      updateData.verifiedProviderUrl = data.verifiedProviderUrl;
     if (data.title !== undefined) updateData.title = data.title;
     if (data.summary !== undefined) updateData.summary = data.summary;
     if (data.description !== undefined)

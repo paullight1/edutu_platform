@@ -12,10 +12,15 @@ export const CreateOpportunitySchema = z.object({
   fundingType: z.string().optional().nullable(),
   targetRegion: z.string().optional().nullable(),
   deadline: z.string().optional().nullable(),
-  verifiedProviderUrl: z.url({ protocol: /^https$/ }).max(2048).refine(value => {
-    const url = URL.canParse(value) ? new URL(value) : null;
-    return Boolean(url && !url.username && !url.password);
-  }).nullable().optional(),
+  verifiedProviderUrl: z
+    .url({ protocol: /^https$/ })
+    .max(2048)
+    .refine((value) => {
+      const url = URL.canParse(value) ? new URL(value) : null;
+      return Boolean(url && !url.username && !url.password);
+    })
+    .nullable()
+    .optional(),
   sourceUrl: z.string().optional().nullable(),
   applyUrl: z.string().optional().nullable(),
   applicationUrl: z.string().optional().nullable(),
