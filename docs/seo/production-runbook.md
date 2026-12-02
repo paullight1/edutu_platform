@@ -13,7 +13,7 @@ static Nginx service; Vercel configuration is not the production routing owner.
 The opportunity proxy in `edutu-web-app/deploy/nginx-opportunity-seo.conf` must
 be included in the actual frontend Nginx server configuration; committing the
 snippet alone does not activate it. Preserve the existing SPA and asset routes.
-Deploy the compatible backend renderer and web changes first, check `nginx -t`,
+Apply the `20261202093000_verified_provider_url.sql` migration before releasing the API. Existing listings keep their source link until an editor verifies a provider destination in Admin. Deploy the API before the web and admin clients, check `nginx -t`,
 then reload or roll out the frontend configuration. Remove the proxy and reload
 to roll back; do not replace a backend outage with a misleading home-page 200.
 
@@ -28,7 +28,7 @@ to roll back; do not replace a backend outage with a misleading home-page 200.
 | `/blog` | `/seo/blog` | SPA shell plus semantic server-rendered archive |
 | `/blog/:slug` | `/seo/blog/:slug` | SPA shell plus article copy, or real 404 |
 | `/opportunities` | `/seo/opportunities` | SPA shell plus semantic server-rendered archive |
-| `/opportunities/:category` | `/seo/opportunities/:category` | Canonical category landing page |
+| `/opportunities/:category` | `/seo-hydration/opportunities/:category` | Canonical category landing page |
 | `/opportunity/:id` | `/seo/opportunity/:id` | SPA shell plus meaningful detail copy, or real 404 |
 
 Do not add a second static or framework-specific owner for these routes. Modify the consolidated SEO controller and the root route contract together.
@@ -70,7 +70,9 @@ Recommended production values should be set from a known healthy baseline, not g
 
 ## Deployment smoke checks
 
-Run these checks against the deployed public hostname after every SEO-sensitive release:
+From `edutu-web-app/`, run `npm run seo:check-live -- https://www.edutu.org` after rollout. This checks the initial HTML, distinct page-two results, category canonical and current listing coverage in the sitemap. For staging, pass the staging origin and its configured canonical origin as the two arguments. The gate expects a populated catalogue with at least two pages and one scholarship.
+
+Additional route checks:
 
 ```bash
 curl -fsSI https://www.edutu.org/sitemap.xml
@@ -181,3 +183,10 @@ For each release, record:
 - Follow-up owner and target date
 
 Rankings are outcomes influenced by competition, authority, content usefulness and time. Report them separately from software readiness and never describe a CI pass as proof of ranking improvement.
+
+## Weekly opportunity checks
+
+- Track the share of active, verified, nonduplicate listings with an open or rolling deadline and a reviewed provider URL. For editorial review, start with frequently visited listings that lack a provider destination or carry a deadline warning.
+- Inspect the p75 of `opportunities.archive.first_page_ready` in Sentry when web metrics ingestion is enabled. This measures time from archive mount to the first populated interactive page. It excludes empty results, errors and search requests. Track API errors separately.
+- For a weekly cohort of distinct journeys with an `application_opened` event, count subsequent `application_confirmed` events for the same journey within seven days. Report confirmations without a preceding tracked provider visit separately. Use the persisted `opportunity_journey_events` records for these counts.
+- Track reported offers, rejections, withdrawals and no responses against the confirmed cohort. Allow the same follow-up window across cohorts and report pending outcomes separately.

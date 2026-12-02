@@ -231,6 +231,7 @@ export const opportunities = pgTable(
     canonicalUrl: text("canonical_url"),
     contentFingerprint: text("content_fingerprint"),
     titleFingerprint: text("title_fingerprint"),
+    verifiedProviderUrl: text("verified_provider_url"),
     applyUrl: text("apply_url"),
     applicationUrl: text("application_url"),
     imageUrl: text("image_url"),

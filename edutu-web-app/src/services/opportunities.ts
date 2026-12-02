@@ -168,9 +168,10 @@ export function getOpportunityDaysLeft(
 }
 
 export function isOpportunityExpired(
-  opportunity: Pick<Opportunity, "deadline">,
+  opportunity: Pick<Opportunity, "deadline" | "status">,
   now: Date = new Date(),
 ): boolean {
+  if (opportunity.status?.toLowerCase() === "closed") return true;
   const { deadline } = opportunity;
   if (!deadline) {
     return false;
@@ -663,6 +664,8 @@ function normaliseOpportunity(row: BackendOpportunityRow): Opportunity {
     difficulty: normaliseDifficulty(rawDifficulty),
     applicants: pickOptionalString(row.applicants, metadata.applicants),
     successRate: pickOptionalString(row.success_rate, metadata.success_rate),
+    status: pickOptionalString(row.status),
+    verifiedProviderUrl: pickOpportunityUrl(row.verified_provider_url, row.verifiedProviderUrl),
     applyUrl: pickOpportunityUrl(
       row.application_url,
       row.applicationUrl,
@@ -826,6 +829,21 @@ async function requestOpportunityPage(
   const rows = extractOpportunityRows(payload);
 
   return normaliseOpportunityRows(rows);
+}
+
+export async function fetchPublicArchive(page: number, category: string, query: string) {
+  const params = new URLSearchParams({ page: String(page) });
+  if (category) params.set("category", category);
+  if (query) params.set("q", query);
+  const response = await fetch(buildBackendUrl("/opportunities/catalog/archive", params), {
+    credentials: "omit", signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) throw new Error("Opportunity catalogue unavailable");
+  const result = await response.json();
+  if (!Array.isArray(result.items) || !Number.isSafeInteger(result.total) || result.total < 0) {
+    throw new Error("Invalid opportunity catalogue page");
+  }
+  return { data: normaliseOpportunityRows(result.items), total: Number(result.total) };
 }
 
 async function requestOpportunityList(
@@ -1188,9 +1206,9 @@ export function getCachedOpportunitySync(id: string): Opportunity | null {
   return cached?.find((opportunity) => opportunity.id === id) ?? null;
 }
 
-export async function getOpportunity(id: string): Promise<Opportunity | null> {
+export async function getOpportunity(id: string, options: { revalidate?: boolean } = {}): Promise<Opportunity | null> {
   const cached = getCachedOpportunitySync(id);
-  if (cached) {
+  if (cached && !options.revalidate) {
     return cached;
   }
 

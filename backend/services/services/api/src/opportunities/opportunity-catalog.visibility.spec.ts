@@ -1,3 +1,4 @@
+import { publicArchivePage } from "./public-archive";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import * as schema from "../db/schema";
@@ -67,6 +68,7 @@ async function createCatalogTable(database: PGlite) {
       canonical_url text,
       content_fingerprint text,
       title_fingerprint text,
+      verified_provider_url text,
       apply_url text,
       application_url text,
       source text,
@@ -158,6 +160,30 @@ describe("persisted shared catalog visibility", () => {
 
   afterAll(async () => {
     await database.close();
+  });
+
+  it("paginates public cards with stable totals and canonical category filters", async () => {
+    await database.exec(`
+      insert into opportunities (id, title, category, status, verification_status, updated_at)
+      select gen_random_uuid(), 'Archive fixture ' || i, 'grants', 'active', 'verified', now()
+      from generate_series(1, 13) i;
+    `);
+    try {
+      const first = await publicArchivePage(1, "grants", "archive fixture");
+      const second = await publicArchivePage(2, "grants", "archive fixture");
+      expect(first).toMatchObject({ total: 13, hasNext: true });
+      expect(second).toMatchObject({ total: 13, hasNext: false });
+      expect(first.items).toHaveLength(12);
+      expect(second.items).toHaveLength(1);
+      expect(first.items.map(card => card.id)).not.toContain(second.items[0].id);
+      expect(first.items[0]).not.toHaveProperty("metadata");
+      expect(first.items[0]).not.toHaveProperty("description");
+      expect((await publicArchivePage(1, "scholarships")).items.map(card => card.id)).toEqual([APPROVED_ID]);
+      expect((await publicArchivePage(1, "internships")).items.map(card => card.id)).toEqual([MISCLASSIFIED_ID]);
+      expect((await publicArchivePage(1, "grants", "%")).total).toBe(0);
+    } finally {
+      await database.exec("delete from opportunities where title like 'Archive fixture %'");
+    }
   });
 
   it("returns the same verified active persisted row through learner and /v1 service paths", async () => {

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { addApplication, getApplications } from './applications';
+import { addApplication, getApplicationPage, getApplications } from './applications';
 import { productApiRequest } from './productApi';
 
 vi.mock('./productApi', async (original) => ({
@@ -14,6 +14,25 @@ const opportunity = {
 
 describe('application persistence', () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it('keeps uncertain outcomes and absent submission dates visible in the tracker', async () => {
+    const created_at = '2026-10-08';
+    vi.mocked(productApiRequest).mockResolvedValue({
+      items: [
+        { status: 'under_review', created_at },
+        { status: 'unexpected' },
+        { created_at },
+        { status: 'applied', submitted_at: '2026-10-10' },
+      ],
+      counts: { under_review: 1, unexpected: 1, unknown: 1, applied: 1 },
+    });
+    const { items, counts } = await getApplicationPage('user-1', 'token');
+    expect(items.map(row => [row.status, row.applied_at])).toEqual([
+      ['under_review', null], ['needs_confirmation', null],
+      ['needs_confirmation', null], ['submitted', '2026-10-10'],
+    ]);
+    expect(counts).toEqual({ under_review: 1, needs_confirmation: 2, submitted: 1 });
+  });
 
   it('preserves the server status when opening an already submitted application', async () => {
     vi.mocked(productApiRequest).mockResolvedValue({

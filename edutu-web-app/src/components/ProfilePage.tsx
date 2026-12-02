@@ -490,8 +490,8 @@ export default function ProfilePage() {
       .map((application) => ({
         id: `application-${application.id}`,
         title: `Tracked ${application.opportunity_title}`,
-        date: formatTimeAgo(application.applied_at),
-        timestamp: new Date(application.applied_at).getTime(),
+        date: formatTimeAgo(application.created_at || application.applied_at || ""),
+        timestamp: new Date(application.created_at || application.applied_at || "").getTime(),
         icon: <Send size={16} />,
       }));
 

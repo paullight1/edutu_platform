@@ -35,6 +35,10 @@ function makeController(overrides: Record<string, any> = {}) {
     updated_at: "2026-08-20T00:00:00.000Z",
   }));
   const opportunities = {
+    publicArchivePage: jest.fn(async (page: number) => ({
+      items: opportunityRows.slice((page - 1) * 12, page * 12),
+      total: opportunityRows.length, hasNext: page * 12 < opportunityRows.length,
+    })),
     getPublicAppBaseUrl: jest.fn(() => "https://www.edutu.org"),
     findAll: jest.fn(async () => opportunityRows),
     findOne: jest.fn(async (id: string) =>
@@ -155,7 +159,7 @@ describe("SeoController", () => {
 
   it("returns 404 and noindex for an empty opportunity archive page", async () => {
     const controller = makeController({
-      opportunities: { findAll: jest.fn(async () => []) },
+      opportunities: { publicArchivePage: jest.fn(async () => ({ items: [], total: 0, hasNext: false })) },
     });
     const response = makeResponse();
 
@@ -181,6 +185,17 @@ describe("SeoController", () => {
     expect(html).toContain("Academic transcript");
     expect(html).toContain("Source and verification");
     expect(html).toContain('href="https://example.org/scholarship"');
+    expect(html).not.toContain('href="https://example.org/apply"');
+  });
+
+  it("links the reviewed provider destination separately from the source", async () => {
+    const controller = makeController({ opportunities: { findOne: jest.fn(async () => ({
+      id: "opp", title: "Scholarship", source_url: "https://news.example/story",
+      verified_provider_url: "https://provider.example/form",
+    })) } });
+    const html = await controller.opportunity("opp", makeResponse());
+    expect(html).toContain('href="https://provider.example/form"');
+    expect(html).toContain("Read source · news.example");
   });
 
   it("renders a self-canonical scholarship and omits unknown providers", async () => {

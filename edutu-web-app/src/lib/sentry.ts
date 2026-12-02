@@ -155,4 +155,10 @@ export function getSentryErrorBoundary(): typeof Sentry.ErrorBoundary | null {
   return Sentry.ErrorBoundary;
 }
 
+export function recordArchiveReady(durationMs: number) {
+  if (initialized) {
+    Sentry.metrics.distribution('opportunities.archive.first_page_ready', durationMs, { unit: 'millisecond' });
+  }
+}
+
 export { Sentry };

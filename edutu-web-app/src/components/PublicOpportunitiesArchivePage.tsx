@@ -23,11 +23,11 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { useOpportunities } from "../hooks/useOpportunities";
+import { recordArchiveReady } from "../lib/sentry";
+import { usePublicArchive } from "../hooks/usePublicArchive";
 import { deadlineDisplayLabel, getDeadlineNotice } from "../lib/opportunityDeadlineNotice";
 import type { Opportunity } from "../types/opportunity";
 import {
-  isOpportunityExpired,
   parseOpportunityDeadline,
 } from "../services/opportunities";
 import { buildPageHref, parsePageParam } from "../lib/seoPagination";
@@ -40,20 +40,12 @@ import Pagination from "./ui/Pagination";
 
 const PAGE_SIZE = 12;
 
-type OpportunityWithCategoryAliases = Opportunity & {
-  canonicalCategory?: string | null;
-  canonical_category?: string | null;
-};
-
 type PublicCategory = {
   slug: string;
   label: string;
   title: string;
   description: string;
   introduction: string;
-  canonicalCategories: string[];
-  keywords: string[];
-  keywordOnly?: boolean;
 };
 
 const PUBLIC_CATEGORIES: PublicCategory[] = [
@@ -65,8 +57,6 @@ const PUBLIC_CATEGORIES: PublicCategory[] = [
       "Browse verified undergraduate, postgraduate and fully funded scholarships with deadlines, eligibility, benefits and official application sources.",
     introduction:
       "Discover scholarship opportunities for undergraduate, postgraduate and doctoral study, organised so you can check eligibility and prepare before the deadline.",
-    canonicalCategories: ["scholarships", "scholarship"],
-    keywords: ["scholarship", "bursary", "studentship"],
   },
   {
     slug: "internships",
@@ -76,8 +66,6 @@ const PUBLIC_CATEGORIES: PublicCategory[] = [
       "Find verified internships, apprenticeships and graduate trainee roles with locations, deadlines, requirements and official application links.",
     introduction:
       "Explore practical work-experience opportunities for students, recent graduates and early-career professionals.",
-    canonicalCategories: ["internships", "internship"],
-    keywords: ["internship", "intern", "trainee", "apprenticeship"],
   },
   {
     slug: "fellowships",
@@ -87,8 +75,6 @@ const PUBLIC_CATEGORIES: PublicCategory[] = [
       "Explore verified fellowships, residencies and leadership cohorts with benefits, selection requirements, deadlines and source links.",
     introduction:
       "Find fellowships and residencies supporting leadership, research, public service, creative work and professional development.",
-    canonicalCategories: ["fellowships", "fellowship"],
-    keywords: ["fellowship", "fellow", "residency"],
   },
   {
     slug: "grants",
@@ -98,8 +84,6 @@ const PUBLIC_CATEGORIES: PublicCategory[] = [
       "Discover verified grants, seed funding and project support with funding details, eligibility, deadlines and official source links.",
     introduction:
       "Explore grants for research, community projects, startups, creative work and social impact.",
-    canonicalCategories: ["grants", "grant"],
-    keywords: ["grant", "microgrant", "seed funding"],
   },
   {
     slug: "graduate-programs",
@@ -109,13 +93,6 @@ const PUBLIC_CATEGORIES: PublicCategory[] = [
       "Find graduate degree, master's, MBA and PhD opportunities with admission requirements, funding information, deadlines and official sources.",
     introduction:
       "Browse postgraduate study and graduate-school opportunities, including master's, doctoral and professional degree programmes.",
-    canonicalCategories: [
-      "graduate-programs",
-      "graduate-program",
-      "graduate-programmes",
-      "graduate-programme",
-    ],
-    keywords: ["graduate program", "postgraduate", "master's", "masters", "phd"],
   },
   {
     slug: "bootcamps",
@@ -125,8 +102,6 @@ const PUBLIC_CATEGORIES: PublicCategory[] = [
       "Explore verified bootcamps, accelerators and cohort-based training with skills, eligibility, costs or funding, deadlines and application links.",
     introduction:
       "Find intensive learning and acceleration programmes designed to build practical skills or support early-stage ventures.",
-    canonicalCategories: ["bootcamps", "bootcamp"],
-    keywords: ["bootcamp", "accelerator", "academy", "intensive training"],
   },
   {
     slug: "programs",
@@ -136,8 +111,6 @@ const PUBLIC_CATEGORIES: PublicCategory[] = [
       "Browse verified leadership, exchange, mentorship and professional development programs with eligibility, benefits and deadlines.",
     introduction:
       "Explore structured programmes providing training, mentorship, networks, exchange experiences and professional development.",
-    canonicalCategories: ["programs", "program"],
-    keywords: ["program", "programme", "leadership", "exchange", "mentorship"],
   },
   {
     slug: "competitions",
@@ -147,16 +120,6 @@ const PUBLIC_CATEGORIES: PublicCategory[] = [
       "Find verified competitions, innovation challenges, contests and hackathons with prizes, eligibility, deadlines and official entry links.",
     introduction:
       "Discover competitions and challenges for ideas, research, entrepreneurship, technology, writing, design and social impact.",
-    canonicalCategories: ["programs", "program"],
-    keywords: [
-      "competition",
-      "contest",
-      "challenge",
-      "hackathon",
-      "prize",
-      "award",
-    ],
-    keywordOnly: true,
   },
   {
     slug: "events",
@@ -166,8 +129,6 @@ const PUBLIC_CATEGORIES: PublicCategory[] = [
       "Discover verified conferences, summits, workshops and webinars with audience details, dates, locations and registration sources.",
     introduction:
       "Explore conferences, workshops, webinars, summits and forums offering learning, networking or application opportunities.",
-    canonicalCategories: ["events", "event"],
-    keywords: ["conference", "summit", "workshop", "webinar", "forum", "event"],
   },
 ];
 
@@ -185,70 +146,6 @@ function findCategory(slug: string | null | undefined): PublicCategory | null {
   return (
     PUBLIC_CATEGORIES.find((category) => category.slug === normalised) ?? null
   );
-}
-
-function categorySearchText(opportunity: Opportunity): string {
-  return normalise(
-    [
-      opportunity.title,
-      opportunity.category,
-      opportunity.organization,
-      opportunity.summary,
-      ...(opportunity.tags ?? []),
-    ]
-      .filter(Boolean)
-      .join(" "),
-  );
-}
-
-function opportunityMatchesCategory(
-  opportunity: OpportunityWithCategoryAliases,
-  category: PublicCategory | null,
-): boolean {
-  if (!category) return true;
-
-  const canonical = normalise(
-    opportunity.canonicalCategory ?? opportunity.canonical_category,
-  );
-  const storedCategory = normalise(opportunity.category);
-  const canonicalMatch = category.canonicalCategories.some((candidate) => {
-    const normalisedCandidate = normalise(candidate);
-    return (
-      canonical === normalisedCandidate || storedCategory === normalisedCandidate
-    );
-  });
-  const haystack = categorySearchText(opportunity);
-  const keywordMatch = category.keywords.some((keyword) =>
-    haystack.includes(normalise(keyword)),
-  );
-
-  return category.keywordOnly ? keywordMatch : canonicalMatch || keywordMatch;
-}
-
-function matchesSearch(opportunity: Opportunity, query: string): boolean {
-  const tokens = normalise(query).split(/\s+/).filter(Boolean);
-  if (tokens.length === 0) return true;
-  const haystack = normalise(
-    [
-      opportunity.title,
-      opportunity.organization,
-      opportunity.summary,
-      opportunity.description,
-      opportunity.location,
-      opportunity.category,
-      ...(opportunity.tags ?? []),
-      ...(opportunity.benefits ?? []),
-    ]
-      .filter(Boolean)
-      .join(" "),
-  );
-  return tokens.every((token) => haystack.includes(token));
-}
-
-function updatedTime(opportunity: Opportunity): number {
-  const value = opportunity.lastUpdated || opportunity.createdAt;
-  const timestamp = value ? new Date(value).getTime() : 0;
-  return Number.isNaN(timestamp) ? 0 : timestamp;
 }
 
 function titleForPage(title: string, page: number): string {
@@ -319,7 +216,6 @@ function OpportunityCard({ opportunity }: { opportunity: Opportunity }) {
         <ArrowRight size={16} aria-hidden="true" className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted transition-transform group-active:translate-x-0.5" />
         <Link
           to={`/opportunity/${encodeURIComponent(opportunity.id)}`}
-          state={{ opportunity }}
           className="absolute inset-0 rounded-[20px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/50"
           aria-label={`View ${opportunity.title}`}
         />
@@ -387,7 +283,6 @@ function OpportunityCard({ opportunity }: { opportunity: Opportunity }) {
       </div>
       <Link
         to={`/opportunity/${encodeURIComponent(opportunity.id)}`}
-        state={{ opportunity }}
         className="absolute inset-0 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 focus-visible:ring-offset-2"
         aria-label={`View ${opportunity.title}`}
       />
@@ -400,10 +295,10 @@ export default function PublicOpportunitiesArchivePage() {
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { data: opportunities, loading, error, refresh } = useOpportunities();
   const [searchQuery, setSearchQuery] = useState("");
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const resultsRef = useRef<HTMLElement>(null);
+  const [initialPath] = useState(location.pathname + location.search);
   const [serverFallbackHtml] = useState(() =>
     document.querySelector<HTMLElement>("#seo-content")?.outerHTML ?? "",
   );
@@ -438,25 +333,21 @@ export default function PublicOpportunitiesArchivePage() {
     searchParams,
   ]);
 
-  const filtered = useMemo(() => {
-    return opportunities
-      .filter((opportunity) => !isOpportunityExpired(opportunity))
-      .filter((opportunity) =>
-        opportunityMatchesCategory(opportunity, category),
-      )
-      .filter((opportunity) => matchesSearch(opportunity, searchQuery))
-      .sort((left, right) => updatedTime(right) - updatedTime(left));
-  }, [category, opportunities, searchQuery]);
-  const resultSummary = error && filtered.length === 0
-    ? "Results temporarily unavailable"
-    : `${filtered.length.toLocaleString()} result${filtered.length === 1 ? "" : "s"}`;
-
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const page = parsePageParam(String(requestedPage), totalPages);
-  const visible = useMemo(
-    () => filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
-    [filtered, page],
+  const { data: visible, total, loading, error, refresh } = usePublicArchive(
+    requestedPage, category?.slug || "", searchQuery,
   );
+  const [archiveOpenedAt] = useState(() => performance.now());
+  const measuredFirstPage = useRef(false);
+  useEffect(() => {
+    if (measuredFirstPage.current || loading || error || visible.length === 0 || searchQuery || requestedPage !== 1) return;
+    if (initialPath !== location.pathname + location.search) return;
+    measuredFirstPage.current = true;
+    recordArchiveReady(performance.now() - archiveOpenedAt);
+  }, [archiveOpenedAt, error, initialPath, loading, location.pathname, location.search, requestedPage, searchQuery, visible.length]);
+  const resultSummary = loading ? "Loading opportunities…" : error ? "Results temporarily unavailable"
+    : `${total.toLocaleString()} result${total === 1 ? "" : "s"}`;
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const page = loading || error ? requestedPage : Math.min(requestedPage, totalPages);
   const canonicalPath =
     page > 1 ? `${canonicalBasePath}?page=${page}` : canonicalBasePath;
 
@@ -472,9 +363,9 @@ export default function PublicOpportunitiesArchivePage() {
   );
 
   useEffect(() => {
-    if (loading || requestedPage === page) return;
+    if (loading || error || requestedPage === page) return;
     navigate(getPageHref(page), { replace: true });
-  }, [getPageHref, loading, navigate, page, requestedPage]);
+  }, [error, getPageHref, loading, navigate, page, requestedPage]);
 
   const goToPage = useCallback(
     (targetPage: number) => {
@@ -580,7 +471,7 @@ export default function PublicOpportunitiesArchivePage() {
     },
   ];
 
-  if ((loading || (error && opportunities.length === 0)) && serverFallbackHtml) {
+  if (loading && !searchQuery && initialPath === location.pathname + location.search && serverFallbackHtml) {
     return (
       <div className="bg-surface-body">
         <Seo
@@ -620,6 +511,7 @@ export default function PublicOpportunitiesArchivePage() {
               <input
                 type="search"
                 value={searchQuery}
+                maxLength={200}
                 onChange={(event) => handleSearchChange(event.target.value)}
                 placeholder="Search opportunities"
                 className="h-12 w-full rounded-xl border border-subtle bg-surface-layer ps-11 pe-4 text-sm text-text-primary outline-none shadow-sm placeholder:text-text-muted focus-visible:border-brand/50 focus-visible:ring-2 focus-visible:ring-brand/20"
@@ -807,7 +699,8 @@ export default function PublicOpportunitiesArchivePage() {
               id="public-opportunity-search"
               type="search"
               value={searchQuery}
-              onChange={(event) => handleSearchChange(event.target.value)}
+              maxLength={200}
+                onChange={(event) => handleSearchChange(event.target.value)}
               placeholder="Search by title, provider, skill or location..."
               className="h-12 w-full rounded-xl border border-subtle bg-surface-elevated pl-12 pr-4 text-sm text-text-primary outline-none transition placeholder:text-text-muted focus-visible:border-brand/50 focus-visible:ring-2 focus-visible:ring-brand/20"
             />
@@ -832,7 +725,7 @@ export default function PublicOpportunitiesArchivePage() {
           </div>
         </div>
 
-        {error && opportunities.length > 0 ? (
+        {error && visible.length > 0 ? (
           <div className="mt-5 rounded-2xl border border-amber-300/50 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             The latest refresh failed, so Edutu is showing the most recent saved
             catalogue available in this session.
@@ -840,7 +733,7 @@ export default function PublicOpportunitiesArchivePage() {
         ) : null}
 
         <section ref={resultsRef} className="scroll-mt-24 pt-8">
-          {loading && opportunities.length === 0 ? (
+          {loading && visible.length === 0 ? (
             <div className="divide-y divide-subtle sm:grid sm:grid-cols-2 sm:gap-5 sm:divide-y-0 lg:grid-cols-3">
               {Array.from({ length: 6 }).map((_, index) => (
                 <div
@@ -920,7 +813,7 @@ export default function PublicOpportunitiesArchivePage() {
             </div>
           ) : null}
 
-          {!loading && !searchQuery.trim() && (!error || filtered.length > 0) ? (
+          {!loading && (!error || total > 0) ? (
             <Pagination
               page={page}
               totalPages={totalPages}

@@ -1,3 +1,5 @@
+import { CreateOpportunitySchema } from "./dto/create-opportunity.dto";
+import { publicArchivePage } from "./public-archive";
 import { articleText } from "./source-evidence.util";
 import {
   Injectable,
@@ -87,29 +89,7 @@ import {
 
 const CHUNKS_TO_FETCH = 10;
 
-const OpportunityDtoSchema = z.object({
-  title: z.string().min(1),
-  summary: z.string().optional().nullable(),
-  description: z.string().optional().nullable(),
-  category: z.string().optional().nullable(),
-  organization: z.string().optional().nullable(),
-  location: z.string().optional().nullable(),
-  type: z.string().optional().default("scholarship"),
-  eligibilityCriteria: z.string().optional().nullable(),
-  fundingType: z.string().optional().nullable(),
-  targetRegion: z.string().optional().nullable(),
-  deadline: z.string().optional().nullable(),
-  sourceUrl: z.string().optional().nullable(),
-  applyUrl: z.string().optional().nullable(),
-  applicationUrl: z.string().optional().nullable(),
-  application_url: z.string().optional().nullable(),
-  apply_url: z.string().optional().nullable(),
-  link: z.string().optional().nullable(),
-  imageUrl: z.string().optional().nullable(),
-  eligibility: z.record(z.string(), z.unknown()).optional(),
-  isFeatured: z.boolean().optional().default(false),
-  isRemote: z.boolean().optional().default(true),
-  status: z.string().optional().default("pending_review"),
+const OpportunityDtoSchema = CreateOpportunitySchema.extend({
   tags: z.array(z.string()).optional(),
 });
 
@@ -299,6 +279,7 @@ const ADMIN_OPPORTUNITY_COLUMNS = [
   "is_remote",
   "application_url",
   "source_url",
+  "verified_provider_url",
   "canonical_url",
   "image_url",
   "tags",
@@ -315,6 +296,7 @@ const ADMIN_OPPORTUNITY_COLUMNS = [
 
 @Injectable()
 export class OpportunitiesService {
+  readonly publicArchivePage = publicArchivePage;
   private readonly logger = new Logger(OpportunitiesService.name);
   private readonly supabase: SupabaseClient | null = null;
   private opportunityEnhancementActive = 0;
@@ -1479,7 +1461,7 @@ export class OpportunitiesService {
     if (this.supabase) {
       const { data, error } = await this.supabase
         .from("opportunities")
-        .insert(this.toCanonicalOpportunityPayload(dto, "pending_review"))
+        .insert({ ...this.toCanonicalOpportunityPayload(dto, "pending_review"), verified_provider_url: dto.verifiedProviderUrl })
         .select()
         .single();
 
@@ -1509,6 +1491,7 @@ export class OpportunitiesService {
         deadline: dto.deadline ? new Date(dto.deadline) : null,
         sourceUrl: dto.sourceUrl,
         applyUrl: dto.applyUrl || dto.sourceUrl,
+        verifiedProviderUrl: dto.verifiedProviderUrl,
         imageUrl: dto.imageUrl,
         eligibility: dto.eligibility,
         isFeatured: dto.isFeatured ?? false,
@@ -1781,6 +1764,7 @@ export class OpportunitiesService {
         .from("opportunities")
         .update({
           ...this.toCanonicalOpportunityPayload(data),
+          verified_provider_url: data.verifiedProviderUrl,
           updated_at: new Date().toISOString(),
         })
         .eq("id", id)
@@ -1821,6 +1805,7 @@ export class OpportunitiesService {
       updatedAt: new Date(),
     };
 
+    if (data.verifiedProviderUrl !== undefined) updateData.verifiedProviderUrl = data.verifiedProviderUrl;
     if (data.title !== undefined) updateData.title = data.title;
     if (data.summary !== undefined) updateData.summary = data.summary;
     if (data.description !== undefined)
