@@ -992,6 +992,15 @@ export async function fetchMessages(
   return Array.isArray(result) ? result : [];
 }
 
+export async function fetchGroupUnreadCount(groupId: string, since: string | undefined, token: GetAuthToken) {
+  const result = await requestCommunityApi<{ count: number }>(
+    `/communities/groups/${encodeURIComponent(groupId)}/unread-count${toQuery({ since })}`,
+    { method: 'GET' }, token,
+  );
+  if (typeof result?.count !== 'number') throw new Error('Unread count unavailable');
+  return result.count;
+}
+
 /**
  * One newest-first page of persisted image/PDF resources.
  * The attachment URL remains an Edutu API resource URL and must be exchanged

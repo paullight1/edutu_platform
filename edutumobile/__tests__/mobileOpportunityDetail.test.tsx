@@ -770,3 +770,5 @@ describe('mobile opportunity detail route', () => {
     }
   });
 });
+
+jest.mock('../lib/autoApplyActivity', () => ({ syncAutoApplyActivity: jest.fn() }));

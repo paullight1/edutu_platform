@@ -3,7 +3,7 @@ import { AppState } from 'react-native';
 import { SupabaseClient } from '@supabase/supabase-js';
 import { AppNotification } from '../types/notification';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as ExpoNotifications from 'expo-notifications';
+import type * as ExpoNotifications from 'expo-notifications';
 import { type GetAuthToken, requestProductApi } from '../services/productApi';
 import { isMobileCommunityNotification, MOBILE_COMMUNITY_ENABLED } from '../utils/communityVisibility';
 
@@ -108,9 +108,10 @@ async function deleteBackendNotification(id: string, getAuthToken?: GetAuthToken
 }
 
 export function useNotifications(
-  _supabase: SupabaseClient,
+  supabase: SupabaseClient,
   userId: string | null,
   getAuthToken?: GetAuthToken,
+  subscribeToPush?: (refresh: (notification?: ExpoNotifications.Notification) => void) => { remove(): void },
 ) {
   const activeUser = useRef(userId);
   useLayoutEffect(() => { activeUser.current = userId; }, [userId]);
@@ -230,6 +231,9 @@ export function useNotifications(
   }, [userId]);
 
   useEffect(() => {
+    if (!userId) return;
+    let live = false;
+    let lastFetch = 0;
     let active = true;
     if (userId && !notificationMemory.has(userId)) {
       void AsyncStorage.getItem(notificationCacheKey(userId)).then((raw) => {
@@ -245,30 +249,48 @@ export function useNotifications(
         }
       }).catch(() => undefined);
     }
-    if (userId) {
-      fetchNotifications(false);
-    }
-    if (!userId) return undefined;
-
-
-    const appStateSubscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void refreshNotifications();
+    let running = false;
+    let pending = false;
+    const refresh = async () => {
+      if (!active || (AppState.currentState && AppState.currentState !== 'active')) return;
+      if (running) { pending = true; return; }
+      running = true;
+      try {
+        do {
+          pending = false;
+          await fetchNotifications(true);
+          lastFetch = Date.now();
+        } while (active && pending && AppState.currentState === 'active');
+      } finally { running = false; }
+    };
+    void refresh();
+    const channel = supabase.channel?.(`notifications:${userId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => { void refresh(); })
+      .subscribe(status => {
+        live = status === 'SUBSCRIBED';
+        if (live) void refresh();
+      });
+    const stateListener = AppState.addEventListener('change', state => {
+      if (state === 'active') void refresh();
     });
-    const receivedSubscription = ExpoNotifications.addNotificationReceivedListener(notification => {
-      if (!MOBILE_COMMUNITY_ENABLED && isMobileCommunityNotification(notification?.request.content.data)) return;
-      void fetchNotifications(true);
+    const pushListener = subscribeToPush?.(notification => {
+      if (notification && !MOBILE_COMMUNITY_ENABLED && isMobileCommunityNotification(notification.request.content.data)) return;
+      void refresh();
     });
+    // A connected socket may still have missed an event during reconnection.
     const recoveryTimer = setInterval(() => {
-      if (AppState.currentState === 'active') void fetchNotifications(false);
-    }, NOTIFICATION_REFRESH_MS);
-
+      if (!live || Date.now() - lastFetch >= 300_000) void refresh();
+    }, 60_000);
     return () => {
       active = false;
-      appStateSubscription.remove();
-      receivedSubscription.remove();
+      stateListener.remove();
+      pushListener?.remove();
       clearInterval(recoveryTimer);
+      if (channel && supabase.removeChannel) {
+        void supabase.removeChannel(channel);
+      }
     };
-  }, [userId, fetchNotifications, refreshNotifications]);
+  }, [userId, fetchNotifications, supabase, subscribeToPush]);
 
   const visibleNotifications = useMemo(() => MOBILE_COMMUNITY_ENABLED ? notifications : notifications.filter(
     n => !isMobileCommunityNotification({ ...n.metadata, kind: n.kind }),

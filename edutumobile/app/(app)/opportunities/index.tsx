@@ -1,4 +1,5 @@
 import { SearchField } from '../../../components/ui/SearchField';
+import { createImageLookahead } from '../../../lib/imageLookahead';
 import React, { useCallback, useMemo, useRef, useState, useEffect } from 'react';
 import {
   Alert,
@@ -13,7 +14,7 @@ import {
   Dimensions,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useAuth, useUser } from '@clerk/clerk-expo';
 import {
@@ -581,11 +582,16 @@ export default function OpportunitiesScreen() {
     itemVisiblePercentThreshold: 60,
     minimumViewTime: 500,
   }));
+  const [lookahead] = useState(() => createImageLookahead(url => Image.prefetch(url)));
+  const feedRef = useRef<Opportunity[]>([]);
   const [onViewableItemsChanged] = useState(() =>
     ({ viewableItems }: {
       viewableItems: Array<{ item: Opportunity; index: number | null; isViewable: boolean }>;
     }) => {
       const { getToken: getTokenNow, surface } = impressionContextRef.current;
+      const last = viewableItems.reduce((max, row) => row.isViewable ? Math.max(max, row.index ?? -1) : max, -1);
+      if (last >= 0) lookahead.show(feedRef.current.slice(last + 1, last + 4)
+        .flatMap(row => row.image ? [row.image] : []));
       viewableItems.forEach(({ item, index, isViewable }) => {
         if (!isViewable || !item?.id) return;
         markImpression(item.id, surface, index ?? -1, getTokenNow);
@@ -608,6 +614,11 @@ export default function OpportunitiesScreen() {
       details: { query },
     }, getToken);
   }, [debouncedSearch, getToken]);
+
+  useFocusEffect(useCallback(() => {
+    lookahead.focus();
+    return () => lookahead.blur();
+  }, [lookahead]));
 
   // Single choke point for category browse intent: home tiles, the in-screen
   // chooser, and deep links all land here. category_view feeds the ranking
@@ -773,6 +784,11 @@ export default function OpportunitiesScreen() {
       : explore,
     [explore, landingForYouIds, showDiscoveryLanding],
   );
+
+  React.useLayoutEffect(() => {
+    feedRef.current = feedOpportunities;
+    lookahead.show([]);
+  }, [feedOpportunities, lookahead]);
 
   const openOpportunity = (item: Opportunity, context: string) => {
     // A deliberate card tap is a 'click' (weight 5 in the ranking engine);

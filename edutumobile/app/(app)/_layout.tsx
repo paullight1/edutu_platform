@@ -62,7 +62,7 @@ import { fetchProfile, fetchSupabaseProfile, getCachedProfileName, isPlaceholder
 import { toSafeUUID } from "@edutu/core/src/utils/auth";
 import { syncDeviceTimezone } from "../../lib/timezoneSync";
 import { supabase } from "../../lib/supabase";
-import { useNotifications } from "@edutu/core/src/hooks/useNotifications";
+import { InboxProvider, useInbox } from "../../components/context/InboxContext";
 import { useProStatus } from "@edutu/core/src/hooks/useProStatus";
 import { useTranslation } from "react-i18next";
 import { useGuestMode, isGuestAllowedPath } from "../../lib/guestModeStore";
@@ -1130,6 +1130,11 @@ export function featureMenuStateAfterLeftSwipe(menuWasOpen: boolean): boolean {
 }
 
 export default function AppLayout() {
+    const { userId } = useAuth();
+    return <InboxProvider key={userId ?? 'signed-out'}><SignedInLayout /></InboxProvider>;
+}
+
+function SignedInLayout() {
     const { t } = useTranslation('home');
     const { isSignedIn, isLoaded, getToken, userId } = useAuth();
     const { user } = useUser();
@@ -1151,7 +1156,7 @@ export default function AppLayout() {
         : path === '/my-plan' ? 'my-plan'
         : path === '/profile' ? 'menu'
         : null;
-    const { unreadCount } = useNotifications(supabase, user?.id ?? null, getToken);
+    const { unreadCount } = useInbox();
     usePushRegistration(isSignedIn ? userId : null, getToken);
     const [featureMenuOpen, setFeatureMenuOpen] = useState(false);
     const [featureMenuRoute, setFeatureMenuRoute] = useState(activeRoute);

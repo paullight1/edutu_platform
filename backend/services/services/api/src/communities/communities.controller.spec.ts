@@ -81,6 +81,7 @@ const HANDLERS: (keyof CommunitiesController)[] = [
   "setForm",
   "listRequests",
   "decideRequest",
+  "unreadCount",
   "listMessages",
   "getPinnedPost" as keyof CommunitiesController,
   "getPostThread" as keyof CommunitiesController,

@@ -370,6 +370,15 @@ export class AutoApplyController {
     return this.cvs.listSummaries(owner);
   }
 
+  @Get("opportunities/:id/suggested-cv")
+  async suggestedCv(@CurrentUser("authId") owner: string, @Param("id", new ParseUUIDPipe()) id: string) {
+    const { rows } = await pool.query(
+      "select title, left(eligibility_criteria, 2500) as criteria, skills from opportunities where id = $1 and status = 'active'", [id],
+    );
+    if (!rows[0]) throw new NotFoundException("Active opportunity not found");
+    return { cv: await this.cvs.suggestForListing(owner, rows[0].title, rows[0].criteria ?? "", rows[0].skills ?? []) };
+  }
+
   @Get("opportunities/:id")
   async opportunity(
     @CurrentUser("authId") owner: string,

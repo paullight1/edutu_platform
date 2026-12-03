@@ -18,11 +18,9 @@ import {
 } from './applicationCvSelection';
 import {
   buildTailoredCvName,
-  cvTitleMatchCount,
   loadAutoApplyEditorCv,
   saveAutoApplyTailoredCv,
   tailorAutoApplyCv,
-  type AutoApplyEditorCv,
   type AutoApplyTailorDraft,
 } from './autoApplyCvTailoring';
 
@@ -123,22 +121,18 @@ export function AutoApplyCvPicker({
     setFindingBest(true);
     setMessage('');
     try {
-      // The editor list is owner-scoped and includes the CV data needed for a
-      // local starting-point hint. This is not an acceptance prediction.
-      const editorCvs = await requestProductApi<AutoApplyEditorCv[]>('/cv/editor', {}, getToken, 12_000, { throwOnError: true });
-      const allowed = new Map(cvs.map(cv => [cv.id, cv]));
-      const candidates = (Array.isArray(editorCvs) ? editorCvs : [])
-        .filter(cv => Boolean(cv?.id && cv?.data && allowed.has(cv.id)));
-      const best = candidates.reduce<{ cv: AutoApplyEditorCv; count: number } | null>((current, cv) => {
-        const count = cvTitleMatchCount(cv, opportunityTitle);
-        return !current || count > current.count ? { cv, count } : current;
-      }, null);
-      if (!best) {
-        setMessage('No clear starting-point match was found. Choose the CV that best represents you.');
-        return;
+      const result = await requestProductApi<{ cv: (SavedCv & { reason: string }) | null }>(
+        `/me/auto-apply/opportunities/${encodeURIComponent(opportunityId)}/suggested-cv`,
+        {}, getToken, 12_000, { throwOnError: true },
+      );
+      const match = result?.cv;
+      if (match && cvs.some(cv => cv.id === match.id)) {
+        setRecommended(match.id);
+        setMessage(`Matches this listing: ${match.reason}.`);
+      } else {
+        setRecommended(null);
+        setMessage('Choose the CV that best represents you. No clear match was found.');
       }
-      setRecommended(best.cv.id);
-      setMessage('Suggested starting point found. You still choose the CV and review every tailored change.');
     } catch (error) {
       setMessage(error instanceof ProductApiRequestError && error.status === 404
         ? 'Your saved CVs could not be read. Choose a CV manually.'

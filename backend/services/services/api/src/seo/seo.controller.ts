@@ -876,7 +876,9 @@ export class SeoController {
         "apply_url",
       ]),
     );
-    const applyUrl = safeHttpUrl(firstValue(opportunity, ["verified_provider_url", "verifiedProviderUrl"]));
+    const applyUrl = safeHttpUrl(
+      firstValue(opportunity, ["verified_provider_url", "verifiedProviderUrl"]),
+    );
     const updatedAt = firstValue(opportunity, [
       "updatedAt",
       "updated_at",

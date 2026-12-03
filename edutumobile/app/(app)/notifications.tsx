@@ -24,11 +24,10 @@ import {
     MessageCircle,
     CheckCircle2
 } from 'lucide-react-native';
-import { useAuth, useUser } from '@clerk/clerk-expo';
+import { useUser } from '@clerk/clerk-expo';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { ScreenHeader } from '../../components/ui/ScreenHeader';
-import { supabase } from '../../lib/supabase';
-import { useNotifications } from '@edutu/core/src/hooks/useNotifications';
+import { useInbox } from '../../components/context/InboxContext';
 import { AppNotification } from '@edutu/core/src/types/notification';
 import { useTheme } from '../../components/context/ThemeContext';
 import { notificationService } from '../../lib/notifications';
@@ -40,7 +39,6 @@ import { autoApplyNotificationRoute } from '../../lib/autoApplyNotification';
 
 export default function NotificationsScreen() {
     const { t } = useTranslation('home');
-    const { getToken } = useAuth();
     const { user } = useUser();
     const router = useRouter();
     const { isDark, colors } = useTheme();
@@ -55,7 +53,7 @@ export default function NotificationsScreen() {
         refreshNotifications,
         markAsRead,
         deleteNotification
-    } = useNotifications(supabase, user?.id || null, getToken);
+    } = useInbox();
     useFocusEffect(useCallback(() => {
         void refreshNotifications();
     }, [refreshNotifications]));

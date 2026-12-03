@@ -1,17 +1,15 @@
+import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import {
   fetchGroups,
-  fetchMessages,
+  fetchGroupUnreadCount,
   type GroupWithMembership,
 } from '@edutu/core/src/services/communities';
 import { fetchDmConversations } from '@edutu/core/src/services/communityDms';
 import type { GetAuthToken } from '@edutu/core/src/services/productApi';
 import { subscribeToCommunityGroupInbox } from '@edutu/core/src/services/communityRealtime';
-import {
-  isAfterCursor,
-  readGroupReadMap,
-} from '../lib/communityReadState';
+import { isAfterCursor, readGroupReadMap } from '../lib/communityReadState';
 
 export type CommunityUnreadCounts = {
   groupsUnreadCount: number;
@@ -73,113 +71,118 @@ export function useCommunityUnreadCounts(
     countsRef.current = counts;
   }, [counts]);
 
-  const refresh = useCallback(async () => {
-    if (!userId) {
-      setCounts(EMPTY_COUNTS);
-      return;
-    }
+  const refresh = useCallback(
+    async (isCurrent: () => boolean) => {
+      if (!userId) {
+        setCounts(EMPTY_COUNTS);
+        return;
+      }
 
-    // These are independent sources. A temporary DM outage must not erase
-    // accurate group counts (or vice versa), so reconcile them separately and
-    // keep the last-known value for the failed branch.
-    const [groupsSettled, dmsSettled, readMapSettled] = await Promise.all([
-      settle(fetchGroups({ mine: true, limit: 50 }, getAuthTokenRef.current)),
-      settle(fetchDmConversations({ limit: 50 }, getAuthTokenRef.current)),
-      settle(readGroupReadMap()),
-    ]);
+      // These are independent sources. A temporary DM outage must not erase
+      // accurate group counts (or vice versa), so reconcile them separately and
+      // keep the last-known value for the failed branch.
+      const [groupsSettled, dmsSettled, readMapSettled] = await Promise.all([
+        settle(fetchGroups({ mine: true, limit: 50 }, getAuthTokenRef.current)),
+        settle(fetchDmConversations({ limit: 50 }, getAuthTokenRef.current)),
+        settle(readGroupReadMap()),
+      ]);
 
-    const groups = groupsSettled.status === 'fulfilled'
-      ? activeGroups(groupsSettled.value)
-      : [];
-    const readMap = readMapSettled.status === 'fulfilled' ? readMapSettled.value : {};
-    const nextGroupCounts: Record<string, number> = {};
+      const groups =
+        groupsSettled.status === 'fulfilled'
+          ? activeGroups(groupsSettled.value)
+          : [];
+      const readMap =
+        readMapSettled.status === 'fulfilled' ? readMapSettled.value : {};
+      const nextGroupCounts: Record<string, number> = {};
 
-    // There are currently at most two active groups per member. Reading the
-    // newest page gives a real message count instead of turning every room
-    // into a made-up boolean dot. If that page cannot be loaded, preserve a
-    // truthful one-or-zero fallback from the group's live last-message time.
-    await Promise.all(
-      groups.map(async ({ group }) => {
-        const cursor = readMap[group.id];
-        if (!isAfterCursor(group.lastMessageAt, cursor)) return;
-        try {
-          const messages = await fetchMessages(
-            group.id,
-            { limit: 50 },
-            getAuthTokenRef.current,
-          );
-          const unread = messages.filter(
-            (message) =>
-              message.userId !== userId &&
-              isAfterCursor(message.createdAt, cursor),
-          ).length;
-          if (unread > 0) nextGroupCounts[group.id] = unread;
-        } catch {
-          nextGroupCounts[group.id] = 1;
+      // There are currently at most two active groups per member. Reading the
+      // newest page gives a real message count instead of turning every room
+      // into a made-up boolean dot. If that page cannot be loaded, preserve a
+      // truthful one-or-zero fallback from the group's live last-message time.
+      await Promise.all(
+        groups.map(async ({ group }) => {
+          const cursor = readMap[group.id];
+          if (!isAfterCursor(group.lastMessageAt, cursor)) return;
+          try {
+            if (!isCurrent()) return;
+            const unread = await fetchGroupUnreadCount(
+              group.id,
+              cursor,
+              getAuthTokenRef.current,
+            );
+            if (unread > 0) nextGroupCounts[group.id] = unread;
+          } catch {
+            nextGroupCounts[group.id] = 1;
+          }
+        }),
+      );
+
+      if (!isCurrent()) return;
+      const chatsUnreadCount =
+        dmsSettled.status === 'fulfilled'
+          ? dmsSettled.value.reduce(
+              (total, conversation) =>
+                total + Math.max(0, conversation.unreadCount || 0),
+              0,
+            )
+          : countsRef.current.chatsUnreadCount;
+      setCounts({
+        groupsUnreadCount:
+          groupsSettled.status === 'fulfilled'
+            ? Object.values(nextGroupCounts).reduce((a, b) => a + b, 0)
+            : countsRef.current.groupsUnreadCount,
+        chatsUnreadCount,
+        groupUnreadCounts:
+          groupsSettled.status === 'fulfilled'
+            ? nextGroupCounts
+            : countsRef.current.groupUnreadCounts,
+      });
+    },
+    [userId],
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!userId) return;
+      let active = true;
+      let running = false;
+      let pending = false;
+      const visible = () =>
+        active &&
+        (!AppState.currentState || AppState.currentState === 'active');
+      const reconcile = async () => {
+        if (!visible()) return;
+        if (running) {
+          pending = true;
+          return;
         }
-      }),
-    );
+        running = true;
+        try {
+          do {
+            pending = false;
+            await refresh(visible);
+          } while (pending && visible());
+        } finally {
+          running = false;
+        }
+      };
+      const update = () => {
+        void reconcile().catch(() => undefined);
+      };
+      update();
+      const unsubscribe = subscribeToCommunityGroupInbox(update);
+      const listener = AppState.addEventListener('change', (state) => {
+        if (state === 'active') update();
+      });
+      const fallback = setInterval(update, 60_000);
+      return () => {
+        active = false;
+        listener.remove();
+        clearInterval(fallback);
+        unsubscribe();
+      };
+    }, [refresh, userId]),
+  );
 
-    const chatsUnreadCount = dmsSettled.status === 'fulfilled'
-      ? dmsSettled.value.reduce(
-          (total, conversation) =>
-            total + Math.max(0, conversation.unreadCount || 0),
-          0,
-        )
-      : countsRef.current.chatsUnreadCount;
-    setCounts({
-      groupsUnreadCount: groupsSettled.status === 'fulfilled'
-        ? Object.values(nextGroupCounts).reduce((a, b) => a + b, 0)
-        : countsRef.current.groupsUnreadCount,
-      chatsUnreadCount,
-      groupUnreadCounts: groupsSettled.status === 'fulfilled'
-        ? nextGroupCounts
-        : countsRef.current.groupUnreadCounts,
-    });
-  }, [userId]);
-
-  useEffect(() => {
-    if (!userId) {
-      return undefined;
-    }
-
-    let active = true;
-    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
-    let fallbackInterval: ReturnType<typeof setInterval> | undefined;
-    let refreshing = false;
-
-    const runRefresh = () => {
-      if (!active || refreshing || AppState.currentState !== 'active') return;
-      refreshing = true;
-      void refresh().catch(() => {
-        // Badges are additive UI; the last good value is safer than flashing
-        // zero while a request is temporarily unavailable.
-      }).finally(() => { refreshing = false; });
-    };
-    const scheduleRefresh = () => {
-      if (!active || refreshTimer) return;
-      refreshTimer = setTimeout(() => {
-        refreshTimer = undefined;
-        runRefresh();
-      }, 80);
-    };
-
-    runRefresh();
-    const unsubscribe = subscribeToCommunityGroupInbox(scheduleRefresh);
-    // Reconciles DMs and recovers from a websocket/API interruption.
-    fallbackInterval = setInterval(runRefresh, 60000);
-    const appStateSubscription = AppState.addEventListener('change', state => {
-      if (state === 'active') runRefresh();
-    });
-
-    return () => {
-      active = false;
-      if (refreshTimer) clearTimeout(refreshTimer);
-      if (fallbackInterval) clearInterval(fallbackInterval);
-      unsubscribe();
-      appStateSubscription.remove();
-    };
-  }, [refresh, userId]);
-
-  return counts;
+  return previousUserIdRef.current === userId ? counts : EMPTY_COUNTS;
 }

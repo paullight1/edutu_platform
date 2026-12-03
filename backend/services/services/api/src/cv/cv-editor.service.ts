@@ -277,6 +277,31 @@ export class CvEditorService {
     return Promise.all((data || []).map((row) => this.dto(row)));
   }
 
+  async suggestForListing(authId: string, title: string, requirements: string, skills: string[]) {
+    const owner = await this.ownerKey(authId);
+    const { data, error } = await this.client.from("user_cvs")
+      .select("id,name,skills:data_json->skills,role:data_json->experience->0->>role")
+      .eq("user_id", owner).order("updated_at", { ascending: false }).limit(50);
+    if (error) throw new ServiceUnavailableException("Could not compare CVs");
+    const words = (text: string) => (text.toLowerCase().match(/[\p{L}\d+#]+/gu) ?? [])
+      .filter(word => word.length > 2 && !["the", "with", "and", "for", "from", "are", "your"].includes(word));
+    const target = new Set(words([title, requirements, ...skills].join(" ")));
+    const desired = new Set(skills.filter(skill => typeof skill === "string").map(skill => skill.toLowerCase().trim()));
+    let best: { id: string; name: string; reason: string } | null = null;
+    let bestScore = 0;
+    for (const cv of data ?? []) {
+      const known: string[] = Array.isArray(cv.skills) ? cv.skills.filter((s): s is string => typeof s === "string") : [];
+      const matches = known.filter(skill => desired.has(skill.toLowerCase().trim()));
+      const overlap = [...new Set(words([cv.name, cv.role, ...known].join(" ")))].filter(word => target.has(word));
+      const score = matches.length * 3 + overlap.length;
+      if (score > bestScore) {
+        bestScore = score;
+        best = { id: cv.id, name: cv.name, reason: (matches.length ? matches : overlap).slice(0, 3).join(", ") };
+      }
+    }
+    return best;
+  }
+
   async listSummaries(authId: string) {
     const owner = await this.ownerKey(authId);
     const { data, error } = await this.client

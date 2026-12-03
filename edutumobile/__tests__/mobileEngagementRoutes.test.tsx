@@ -1,4 +1,5 @@
 import React from 'react';
+import { InboxProvider } from '../components/context/InboxContext';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { Alert, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -510,7 +511,7 @@ describe('mobile engagement routes', () => {
     ];
     mockUnreadCount = 1;
 
-    const { getByText, getByRole, queryByText } = render(<NotificationsScreen />);
+    const { getByText, getByRole, queryByText } = render(<InboxProvider><NotificationsScreen /></InboxProvider>);
 
     await waitFor(() => expect(getByText('Notifications')).toBeTruthy());
     expect(getByText('Add a password to your account')).toBeTruthy();
@@ -542,7 +543,7 @@ describe('mobile engagement routes', () => {
       createdAt: '2026-06-22T00:00:00.000Z',
       metadata: { source: 'auto-apply-action', attemptId: id, attemptVersion: 6, url: '/opportunities/wrong' },
     }];
-    const { getByText } = render(<NotificationsScreen />);
+    const { getByText } = render(<InboxProvider><NotificationsScreen /></InboxProvider>);
     expect(mockRefreshNotifications).toHaveBeenCalled();
     fireEvent.press(getByText(title));
     expect(mockMarkAsRead).toHaveBeenCalledWith('auto-apply-1');

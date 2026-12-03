@@ -1600,6 +1600,14 @@ describe("MessagesService", () => {
 
     const ids = (page: Array<{ id: string }>) => page.map((row) => row.id);
 
+    it("counts only visible messages from other authors after the cursor", async () => {
+      const db = chat(["user_ada", "user_troll", "user_bola"]);
+      const blocks = new FakeBlockDirectory().block("user_ada", "user_troll");
+      const service = messagesService(db, new FakeAuthorDirectory(), blocks);
+      await expect(service.unreadCount("user_ada", GROUP_ID)).resolves.toEqual({ count: 1 });
+      await expect(service.unreadCount("user_ada", GROUP_ID, new Date("2100-01-01"))).resolves.toEqual({ count: 0 });
+    });
+
     it("hides the messages of someone the reader blocked", async () => {
       const db = chat(["user_ada", "user_troll", "user_bola"]);
       const blocks = new FakeBlockDirectory().block("user_ada", "user_troll");

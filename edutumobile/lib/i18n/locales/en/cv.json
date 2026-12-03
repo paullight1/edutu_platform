@@ -31,6 +31,10 @@
     "tailor": {
       "title": "Tailor to an opportunity",
       "subtitle": "Match your CV against scholarships, internships, and programs in your bank."
+    },
+    "import": {
+      "title": "Import CV files",
+      "subtitle": "Select several PDF, Word, or text CVs. Each becomes an editable version for Auto Apply."
     }
   },
   "sections": {
@@ -553,5 +557,19 @@
   "emptyCv": {
     "title": "No CV yet",
     "description": "Pick a template below and Edutu walks you through it, one step at a time."
+  },
+  "cvImport": {
+    "title": "Import CV files",
+    "description": "Edutu keeps each original in My Documents, then creates a separate editable CV. Review every version before using it for an application.",
+    "queued": "Waiting",
+    "uploading": "Saving the original…",
+    "reading": "Reading facts with AI…",
+    "ready": "Ready to review",
+    "review": "Review",
+    "fileFailed": "Could not import this file. The original is still in My Documents.",
+    "parseFailed": "We could not read this file. The original is still in My Documents.",
+    "syncRequired": "Imported on this device, but it could not sync to Auto Apply. Reconnect and try again.",
+    "completed": "Imported {{count}} CVs. Review them before Auto Apply.",
+    "footnote": "AI only copies facts it can read from the file. It does not add qualifications, dates, or results."
   }
 }
