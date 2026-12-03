@@ -13,6 +13,7 @@ export const SearchOpportunitiesSchema = z.object({
   limit: z.coerce.number().int().min(1).max(60).optional(),
   offset: z.coerce.number().int().min(0).max(480).optional(),
   category: z.string().trim().min(1).max(100).optional(),
+  mode: z.enum(["lexical", "hybrid"]).optional(),
 });
 
 export type SearchOpportunitiesDto = z.infer<typeof SearchOpportunitiesSchema>;

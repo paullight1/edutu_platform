@@ -1,66 +1,84 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { toSafeUUID } from '../utils/auth';
+import type { PurchasesEntitlementInfo } from 'react-native-purchases';
+import { requestProductApi, type GetAuthToken } from './productApi';
 
 export type PaidTier = 'lite' | 'pro' | 'scholar';
-type Entitlement = { status: string; expires_at: string | null };
+type Entitlement = { tier: PaidTier; expiresAt: string | null };
 
-function active(row: Entitlement | null): boolean {
-  return row?.status === 'active' &&
-    (row.expires_at === null || Date.parse(row.expires_at) > Date.now());
+export function isPlaySandboxEntitlement(entitlement?: PurchasesEntitlementInfo): boolean {
+  return entitlement?.store === 'PLAY_STORE' && entitlement.isSandbox === true;
 }
 
-/** Restoration may legitimately return an entitlement already active on the server. */
-export async function hasRestoredServerEntitlement(
-  supabase: SupabaseClient,
-  userId: string,
-  restoredEntitlements: string[],
+/** Confirms that Edutu processed the store's test period without reading live grants. */
+export async function hasProcessedPlaySandboxSubscriptions(
+  entitlements: PurchasesEntitlementInfo[],
+  getToken: GetAuthToken,
+  expectedProductId?: string,
 ): Promise<boolean> {
-  let matchedTier = false;
-  for (const tier of ['lite', 'pro', 'scholar'] as const) {
-    if (!restoredEntitlements.includes(tier)) continue;
-    matchedTier = true;
-    let activeForTier = false;
-    for (const id of new Set([userId, toSafeUUID(userId)])) {
-      const { data, error } = await supabase.from('billing_entitlements')
-        .select('status, expires_at')
-        .eq('user_id', id)
-        .eq('feature_key', tier)
-        .maybeSingle();
-      if (error) throw error;
-      if (active(data)) { activeForTier = true; break; }
-    }
-    if (!activeForTier) return false;
+  const expected = entitlements.map(entitlement => ({
+    productId: entitlement.productPlanIdentifier
+      ? `${entitlement.productIdentifier.split(':')[0]}:${entitlement.productPlanIdentifier}`
+      : entitlement.productIdentifier,
+    expiresAt: entitlement.expirationDateMillis ?? 0,
+  }));
+  const now = Date.now();
+  if (!expected.length || entitlements.some(entitlement => !isPlaySandboxEntitlement(entitlement))
+    || expected.some(period => !Number.isFinite(period.expiresAt) || period.expiresAt <= now
+      || (expectedProductId && period.productId !== expectedProductId))) {
+    return false;
   }
-  return matchedTier;
+
+  const status = await requestProductApi<{ subscriptions: { productId: string; expiresAt: string }[] }>(
+    '/billing/sandbox/play-subscriptions', {}, getToken,
+  );
+  if (!Array.isArray(status?.subscriptions)) return false;
+  return expected.every(period => status.subscriptions.some(subscription => {
+    const expiresAt = Date.parse(subscription.expiresAt);
+    return subscription.productId === period.productId && expiresAt >= period.expiresAt;
+  }));
 }
 
-/** Capture BEFORE checkout: an existing subscription is not a new purchase.
- * Only the selected tier becoming active or its validity extending confirms
- * fulfillment. A projection timestamp refresh alone is deliberately ignored.
- */
+async function read(getToken?: GetAuthToken): Promise<Entitlement[]> {
+  const status = await requestProductApi<{ paidEntitlements: Entitlement[] }>('/billing/status', {}, getToken);
+  if (!status || !Array.isArray(status.paidEntitlements)) throw new Error('Subscription confirmation is temporarily unavailable');
+  return status.paidEntitlements;
+}
+function active(row?: Entitlement): boolean {
+  return Boolean(row && (row.expiresAt === null || Date.parse(row.expiresAt) > Date.now()));
+}
+/** Only canonical server grants can confirm store restoration. */
+export async function hasRestoredServerEntitlement(
+  _supabase: SupabaseClient, _userId: string, restoredEntitlements: string[], getToken?: GetAuthToken,
+): Promise<boolean> {
+  const tiers = restoredEntitlements.filter(tier => ['lite', 'pro', 'scholar'].includes(tier));
+  if (!tiers.length) return false;
+  const grants = await read(getToken);
+  const rank: Record<string, number> = { lite: 1, pro: 2, scholar: 3 };
+  return tiers.every(tier => grants.some(grant => active(grant) && rank[grant.tier] >= rank[tier]));
+}
+export type PurchaseFulfillmentBaseline = { tier: PaidTier; expiresAt?: string | null };
+
+export async function capturePurchaseFulfillmentBaseline(
+  tier: PaidTier, getToken?: GetAuthToken,
+): Promise<PurchaseFulfillmentBaseline> {
+  const before = (await read(getToken)).find(grant => grant.tier === tier);
+  return { tier, expiresAt: before?.expiresAt };
+}
+
+export async function hasFulfilledPurchase(
+  baseline: PurchaseFulfillmentBaseline, getToken?: GetAuthToken,
+): Promise<boolean> {
+  const after = (await read(getToken)).find(grant => grant.tier === baseline.tier);
+  if (!after || !active(after)) return false;
+  if (baseline.expiresAt === null) return false;
+  if (baseline.expiresAt === undefined || !(Date.parse(baseline.expiresAt) > Date.now())) return true;
+  return after.expiresAt === null || Date.parse(after.expiresAt) > Date.parse(baseline.expiresAt);
+}
+
+/** A pre-existing grant cannot acknowledge a new payment without an extension. */
 export async function createPurchaseFulfillmentCheck(
-  supabase: SupabaseClient,
-  userId: string,
-  tier: PaidTier,
+  _supabase: SupabaseClient, _userId: string, tier: PaidTier, getToken?: GetAuthToken,
 ): Promise<() => Promise<boolean>> {
-  const read = async (): Promise<Entitlement | null> => {
-    const { data, error } = await supabase.from('billing_entitlements')
-      .select('status, expires_at')
-      .eq('user_id', userId)
-      .eq('feature_key', tier)
-      .maybeSingle();
-    if (error) throw error;
-    return data;
-  };
-  const before = await read();
-  const wasActive = active(before);
-  const previousExpiry = before?.expires_at;
-  return async () => {
-    const after = await read();
-    if (!after || !active(after)) return false;
-    if (!wasActive) return true;
-    if (previousExpiry == null) return false;
-    return after.expires_at === null ||
-      Date.parse(after.expires_at) > Date.parse(previousExpiry);
-  };
+  const baseline = await capturePurchaseFulfillmentBaseline(tier, getToken);
+  return () => hasFulfilledPurchase(baseline, getToken);
 }

@@ -155,6 +155,25 @@ describe('deadline widget mapping', () => {
     const entries = (updateDeadlineWidgetTimeline as jest.Mock).mock.calls[0][0];
     expect(entries[0].props.items[0].title).toBe('Chevening Scholarship');
   });
+
+  it('preserves the last deadline timeline in a headless refresh', async () => {
+    jest.mocked(updateDeadlineWidgetTimeline).mockClear();
+    await syncDeadlineWidget();
+    expect(updateDeadlineWidgetTimeline).not.toHaveBeenCalled();
+  });
+
+  it('drops an in-flight deadline response after sign-out clears the widget', async () => {
+    let finishFetch!: (items: DeadlineItem[]) => void;
+    const fetchDeadlines = () => new Promise<DeadlineItem[]>((resolve) => { finishFetch = resolve; });
+    const sync = syncDeadlineWidget({ fetchDeadlines, now });
+
+    await clearWidgetSuiteData();
+    jest.mocked(updateDeadlineWidgetTimeline).mockClear();
+    finishFetch(deadlines);
+    await sync;
+
+    expect(updateDeadlineWidgetTimeline).not.toHaveBeenCalled();
+  });
 });
 
 describe('trending widget mapping', () => {
@@ -201,14 +220,15 @@ describe('widget sign-out cleanup', () => {
     fileMock.mockClear();
     try {
       await clearWidgetSuiteData();
-      expect(fileMock.mock.calls.map((args: unknown[]) => args[1]).slice(-5)).toEqual([
+      expect(fileMock.mock.calls.map((args: unknown[]) => args[1]).slice(-6)).toEqual([
         'edutu_widget_next_step.json',
         'edutu_widget_items.json',
+        'edutu_widget_top_matches_v2.json',
         'edutu_widget_deadlines.json',
         'edutu_widget_trending.json',
         'edutu_widget_news.json',
       ]);
-      for (const result of fileMock.mock.results.slice(-5)) {
+      for (const result of fileMock.mock.results.slice(-6)) {
         expect(result.value.delete).toHaveBeenCalledTimes(1);
       }
     } finally {

@@ -131,6 +131,18 @@ describe("ChatService.sendMessage — relevance gate", () => {
     return { service, aiService, rankingService, coachTools };
   }
 
+  it("keeps personalized chat empty when the engine has no verified matches", async () => {
+    const { service, rankingService } = makeService();
+    Object.assign(rankingService, {
+      getRecommendationsForUser: jest
+        .fn()
+        .mockResolvedValue({ opportunities: [] }),
+    });
+    await expect(
+      (service as any).loadOpportunityContext("user-1", "Suggest a fellowship"),
+    ).resolves.toEqual([]);
+  });
+
   it("creates a missing profile with zero API credits and preserves conflicts", async () => {
     const { service } = makeService();
     const upsert = jest.fn().mockResolvedValue({ error: null });

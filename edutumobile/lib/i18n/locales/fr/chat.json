@@ -152,6 +152,7 @@
     "statusMuted": "Micro coupé — touchez le micro pour reprendre",
     "youLabel": "Vous",
     "errorPermission": "Edutu a besoin du micro. Autorisez-le dans les Réglages, puis touchez l'orbe.",
+    "errorVoiceLimit": "Vous avez atteint votre limite vocale quotidienne. Elle se réinitialise à minuit.",
     "errorLimit": "Vous avez atteint votre limite d'IA gratuite pour le moment.",
     "errorNetwork": "Une erreur est survenue. Touchez l'orbe pour réessayer.",
     "mute": "Couper le micro",

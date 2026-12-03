@@ -1,184 +1,147 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { SupabaseClient } from '@supabase/supabase-js';
-import { toSafeUUID } from '../utils/auth';
+import { AppState } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { requestProductApi } from '../services/productApi';
 
-interface CreditTransaction {
-  id: string;
-  type: string;
-  amount: number;
-  description: string;
-  status?: string; // present on legacy payment_transactions rows; absent on credit_transactions
-  created_at: string;
-}
-
-interface UseCreditsReturn {
+type TokenGetter = () => Promise<string | null>;
+interface Wallet {
   credits: number;
   loginStreak: number;
-  isLoading: boolean;
-  transactions: CreditTransaction[];
-  spendCredits: (amount: number, reason: string) => Promise<boolean>;
-  refreshCredits: () => Promise<void>;
+  transactions: Array<{ id: string; type: string; amount: number; description: string; status?: string; created_at: string }>;
+}
+const EMPTY: Wallet = { credits: 0, loginStreak: 0, transactions: [] };
+const WALLET_CACHE_PREFIX = '@edutu_wallet_cache:';
+const WALLET_REFRESH_MS = 60_000;
+const walletMemory = new Map<string, Wallet>();
+const walletFetchedAt = new Map<string, number>();
+const walletRequests = new Map<string, Promise<Wallet | null>>();
+
+function walletCacheKey(userId: string): string {
+  return `${WALLET_CACHE_PREFIX}${userId}`;
 }
 
-// Profiles are keyed by the raw Clerk ID (written by the Clerk webhook);
-// the hashed toSafeUUID form only exists in rows created by older builds.
-function lookupIds(userId: string): string[] {
-  return Array.from(new Set([userId, toSafeUUID(userId)]));
+function transactionDate(value: string): string {
+  // Raw SQL timestamps use a space, microseconds and a short UTC offset.
+  // Hermes requires an ISO timestamp for consistent parsing on iOS.
+  const iso = value.replace(' ', 'T')
+    .replace(/(\.\d{3})\d+/, '$1')
+    .replace(/([+-]\d{2})$/, '$1:00');
+  const parsed = new Date(iso);
+  return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : value;
 }
 
-export function useCredits(supabase: SupabaseClient, userId: string | null): UseCreditsReturn {
-  const [credits, setCredits] = useState(0);
-  const [loginStreak, setLoginStreak] = useState(0);
-  const [isLoading, setIsLoading] = useState(true);
-  const [transactions, setTransactions] = useState<CreditTransaction[]>([]);
-
-  // Clear balances the moment the user signs out — adjust-during-render
-  // (React's documented alternative to a state-resetting effect).
-  const [prevUserId, setPrevUserId] = useState(userId);
-  if (prevUserId !== userId) {
-    setPrevUserId(userId);
-    if (!userId) {
-      setCredits(0);
-      setLoginStreak(0);
-      setTransactions([]);
-    }
+async function fetchWallet(
+  userId: string,
+  getAuthToken?: TokenGetter,
+  force = false,
+): Promise<Wallet | null> {
+  const cached = walletMemory.get(userId);
+  const lastFetchedAt = walletFetchedAt.get(userId) ?? 0;
+  if (!force && cached && Date.now() - lastFetchedAt < WALLET_REFRESH_MS) {
+    return cached;
   }
 
-  // Internal fetch as an explicit promise chain (not async/await) so every
-  // state update visibly happens in an async callback — the mount effect can
-  // call this directly without a synchronous setState. The public
-  // refreshCredits below keeps the loading flip for manual/realtime callers.
-  const fetchCredits = useCallback((): Promise<void> => {
-    if (!userId) return Promise.resolve();
-    const ids = lookupIds(userId);
-    // Get credits balance + login streak
-    return Promise.resolve(
-      supabase
-        .from('profiles')
-        .select('user_id, credits, login_streak')
-        .in('user_id', ids),
-    )
-      .then(({ data: profiles }) => {
-        const profile =
-          profiles?.find((row: { user_id: string }) => row.user_id === userId) ?? profiles?.[0];
-        setCredits(profile?.credits || 0);
-        setLoginStreak(profile?.login_streak || 0);
+  const existing = walletRequests.get(userId);
+  if (existing) return existing;
 
-        // Get recent transactions. credit_transactions is the canonical credit
-        // ledger (all credit RPCs write here); it has no `status` column.
-        return supabase
-          .from('credit_transactions')
-          .select('id, type, amount, description, created_at')
-          .in('user_id', ids)
-          .order('created_at', { ascending: false })
-          .limit(50);
-      })
-      .then(({ data: txns }) => {
-        setTransactions(txns || []);
-      })
-      .catch((error: unknown) => {
-        console.error('Error loading credits:', error);
-      })
-      .finally(() => {
-        setIsLoading(false);
-      });
-  }, [supabase, userId]);
-
-  const refreshCredits = useCallback(async () => {
-    if (!userId) {
-      setCredits(0);
-      setLoginStreak(0);
-      setTransactions([]);
-      setIsLoading(false);
-      return;
-    }
-    setIsLoading(true);
-    return fetchCredits();
-  }, [userId, fetchCredits]);
-
-  const spendCredits = useCallback(async (amount: number, reason: string): Promise<boolean> => {
-    if (!userId) return false;
-
-    try {
-      // Server-side atomic deduction scoped to the authenticated user.
-      const { data, error } = await supabase.rpc('spend_credits', {
-        p_amount: amount,
-        p_reason: reason,
-      });
-
-      if (error) {
-        console.error('Error spending credits:', error);
-        return false;
+  const request = requestProductApi<Wallet>('/billing/wallet', {}, getAuthToken)
+    .then((wallet) => {
+      if (!wallet || typeof wallet.credits !== 'number' || !Array.isArray(wallet.transactions)) {
+        return null;
       }
+      const normalized: Wallet = {
+        ...wallet,
+        transactions: wallet.transactions.map((tx) => ({
+          ...tx,
+          created_at: transactionDate(tx.created_at),
+        })),
+      };
+      walletMemory.set(userId, normalized);
+      walletFetchedAt.set(userId, Date.now());
+      void AsyncStorage.setItem(walletCacheKey(userId), JSON.stringify(normalized)).catch(() => undefined);
+      return normalized;
+    })
+    .finally(() => {
+      if (walletRequests.get(userId) === request) walletRequests.delete(userId);
+    });
 
-      if (data === true) {
-        await refreshCredits();
-        return true;
-      }
+  walletRequests.set(userId, request);
+  return request;
+}
 
-      return false;
-    } catch (error) {
-      console.error('Error spending credits:', error);
-      return false;
-    }
-  }, [supabase, userId, refreshCredits]);
+export async function clearCachedWallet(userId?: string): Promise<void> {
+  if (userId) {
+    walletMemory.delete(userId);
+    walletFetchedAt.delete(userId);
+    walletRequests.delete(userId);
+    await AsyncStorage.removeItem(walletCacheKey(userId)).catch(() => undefined);
+    return;
+  }
+  walletMemory.clear();
+  walletFetchedAt.clear();
+  walletRequests.clear();
+}
 
-  // Keep the latest refresh callback reachable from the realtime handler without
-  // making it a subscription dependency — re-running the effect tears down and
-  // recreates the channel, which is what triggers Supabase's "cannot add
-  // postgres_changes callbacks after subscribe" crash on a reused topic.
-  const refreshCreditsRef = useRef(refreshCredits);
-  useEffect(() => {
-    refreshCreditsRef.current = refreshCredits;
-  }, [refreshCredits]);
-
-  useEffect(() => {
-    fetchCredits();
-  }, [fetchCredits]);
-
-  // Live balance/streak updates. Profiles are written server-side (Clerk +
-  // RevenueCat webhooks); mirror the realtime pattern used in useProStatus so
-  // the balance reflects a credit purchase as soon as the webhook lands.
-  useEffect(() => {
+export function useCredits(_supabase: SupabaseClient, userId: string | null, getAuthToken?: TokenGetter) {
+  const token = useRef(getAuthToken);
+  useEffect(() => { token.current = getAuthToken; }, [getAuthToken]);
+  const [state, setState] = useState<{ owner: string | null; wallet: Wallet; loading: boolean; error: string | null }>(
+    {
+      owner: userId,
+      wallet: userId ? walletMemory.get(userId) ?? EMPTY : EMPTY,
+      loading: Boolean(userId && !walletMemory.has(userId)),
+      error: null,
+    },
+  );
+  const generation = useRef(0);
+  const loadWallet = useCallback(async (force = false) => {
+    const request = ++generation.current;
     if (!userId) return;
-
-    // A stale channel with this exact topic (e.g. left joined after a fast
-    // remount) makes `.on()` throw synchronously and bubble to the app-level
-    // ErrorBoundary. Remove any prior channel on the topic first, and never let
-    // a realtime binding error crash the app.
-    let channel: ReturnType<SupabaseClient['channel']> | null = null;
     try {
-      for (const existing of supabase.getChannels()) {
-        if (existing.topic === `realtime:credits-status-${userId}`) {
-          void supabase.removeChannel(existing);
-        }
-      }
-
-      channel = supabase
-        .channel(`credits-status-${userId}`)
-        .on(
-          'postgres_changes',
-          { event: 'UPDATE', schema: 'public', table: 'profiles', filter: `user_id=eq.${userId}` },
-          () => void refreshCreditsRef.current(),
-        )
-        .subscribe();
-    } catch (error) {
-      console.warn('Credits realtime subscription failed:', error);
+      const wallet = await fetchWallet(userId, token.current, force);
+      if (!wallet) throw new Error('Wallet temporarily unavailable');
+      if (request === generation.current) setState({ owner: userId, wallet, loading: false, error: null });
+    } catch {
+      if (request === generation.current) setState(prev => ({ ...prev, loading: false, error: 'Wallet temporarily unavailable' }));
     }
-
-    return () => {
-      if (channel) void supabase.removeChannel(channel);
-    };
-  }, [supabase, userId]);
-
-  return {
-    credits,
-    loginStreak,
-    // Never report "loading" while signed out — the mount effect only fetches
-    // when a user is present.
-    isLoading: userId ? isLoading : false,
-    transactions,
-    spendCredits,
-    refreshCredits,
-  };
+  }, [userId]);
+  const refreshCredits = useCallback(async () => {
+    if (!userId) return;
+    setState(prev => ({ owner: userId, wallet: prev.owner === userId ? prev.wallet : EMPTY, loading: true, error: null }));
+    await loadWallet(true);
+  }, [userId, loadWallet]);
+  const cancelPending = useCallback(() => { generation.current++; }, []);
+  useEffect(() => {
+    let active = true;
+    if (userId && !walletMemory.has(userId)) {
+      void AsyncStorage.getItem(walletCacheKey(userId)).then((raw) => {
+        if (!active || !raw) return;
+        try {
+          const cached = JSON.parse(raw) as Wallet;
+          if (!cached || typeof cached.credits !== 'number') return;
+          walletMemory.set(userId, cached);
+          setState((current) => current.owner === userId
+            ? { ...current, wallet: cached, loading: false }
+            : current);
+        } catch {
+          // Ignore an invalid old cache; the live request below will replace it.
+        }
+      });
+    }
+    void loadWallet(false);
+    const subscription = AppState.addEventListener('change', next => {
+      if (next === 'active') void loadWallet(false);
+    });
+    const timer = setInterval(() => {
+      if (AppState.currentState === 'active') void loadWallet(false);
+    }, WALLET_REFRESH_MS);
+    return () => { active = false; cancelPending(); subscription.remove(); clearInterval(timer); };
+  }, [loadWallet, cancelPending, userId]);
+  // AI/product actions are priced and charged by their own API operations.
+  // No arbitrary amount supplied by a mobile client can authorize a debit.
+  const spendCredits = useCallback(async (_amount: number, _reason: string) => false, []);
+  const wallet = state.owner === userId && userId ? state.wallet : EMPTY;
+  return { ...wallet, isLoading: Boolean(userId) && (state.owner !== userId || state.loading),
+    error: state.owner === userId ? state.error : null, spendCredits, refreshCredits };
 }

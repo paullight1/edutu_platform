@@ -29,6 +29,7 @@ export interface NotificationPreferences {
   deadlineReminders: boolean;
   goalReminders: boolean;
   achievementCelebrations: boolean;
+  weeklyDigest: boolean;
   quietHours: QuietHoursWindow;
 }
 
@@ -52,6 +53,7 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
   deadlineReminders: true,
   goalReminders: true,
   achievementCelebrations: true,
+  weeklyDigest: false,
   quietHours: DEFAULT_QUIET_HOURS,
 };
 
@@ -83,6 +85,7 @@ function normalize(raw: Record<string, unknown> | null): NotificationPreferences
       raw?.achievementCelebrations,
       DEFAULT_NOTIFICATION_PREFERENCES.achievementCelebrations,
     ),
+    weeklyDigest: bool(raw?.weeklyDigest, DEFAULT_NOTIFICATION_PREFERENCES.weeklyDigest),
     quietHours:
       quiet && typeof quiet.start === 'string' && typeof quiet.end === 'string'
         ? { start: quiet.start, end: quiet.end }

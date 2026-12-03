@@ -30,13 +30,14 @@ import { useTheme } from '../../../components/context/ThemeContext';
 import { supabase } from '../../../lib/supabase';
 import { useGoals } from '@edutu/core/src/hooks/useGoals';
 import { PRIORITY_OPTIONS_WITH_DESC } from '../../../components/goals';
+import { deadlineDayKey } from '../../../lib/deadlinePresentation';
 
 export default function AddGoalScreen() {
     const { t } = useTranslation('goals');
     const { colors, isDark } = useTheme();
     const router = useRouter();
     const { user } = useUser();
-    const { createGoal } = useGoals(supabase, user?.id || null);
+    const { createGoal } = useGoals(supabase, user?.id || null, { loadOnMount: false });
 
     // Clock snapshot from mount — render must stay pure; a form session is
     // minutes long, so day-granularity math off the mount time is fine.
@@ -45,6 +46,7 @@ export default function AddGoalScreen() {
     const [description, setDescription] = useState('');
     const [priority, setPriority] = useState<'high' | 'medium' | 'low'>('medium');
     const [deadline, setDeadline] = useState('');
+    const [deadlineBlurred, setDeadlineBlurred] = useState(false);
     const [loading, setLoading] = useState(false);
 
     const textPrimary = colors.foreground;
@@ -55,11 +57,20 @@ export default function AddGoalScreen() {
 
     const isTitleValid = title.trim().length >= 3;
     const isTitleTooLong = title.length > 100;
-    const deadlineDate = deadline ? new Date(deadline) : null;
-    const isDeadlineValid = deadlineDate && deadlineDate.getTime() > mountedAt;
-    const isDeadlinePast = deadline && deadlineDate && deadlineDate <= new Date();
-
-    const canSubmit = isTitleValid && !isTitleTooLong && !isDeadlinePast;
+    const dateText = deadline.trim();
+    const parsedDeadline = /^\d{4}-\d{2}-\d{2}$/.test(dateText) ? new Date(dateText) : null;
+    const deadlineDate = parsedDeadline && Number.isFinite(parsedDeadline.getTime()) &&
+        parsedDeadline.toISOString().slice(0, 10) === dateText ? parsedDeadline : null;
+    const daysUntilDeadline = deadlineDate
+        ? Math.round((deadlineDate.getTime() - Date.parse(deadlineDayKey(new Date(mountedAt)))) / 86400000)
+        : null;
+    const isDeadlinePast = daysUntilDeadline !== null && daysUntilDeadline < 0;
+    const isDeadlineInvalid = !!dateText && !deadlineDate;
+    const showDeadlineError = isDeadlinePast || (isDeadlineInvalid && (deadlineBlurred || dateText.length === 10));
+    const deadlineError = isDeadlinePast
+        ? t('add.validation.deadlinePast')
+        : t('add.validation.deadlineFormat', { defaultValue: 'Enter a valid date in YYYY-MM-DD format.' });
+    const canSubmit = isTitleValid && !isTitleTooLong && !isDeadlinePast && !isDeadlineInvalid;
 
     const handleCreate = async () => {
         if (!isTitleValid) {
@@ -70,8 +81,8 @@ export default function AddGoalScreen() {
             Alert.alert(t('add.alerts.titleTooLongTitle'), t('add.alerts.titleTooLongMessage'));
             return;
         }
-        if (isDeadlinePast) {
-            Alert.alert(t('add.alerts.invalidDeadline'), t('add.validation.deadlinePast'));
+        if (isDeadlinePast || isDeadlineInvalid) {
+            Alert.alert(t('add.alerts.invalidDeadline'), deadlineError);
             return;
         }
 
@@ -81,7 +92,7 @@ export default function AddGoalScreen() {
                 title: title.trim(),
                 description: description.trim() || undefined,
                 priority,
-                deadline: deadline ? new Date(deadline).toISOString() : undefined,
+                deadline: deadlineDate?.toISOString(),
                 progress: 0,
                 source: 'custom',
             });
@@ -91,6 +102,7 @@ export default function AddGoalScreen() {
                         setTitle('');
                         setDescription('');
                         setDeadline('');
+                        setDeadlineBlurred(false);
                         setPriority('medium');
                     }
                 },
@@ -110,7 +122,7 @@ export default function AddGoalScreen() {
 
     return (
         <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-            <ScreenHeader title={t('add.title')} showBack />
+            <ScreenHeader flat title={t('add.title')} showBack />
 
             <KeyboardAvoidingView
                 behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -194,6 +206,8 @@ export default function AddGoalScreen() {
                                     return (
                                         <TouchableOpacity
                                             key={option.id}
+                                            accessibilityRole="radio"
+                                            accessibilityState={{ checked: isSelected }}
                                             onPress={() => setPriority(option.id as any)}
                                             style={[
                                                 styles.priorityOption,
@@ -228,29 +242,32 @@ export default function AddGoalScreen() {
                             <Text style={[styles.label, { color: textPrimary }]}>{t('labels.deadline')}</Text>
                             <View style={[styles.dateInputWrapper, {
                                 backgroundColor: inputBg,
-                                borderColor: isDeadlinePast ? '#ef4444' : borderColor,
+                                borderColor: showDeadlineError ? '#ef4444' : borderColor,
                             }]}>
-                                <Calendar size={18} color={isDeadlinePast ? '#ef4444' : textSecondary} />
+                                <Calendar size={18} color={showDeadlineError ? '#ef4444' : textSecondary} />
                                 <TextInput
                                     style={[styles.dateInput, { color: textPrimary }]}
                                     value={deadline}
                                     onChangeText={setDeadline}
+                                    onBlur={() => setDeadlineBlurred(true)}
+                                    accessibilityLabel={t('labels.deadline')}
+                                    maxLength={10}
                                     placeholder={t('labels.datePlaceholder')}
                                     placeholderTextColor={textSecondary}
                                     keyboardType="numbers-and-punctuation"
                                 />
                             </View>
-                            {isDeadlinePast && (
+                            {showDeadlineError && (
                                 <View style={styles.validationRow}>
                                     <AlertCircle size={12} color="#ef4444" />
-                                    <Text style={styles.validationText}>{t('add.validation.deadlinePast')}</Text>
+                                    <Text accessibilityLiveRegion="polite" style={styles.validationText}>{deadlineError}</Text>
                                 </View>
                             )}
-                            {isDeadlineValid && (
+                            {daysUntilDeadline !== null && !showDeadlineError && (
                                 <View style={styles.validationRow}>
                                     <Info size={12} color={colors.accent} />
                                     <Text style={[styles.validationText, { color: colors.accent }]}>
-                                        {t('time.daysFromNow', { count: Math.ceil((deadlineDate!.getTime() - mountedAt) / (1000 * 60 * 60 * 24)) })}
+                                        {t('time.daysFromNow', { count: daysUntilDeadline })}
                                     </Text>
                                 </View>
                             )}
@@ -273,11 +290,11 @@ export default function AddGoalScreen() {
                                     <Flag size={12} color={priorityConfig.color} />
                                     <Text style={[styles.previewMetaText, { color: priorityConfig.color }]}>{t(`priority.${priorityConfig.id}Full`)}</Text>
                                 </View>
-                                {deadline && (
+                                {deadlineDate && (
                                     <View style={[styles.previewMetaItem, { backgroundColor: `${isDeadlinePast ? '#ef4444' : colors.accent}12` }]}>
                                         <Clock size={12} color={isDeadlinePast ? '#ef4444' : colors.accent} />
                                         <Text style={[styles.previewMetaText, { color: isDeadlinePast ? '#ef4444' : colors.accent }]}>
-                                            {isDeadlinePast ? t('add.pastDate') : deadlineDate!.toLocaleDateString()}
+                                            {isDeadlinePast ? t('add.pastDate') : deadlineDate.toLocaleDateString(undefined, { timeZone: 'UTC' })}
                                         </Text>
                                     </View>
                                 )}
@@ -287,6 +304,9 @@ export default function AddGoalScreen() {
 
                     {/* Submit Button */}
                     <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel={t('createGoal')}
+                        accessibilityState={{ disabled: loading || !canSubmit, busy: loading }}
                         onPress={handleCreate}
                         disabled={loading || !canSubmit}
                         style={[
@@ -326,7 +346,7 @@ const styles = StyleSheet.create({
         flexShrink: 0,
     },
     introText: { flex: 1 },
-    title: { fontSize: 20, fontWeight: '800', marginBottom: 4 },
+    title: { fontSize: 20, fontWeight: '500', marginBottom: 4 },
     subtitle: { fontSize: 13, lineHeight: 18 },
 
     formCard: {
@@ -343,7 +363,7 @@ const styles = StyleSheet.create({
         marginBottom: 10,
         marginLeft: 4,
     },
-    label: { fontSize: 14, fontWeight: '700' },
+    label: { fontSize: 14, fontWeight: '500' },
     charCount: { fontSize: 12, fontWeight: '500' },
     input: {
         borderRadius: 12,
@@ -377,7 +397,7 @@ const styles = StyleSheet.create({
         gap: 10,
     },
     priorityDot: { width: 8, height: 8, borderRadius: 4 },
-    priorityOptionLabel: { fontSize: 14, fontWeight: '600' },
+    priorityOptionLabel: { fontSize: 14, fontWeight: '500' },
     priorityDesc: {
         fontSize: 12,
         marginTop: 8,
@@ -402,8 +422,8 @@ const styles = StyleSheet.create({
         marginBottom: 20,
     },
     previewHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 10 },
-    previewTag: { fontSize: 10, fontWeight: '800', letterSpacing: 1 },
-    previewTitle: { fontSize: 17, fontWeight: '700', marginBottom: 6 },
+    previewTag: { fontSize: 10, fontWeight: '500', letterSpacing: 1 },
+    previewTitle: { fontSize: 17, fontWeight: '500', marginBottom: 6 },
     previewDesc: { fontSize: 13, lineHeight: 18, marginBottom: 12 },
     previewMeta: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
     previewMetaItem: {
@@ -414,7 +434,7 @@ const styles = StyleSheet.create({
         borderRadius: 8,
         gap: 6,
     },
-    previewMetaText: { fontSize: 12, fontWeight: '600' },
+    previewMetaText: { fontSize: 12, fontWeight: '500' },
 
     // Button
     createBtn: {
@@ -430,5 +450,5 @@ const styles = StyleSheet.create({
         shadowRadius: 8,
         elevation: 4,
     },
-    createBtnText: { color: 'white', fontSize: 16, fontWeight: '800' },
+    createBtnText: { color: 'white', fontSize: 16, fontWeight: '500' },
 });

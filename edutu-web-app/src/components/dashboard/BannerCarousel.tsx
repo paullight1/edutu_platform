@@ -1,5 +1,6 @@
+import { useTranslation } from "react-i18next";
 import React, { useEffect, useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { ArrowUpRight, ChevronRight } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 
 export type BannerAd = {
@@ -10,50 +11,25 @@ export type BannerAd = {
   title: string;
   subtitle: string;
   cta?: string;
+  store?: "android" | "ios";
 };
 
-// These launch creatives are right-sized for the 1200 × 300 dashboard card.
-// Copy stays in HTML so it remains crisp, accessible, and easy to update.
 export const DEFAULT_BANNERS: BannerAd[] = [
   {
-    image: "/advertising/dashboard-launch-mobile-clean.png",
-    url: "/download",
-    alt: "Edutu mobile app floating above a glowing horizon with opportunity cards",
-    eyebrow: "Coming soon to the web",
-    title: "Edutu is landing in your browser",
-    subtitle:
-      "AI coaching, CV tools, and smarter application support are on the way.",
-    cta: "See what is coming",
+    store: "android",
+    image: "/edutu-logo-mark-small.webp",
+    alt: "",
+    title: "Edutu is now on Google Play",
+    subtitle: "Get the Android app",
+    url: "https://play.google.com/store/apps/details?id=com.edutu.com",
   },
   {
-    image: "/advertising/dashboard-ai-matching.png",
-    url: "/opportunities",
-    alt: "Learner profile connected to scholarships and global opportunities by an AI compass",
-    eyebrow: "AI-powered matching",
-    title: "Find your next open door",
-    subtitle:
-      "Personalized scholarships, fellowships, and internships for your goals.",
-    cta: "Explore opportunities",
-  },
-  {
-    image: "/advertising/dashboard-mobile-features.png",
-    url: "/download",
-    alt: "Edutu mobile opportunity feed with saved cards, deadlines, and an application path",
-    eyebrow: "Edutu mobile",
-    title: "Save it. Track it. Make a move.",
-    subtitle:
-      "Keep every deadline and application in view — with the web experience coming soon.",
-    cta: "Explore the app",
-  },
-  {
-    image: "/advertising/dashboard-edutu-for-you.png",
-    url: "/edutuforyou",
-    alt: "African learners standing before a bright doorway to global opportunity",
-    eyebrow: "Edutu For You",
-    title: "One million young people. One open door.",
-    subtitle:
-      "Our impact program brings global opportunity closer to African learners.",
-    cta: "See the impact",
+    store: "ios",
+    image: "/edutu-logo-mark-small.webp",
+    alt: "",
+    title: "Coming soon to the App Store",
+    subtitle: "Edutu for iPhone.",
+    url: "",
   },
 ];
 
@@ -67,6 +43,7 @@ export const BannerCarousel = React.memo(function BannerCarousel({
   /** Stretch the dashboard promo to the paired priority card's row height. */
   fillDesktopHeight?: boolean;
 }) {
+  const { t } = useTranslation();
   const [current, setCurrent] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const reduceMotion = useReducedMotion();
@@ -92,7 +69,11 @@ export const BannerCarousel = React.memo(function BannerCarousel({
 
   if (banners.length === 0) return null;
 
-  const activeBanner = banners[current];
+  const activeBanner = banners[current] ?? banners[0];
+  const title = activeBanner.store
+    ? t("dashboard.promo." + activeBanner.store, { defaultValue: activeBanner.title }) : activeBanner.title;
+  const detail = activeBanner.store
+    ? t("dashboard.promo." + activeBanner.store + "Detail", { defaultValue: activeBanner.subtitle }) : activeBanner.subtitle;
   const safeUrl = (() => {
     const value = activeBanner.url?.trim();
     if (!value || value.startsWith("//") || value.includes("\\")) return "";
@@ -107,10 +88,11 @@ export const BannerCarousel = React.memo(function BannerCarousel({
     }
   })();
   const isExternal = safeUrl.startsWith("https://");
+  const Slide = safeUrl ? motion.a : motion.div;
 
   return (
     <div
-      className={`dashboard-banner group relative w-full overflow-hidden rounded-[18px] bg-[#06152f] ${fillDesktopHeight ? "h-full" : ""}`}
+      className={`dashboard-banner group relative w-full overflow-hidden rounded-[18px] bg-surface ${fillDesktopHeight ? "h-full" : ""}`}
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
       onFocus={() => setIsPaused(true)}
@@ -122,14 +104,14 @@ export const BannerCarousel = React.memo(function BannerCarousel({
       }
     >
       <AnimatePresence initial={false} mode="wait">
-        <motion.a
+        <Slide
           key={`${activeBanner.image}-${current}`}
           href={safeUrl || undefined}
           target={isExternal ? "_blank" : undefined}
           rel={isExternal ? "noopener noreferrer" : undefined}
-          aria-label={activeBanner.title}
+          aria-label={safeUrl ? title : undefined}
           className={`dashboard-banner-slide relative block w-full overflow-hidden ${
-            safeUrl ? "cursor-pointer" : "pointer-events-none"
+            activeBanner.store ? `store-promotion store-promotion--${activeBanner.store}` : ""
           }`}
           style={
             mobileHeight
@@ -142,35 +124,52 @@ export const BannerCarousel = React.memo(function BannerCarousel({
           animate={{ opacity: 1, scale: 1 }}
           exit={reduceMotion ? undefined : { opacity: 0, scale: 0.99 }}
           transition={{
-            duration: reduceMotion ? 0 : 0.45,
+            duration: reduceMotion ? 0 : 0.18,
             ease: [0.16, 1, 0.3, 1],
           }}
         >
-          <img
-            src={activeBanner.image}
-            alt={activeBanner.alt}
-            className="absolute inset-0 h-full w-full object-cover"
-            loading={current === 0 ? "eager" : "lazy"}
-            decoding="async"
-          />
-          <div className="absolute inset-0 bg-gradient-to-r from-[#06152f]/95 via-[#06152f]/65 to-[#06152f]/5" />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-black/10" />
-          <div className="dashboard-banner-content absolute inset-0 flex items-center px-5 py-4">
-            <div className="dashboard-banner-copy text-left">
-              {activeBanner.eyebrow ? (
-                <span className="dashboard-banner-eyebrow text-[0.6rem] font-bold uppercase tracking-[0.2em] text-[#ffd166]">
-                  {activeBanner.eyebrow}
+          {activeBanner.store ? (
+            <>
+              <div className="store-promotion-copy">
+                <span className="store-promotion-title">{title}</span>
+                <span className="store-promotion-detail">
+                  {detail}
+                  {isExternal && <ArrowUpRight size={16} aria-hidden="true" />}
                 </span>
-              ) : null}
-              <span className="dashboard-banner-title mt-1 block text-base font-bold leading-tight tracking-tight text-white drop-shadow-sm">
-                {activeBanner.title}
-              </span>
-              <span className="dashboard-banner-subtitle mt-1 block max-w-[32rem] text-[0.68rem] font-medium leading-relaxed text-white/80 drop-shadow-sm">
-                {activeBanner.subtitle}
-              </span>
-            </div>
-          </div>
-        </motion.a>
+              </div>
+              <div className="store-promotion-phone" aria-hidden="true">
+                <img src={activeBanner.image} alt="" width="72" height="72" />
+              </div>
+            </>
+          ) : (
+            <>
+              <img
+                src={activeBanner.image}
+                alt={activeBanner.alt}
+                className="absolute inset-0 h-full w-full object-cover"
+                loading={current === 0 ? "eager" : "lazy"}
+                decoding="async"
+              />
+              <div className="absolute inset-0 bg-gradient-to-r from-[#06152f]/95 via-[#06152f]/65 to-[#06152f]/5" />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-black/10" />
+              <div className="dashboard-banner-content absolute inset-0 flex items-center px-5 py-4">
+                <div className="dashboard-banner-copy text-left">
+                  {activeBanner.eyebrow ? (
+                    <span className="dashboard-banner-eyebrow text-[0.6rem] font-bold uppercase tracking-[0.2em] text-[#ffd166]">
+                      {activeBanner.eyebrow}
+                    </span>
+                  ) : null}
+                  <span className="dashboard-banner-title mt-1 block text-base font-bold leading-tight tracking-tight text-white drop-shadow-sm">
+                    {title}
+                  </span>
+                  <span className="dashboard-banner-subtitle mt-1 block max-w-[32rem] text-[0.68rem] font-medium leading-relaxed text-white/80 drop-shadow-sm">
+                    {detail}
+                  </span>
+                </div>
+              </div>
+            </>
+          )}
+        </Slide>
       </AnimatePresence>
 
       {banners.length > 1 ? (
@@ -183,13 +182,14 @@ export const BannerCarousel = React.memo(function BannerCarousel({
             setIsPaused(false);
           }}
           className="absolute right-3 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/25 bg-[#06152f]/65 text-white backdrop-blur-md transition hover:translate-x-0.5 hover:bg-[#06152f]/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 active:scale-95 sm:right-4 sm:h-11 sm:w-11"
-          aria-label="Next promotion"
+          data-store={activeBanner.store}
+          aria-label={t("dashboard.promo.next", { defaultValue: "Next promotion" })}
         >
           <ChevronRight size={20} strokeWidth={2.25} aria-hidden="true" />
         </button>
       ) : null}
       <span className="sr-only" aria-live="polite">
-        Promotion {current + 1} of {banners.length}: {activeBanner.title}
+        {t("dashboard.promo.position", { index: current + 1, total: banners.length, title })}
       </span>
     </div>
   );

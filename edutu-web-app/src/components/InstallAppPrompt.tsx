@@ -124,7 +124,7 @@ export default function InstallAppPrompt() {
         aria-label="Dismiss install prompt" className="install-app-modal-close">
         <X size={20} aria-hidden="true" />
       </button>
-      <img src="/edutu-logo-mark.png" alt="" className="install-app-modal-logo" />
+      <img src="/edutu-logo-mark-small.webp" alt="" className="install-app-modal-logo" />
       <h2 id="install-app-prompt-title">Add Edutu to your home screen</h2>
       <p id="install-app-prompt-description">Your opportunities, plans and deadlines. One tap away.</p>
       {error ? <p role="alert" className="text-danger">{error}</p> : null}

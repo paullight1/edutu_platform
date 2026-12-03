@@ -152,6 +152,7 @@
     "statusMuted": "Mudo — toque no microfone para continuar",
     "youLabel": "Você",
     "errorPermission": "O Edutu precisa do microfone. Permita nas Configurações e toque no orbe.",
+    "errorVoiceLimit": "Você atingiu o limite de voz de hoje. Ele é redefinido à meia-noite.",
     "errorLimit": "Você atingiu seu limite gratuito de IA por agora.",
     "errorNetwork": "Algo deu errado. Toque no orbe para tentar de novo.",
     "mute": "Silenciar microfone",

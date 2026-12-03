@@ -1,12 +1,10 @@
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useTheme } from '../context/ThemeContext';
 
 /**
- * A soft gradient scrim pinned to the bottom of the screen, sitting *behind* the
- * floating tab bar. Content scrolling underneath fades into the background instead
- * of hard-cutting at the tab bar edge — cleaner UX in both light and dark mode.
+ * A solid scrim pinned to the bottom of the screen, sitting *behind* the
+ * floating tab bar to give navigation a readable background in both modes.
  *
  * Render it as the last child of a screen's root container (after the ScrollView/
  * FlatList, before/behind the tab bar). It's non-interactive (pointerEvents none).
@@ -35,17 +33,7 @@ export function BottomScrimView({
   base: string;
   isDark: boolean;
 }) {
-  // transparent → background: the fade is stronger/taller in dark mode where a hard
-  // content edge behind the translucent tab bar is more noticeable.
-  return (
-    <View pointerEvents="none" style={[styles.wrap, { height }]}>
-      <LinearGradient
-        colors={[withAlpha(base, 0), withAlpha(base, isDark ? 0.85 : 0.7), base]}
-        locations={[0, 0.55, 1]}
-        style={StyleSheet.absoluteFill}
-      />
-    </View>
-  );
+  return <View pointerEvents="none" style={[styles.wrap, { height, backgroundColor: withAlpha(base, isDark ? 0.90 : 0.84) }]} />;
 }
 
 /** Accepts #RGB / #RRGGBB / rgb()/rgba() and returns an rgba() with the given alpha. */

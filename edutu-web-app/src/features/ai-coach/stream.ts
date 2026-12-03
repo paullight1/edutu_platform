@@ -108,6 +108,7 @@ export async function consumeCoachStream<T = CoachTurn>(
 export async function sendCoachTurn(
   token: string,
   input: {
+    clientMessageId?: string;
     message: string;
     threadId?: string | null;
     channel?: "text" | "voice";

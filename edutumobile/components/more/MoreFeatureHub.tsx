@@ -1,7 +1,5 @@
-import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { ChevronRight, LayoutGrid } from 'lucide-react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import { ChevronRight } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { MORE_FEATURES } from '../../lib/moreFeatures';
@@ -14,31 +12,23 @@ export function MoreFeatureHub() {
 
   return (
     <View style={styles.section} testID="more-feature-hub">
-      <View style={styles.headingRow}>
-        <View style={[styles.headingIcon, { backgroundColor: `${colors.accent}18` }]}>
-          <LayoutGrid size={16} color={colors.accent} />
-        </View>
-        <Text style={[styles.heading, { color: colors.foreground }]}>{t('list.otherFeatures')}</Text>
-      </View>
-
-      <View style={styles.grid}>
-        {MORE_FEATURES.map((item) => {
-          const Icon = item.icon;
+      <Text accessibilityRole="header" style={[styles.heading, { color: colors.foreground }]}>
+        {t('list.opportunityTools', { defaultValue: 'Opportunity tools' })}
+      </Text>
+      <View style={[styles.group, { borderColor: colors.border, backgroundColor: colors.card }]}>
+        {MORE_FEATURES.map(({ id, title: titleKey, icon: Icon, route }, index) => {
+          const title = t(titleKey);
           return (
-            <Pressable
-              key={item.id}
-              accessibilityRole="button"
-              accessibilityLabel={t(item.title)}
-              onPress={() => router.push(item.route as never)}
-              style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
-            >
-              <LinearGradient colors={[...item.gradient]} style={styles.cardGradient}>
-                <View style={styles.cardIcon}>
-                  <Icon size={16} color="#FFFFFF" strokeWidth={2} />
-                </View>
-                <Text style={styles.cardTitle} numberOfLines={1}>{t(item.title)}</Text>
-                <ChevronRight size={14} color="rgba(255,255,255,0.9)" />
-              </LinearGradient>
+            <Pressable key={id} accessibilityRole="button" accessibilityLabel={title}
+              onPress={() => router.push(route as never)}
+              style={({ pressed }) => [styles.row, {
+                backgroundColor: pressed ? colors.muted : colors.card,
+                borderBottomWidth: index < MORE_FEATURES.length - 1 ? StyleSheet.hairlineWidth : 0,
+                borderBottomColor: colors.border,
+              }]}>
+              <Icon size={18} color={colors.accent} />
+              <Text style={[styles.label, { color: colors.foreground }]}>{title}</Text>
+              <ChevronRight size={16} color={colors.textSecondary} />
             </Pressable>
           );
         })}
@@ -48,14 +38,9 @@ export function MoreFeatureHub() {
 }
 
 const styles = StyleSheet.create({
-  section: { marginBottom: 24 },
-  headingRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 },
-  headingIcon: { width: 32, height: 32, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-  heading: { fontSize: 17, lineHeight: 22, fontWeight: '800' },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  card: { width: '48.5%', borderRadius: 14, overflow: 'hidden' },
-  cardPressed: { transform: [{ scale: 0.98 }], opacity: 0.9 },
-  cardGradient: { minHeight: 62, paddingHorizontal: 11, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  cardIcon: { width: 28, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.16)' },
-  cardTitle: { flex: 1, color: '#FFFFFF', fontSize: 13, lineHeight: 17, fontWeight: '800' },
+  section: { marginBottom: 20, gap: 8 },
+  heading: { fontSize: 14, fontWeight: '500' },
+  group: { borderWidth: 1, borderRadius: 14, overflow: 'hidden' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48, paddingHorizontal: 14, paddingVertical: 8 },
+  label: { flex: 1, fontSize: 14, fontWeight: '500' },
 });

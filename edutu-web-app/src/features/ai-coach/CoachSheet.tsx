@@ -19,6 +19,7 @@ export default function CoachSheet({ returnTo }: { returnTo: string }) {
   const navigate = useNavigate();
   const dialog = useRef<HTMLDialogElement>(null);
   const dragControls = useDragControls();
+  const [composerReady, setComposerReady] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [closing, setClosing] = useState(false);
   const reducedMotion = useReducedMotion();
@@ -29,6 +30,9 @@ export default function CoachSheet({ returnTo }: { returnTo: string }) {
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     dialog.current?.showModal();
+    dialog.current
+      ?.querySelector<HTMLElement>("[data-coach-primary]")
+      ?.focus({ preventScroll: true });
     return () => {
       document.body.style.overflow = previousOverflow;
       previousFocus?.focus({ preventScroll: true });
@@ -63,7 +67,7 @@ export default function CoachSheet({ returnTo }: { returnTo: string }) {
         transition={
           reducedMotion
             ? { duration: 0 }
-            : { type: "spring", stiffness: 320, damping: 34 }
+            : { duration: closing ? 0.14 : 0.2, ease: "easeOut" }
         }
         drag="y"
         dragListener={false}
@@ -86,43 +90,49 @@ export default function CoachSheet({ returnTo }: { returnTo: string }) {
         </div>
         <header className="coach-sheet-header">
           <span className="coach-sheet-mark">
-            <img src="/edutu-logo-mark.png" alt="" />
+            <img src="/edutu-logo-mark-small.webp" alt="" />
           </span>
           <h1 id="coach-sheet-title">
             {t("navigation.coach", { defaultValue: "AI Coach" })}
           </h1>
           <div className="coach-sheet-actions">
-            <button
-              type="button"
-              aria-label={t("coachPage.untitled", {
-                defaultValue: "New conversation",
-              })}
-              onClick={() =>
-                window.dispatchEvent(new Event(COACH_NEW_CONVERSATION_EVENT))
-              }
-            >
-              <Plus size={20} />
-            </button>
-            <button
-              type="button"
-              aria-label={t("coachPage.history", {
-                defaultValue: "Conversation history",
-              })}
-              onClick={() =>
-                window.dispatchEvent(new Event(COACH_OPEN_HISTORY_EVENT))
-              }
-            >
-              <History size={19} />
-            </button>
-            <button
-              type="button"
-              onClick={() => setExpanded((value) => !value)}
-              aria-label={
-                expanded ? "Restore AI Coach size" : "Expand AI Coach"
-              }
-            >
-              {expanded ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
-            </button>
+            {composerReady && (
+              <>
+                <button
+                  type="button"
+                  aria-label={t("coachPage.untitled", {
+                    defaultValue: "New conversation",
+                  })}
+                  onClick={() =>
+                    window.dispatchEvent(
+                      new Event(COACH_NEW_CONVERSATION_EVENT),
+                    )
+                  }
+                >
+                  <Plus size={20} />
+                </button>
+                <button
+                  type="button"
+                  aria-label={t("coachPage.history", {
+                    defaultValue: "Conversation history",
+                  })}
+                  onClick={() =>
+                    window.dispatchEvent(new Event(COACH_OPEN_HISTORY_EVENT))
+                  }
+                >
+                  <History size={19} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExpanded((value) => !value)}
+                  aria-label={
+                    expanded ? "Restore AI Coach size" : "Expand AI Coach"
+                  }
+                >
+                  {expanded ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
+                </button>
+              </>
+            )}
             <button
               type="button"
               autoFocus
@@ -134,8 +144,16 @@ export default function CoachSheet({ returnTo }: { returnTo: string }) {
           </div>
         </header>
         {isWorkspaceFeatureEnabled("coach") ? (
-          <PaidToolGate feature="AI Coach" moduleKey="chat" paidByDefault>
-            <CoachPage key={userId || "signed-out"} />
+          <PaidToolGate
+            feature="AI Coach"
+            moduleKey="chat"
+            paidByDefault
+            onClose={close}
+          >
+            <CoachPage
+              key={userId || "signed-out"}
+              onReady={setComposerReady}
+            />
           </PaidToolGate>
         ) : (
           <p className="p-6">This feature is currently unavailable.</p>

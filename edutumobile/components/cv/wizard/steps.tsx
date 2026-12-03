@@ -561,7 +561,7 @@ const styles = StyleSheet.create({
     aiBtnText: {
         color: '#FFFFFF',
         fontSize: 15,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     quietBtn: {
         marginTop: 10,
@@ -575,6 +575,6 @@ const styles = StyleSheet.create({
     },
     quietBtnText: {
         fontSize: 13,
-        fontWeight: '600',
+        fontWeight: '500',
     },
 });

@@ -1,3 +1,4 @@
+import { SearchField } from './SearchField';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
     FlatList,
@@ -6,12 +7,11 @@ import {
     Platform,
     StyleSheet,
     Text,
-    TextInput,
     TouchableOpacity,
     View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Check, Search, X } from 'lucide-react-native';
+import { Check, X } from 'lucide-react-native';
 import { COUNTRIES, type Country } from '../../data/onboarding-data';
 import { useTheme } from '../context/ThemeContext';
 
@@ -69,7 +69,7 @@ export function CountrySelectModal({ visible, value, onSelect, onClose }: Countr
 
     const textSecondary = isDark ? '#94A3B8' : '#64748B';
     const rowBorder = isDark ? 'rgba(255,255,255,0.06)' : '#EEF2F7';
-    const searchBg = isDark ? 'rgba(255,255,255,0.05)' : '#F1F5F9';
+
 
     return (
         <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent>
@@ -82,31 +82,16 @@ export function CountrySelectModal({ visible, value, onSelect, onClose }: Countr
                     <View style={styles.closeBtn} />
                 </View>
 
-                <View style={[styles.searchRow, { backgroundColor: searchBg }]}>
-                    <Search color={textSecondary} size={18} />
-                    <TextInput
-                        value={search}
-                        onChangeText={setSearch}
-                        placeholder="Search countries"
-                        placeholderTextColor={textSecondary}
-                        style={[styles.searchInput, { color: colors.foreground }]}
-                        returnKeyType="search"
-                        autoCorrect={false}
-                        autoFocus
-                    />
-                    {search.length > 0 && (
-                        <TouchableOpacity onPress={() => setSearch('')} hitSlop={8}>
-                            <X color={textSecondary} size={16} />
-                        </TouchableOpacity>
-                    )}
-                </View>
-
                 <FlatList
                     data={filtered}
                     keyExtractor={(item) => item.code}
                     contentContainerStyle={{ paddingBottom: kbHeight + insets.bottom + 24 }}
                     keyboardShouldPersistTaps="handled"
                     keyboardDismissMode="on-drag"
+                    ListHeaderComponent={<View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
+                        <SearchField autoFocus placeholder={"Search countries"} value={search} onChangeText={setSearch}
+                            onClear={search ? () => setSearch('') : undefined} />
+                    </View>}
                     initialNumToRender={20}
                     ListEmptyComponent={
                         <View style={styles.empty}>
@@ -145,17 +130,6 @@ const styles = StyleSheet.create({
     },
     closeBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
     title: { fontSize: 17, fontWeight: '700' },
-    searchRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 10,
-        marginHorizontal: 16,
-        marginBottom: 8,
-        paddingHorizontal: 14,
-        height: 46,
-        borderRadius: 14,
-    },
-    searchInput: { flex: 1, fontSize: 15 },
     row: {
         flexDirection: 'row',
         alignItems: 'center',

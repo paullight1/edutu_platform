@@ -16,15 +16,13 @@ import { useRouter } from 'expo-router';
 import { useAuth, useUser } from '@clerk/clerk-expo';
 import { useTranslation } from 'react-i18next';
 import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
-import { LinearGradient } from 'expo-linear-gradient';
 import {
     Plus,
     Crown,
     ChevronRight,
-    FilePlus,
-    Import,
-    Target,
     Upload,
+    CheckCircle2,
+    AlertCircle,
     Sparkles,
     GraduationCap,
     Code2,
@@ -38,12 +36,13 @@ import { useTheme } from '../../../components/context/ThemeContext';
 import { CVData, CVTemplate, UserCV } from '@edutu/core/src/types/cv';
 import * as cvService from '@edutu/core/src/services/cv';
 import { useProStatus } from '@edutu/core/src/hooks/useProStatus';
-import { isAiBillingError } from '@edutu/core/src/services/productApi';
+import { isAiBillingError, requestProductApi } from '@edutu/core/src/services/productApi';
 import { useUpgradeSheet } from '../../../components/context/UpgradeSheetContext';
 import { buildExportName, exportCVAsPdf, exportCVAsText } from '../../../lib/exportCv';
 import { resolveTemplateDesign } from '@edutu/core/src/services/templateDesigns';
 import { Opportunity } from '@edutu/core/src/types/opportunity';
 import { fetchOpportunities } from '@edutu/core/src/services/opportunities';
+import { inferDocumentMimeType, uploadDocument } from '@edutu/core/src/services/uploads';
 
 // Import extracted components
 import { CVTemplateCard } from '../../../components/cv/CVTemplateCard';
@@ -62,10 +61,6 @@ import {
     TemplateResumePreview,
 } from '../../../components/cv/CVTemplateLivePreview';
 import { AnimatedPressable } from '../../../components/ui/AnimatedPressable';
-import {
-    EmptyCvIllustration,
-    TemplatePickIllustration,
-} from '../../../components/state/illustrations';
 import { haptics } from '../../../lib/haptics';
 import { useReportAIContent } from '../../../lib/reportAiContent';
 
@@ -77,6 +72,15 @@ interface DraftSheetContent {
     message?: string;
     suggestions: string[];
 }
+
+type CvImportItem = {
+    id: string;
+    fileName: string;
+    status: 'queued' | 'uploading' | 'reading' | 'ready' | 'failed';
+    uploadId?: string;
+    cvId?: string;
+    error?: string;
+};
 
 const DRAFT_SUGGESTION_ICONS = [GraduationCap, Code2, FolderOpen];
 
@@ -113,73 +117,25 @@ function getTemplateSample(template?: CVTemplate | null) {
     return SAMPLE_BY_CATEGORY[category as keyof typeof SAMPLE_BY_CATEGORY] || SAMPLE_BY_CATEGORY.general;
 }
 
-// The card gradient is part of the template's design spec, so the preview
-// modal, the gallery card and the exported PDF can never disagree about what
-// a template looks like.
-function getTemplatePreviewGradient(template?: CVTemplate | null): [string, string] {
-    return resolveTemplateDesign(template).gradient;
-}
-
-function QuickActionCard({
-    title,
-    subtitle,
-    icon: Icon,
-    accent,
-    colors,
-    isDark,
-    onPress,
-}: {
+function QuickActionCard({ title, subtitle, colors, onPress }: {
     title: string;
     subtitle: string;
-    icon: React.ComponentType<{ size: number; color: string; strokeWidth?: number }>;
-    accent: string;
-    colors: any;
-    isDark: boolean;
+    colors: ReturnType<typeof useTheme>['colors'];
     onPress: () => void;
 }) {
     return (
-        <TouchableOpacity
-            style={[
-                styles.quickActionCard,
-                {
-                    backgroundColor: colors.card,
-                    borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.07)',
-                },
-            ]}
+        <AnimatedPressable
+            style={[styles.quickActionCard, { backgroundColor: colors.card, borderColor: colors.border }]}
+            accessibilityRole="button"
+            focusColor={colors.accent}
             onPress={onPress}
-            activeOpacity={0.85}
         >
-            {/* Subtle accent wash so each card stays dark and on-theme */}
-            <LinearGradient
-                colors={[`${accent}26`, `${accent}0D`, 'transparent']}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={StyleSheet.absoluteFill}
-                pointerEvents="none"
-            />
-            <View style={[styles.quickActionIcon, { backgroundColor: `${accent}24` }]}>
-                <Icon size={22} color={accent} strokeWidth={2.2} />
-            </View>
             <View style={styles.quickActionCopy}>
-                <Text style={[styles.quickActionCardTitle, { color: colors.foreground }]} numberOfLines={1}>
-                    {title}
-                </Text>
-                <Text
-                    style={[styles.quickActionCardSubtitle, { color: isDark ? '#94A3B8' : '#64748B' }]}
-                    numberOfLines={2}
-                >
-                    {subtitle}
-                </Text>
+                <Text style={[styles.quickActionCardTitle, { color: colors.foreground }]}>{title}</Text>
+                <Text style={[styles.quickActionCardSubtitle, { color: colors.textSecondary }]}>{subtitle}</Text>
             </View>
-            <View
-                style={[
-                    styles.quickActionArrow,
-                    { backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.05)' },
-                ]}
-            >
-                <ChevronRight size={18} color={isDark ? '#E2E8F0' : '#0F172A'} />
-            </View>
-        </TouchableOpacity>
+            <ChevronRight size={18} color={colors.textSecondary} />
+        </AnimatedPressable>
     );
 }
 
@@ -232,6 +188,9 @@ export default function CVBuilderScreen() {
     const [previewCvId, setPreviewCvId] = useState<string | null>(null);
     const [linkedInUrl, setLinkedInUrl] = useState('');
     const [isLinkedInImporting, setIsLinkedInImporting] = useState(false);
+    const [showCvImportModal, setShowCvImportModal] = useState(false);
+    const [cvImportItems, setCvImportItems] = useState<CvImportItem[]>([]);
+    const [isCvImporting, setIsCvImporting] = useState(false);
     // The one-off free CV trial grants premium access for the session so the
     // "Upgrade to Pro" nag disappears the moment the user starts it.
     const [trialActive, setTrialActive] = useState(false);
@@ -417,6 +376,131 @@ export default function CVBuilderScreen() {
         } finally {
             setIsLinkedInImporting(false);
         }
+    };
+
+    const updateCvImportItem = (id: string, updates: Partial<CvImportItem>) => {
+        setCvImportItems((items) =>
+            items.map((item) => (item.id === id ? { ...item, ...updates } : item)),
+        );
+    };
+
+    const cvFileStem = (name: string) => {
+        const stem = name.replace(/\.[^/.]+$/, '').replace(/\s+/g, ' ').trim();
+        return stem || 'Imported CV';
+    };
+
+    const importErrorMessage = (error: unknown) => {
+        if (isAiBillingError(error)) return error.message;
+        if (error instanceof Error && error.message.trim()) return error.message;
+        return t('cvImport.fileFailed');
+    };
+
+    /**
+     * Imports one file at a time so a multi-select never holds several binary
+     * buffers in memory. Every source is first stored in My Documents, then
+     * mapped into its own editable user_cvs row. A failed mapping never deletes
+     * the source file and never appears as a usable Auto Apply CV.
+     */
+    const handleCvFileImport = async () => {
+        if (isCvImporting || !user) return;
+        try {
+            const picked = await DocumentPicker.getDocumentAsync({
+                type: [
+                    'application/pdf',
+                    'application/msword',
+                    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    'text/plain',
+                ],
+                copyToCacheDirectory: true,
+                multiple: true,
+            });
+            if (picked.canceled || !picked.assets?.length) return;
+
+            const items: CvImportItem[] = picked.assets.map((asset, index) => ({
+                id: `${asset.name}-${index}-${Date.now()}`,
+                fileName: asset.name,
+                status: 'queued',
+            }));
+            setCvImportItems(items);
+            setShowCvImportModal(true);
+            setIsCvImporting(true);
+
+            let importedCount = 0;
+            for (let index = 0; index < picked.assets.length; index += 1) {
+                const asset = picked.assets[index];
+                const item = items[index];
+                updateCvImportItem(item.id, { status: 'uploading', error: undefined });
+                try {
+                    const upload = await uploadDocument(
+                        {
+                            uri: asset.uri,
+                            name: asset.name,
+                            mimeType: inferDocumentMimeType(asset.name, asset.mimeType),
+                        },
+                        { kind: 'cv' },
+                        getToken,
+                    );
+                    if (upload.parseStatus !== 'done') {
+                        throw new Error(t('cvImport.parseFailed'));
+                    }
+
+                    updateCvImportItem(item.id, {
+                        status: 'reading',
+                        uploadId: upload.uploadId,
+                    });
+                    const imported = await cvService.importUploadedCv(upload.uploadId, getToken);
+                    const name = cvFileStem(asset.name).slice(0, 150);
+                    const record = await requestProductApi<{ id: string; name: string; updatedAt: string }>(
+                        '/cv/editor', { method: 'POST', body: JSON.stringify({ name, data: imported.cv }) },
+                        getToken, 15000, { throwOnError: true },
+                    );
+                    if (!record?.id) throw new Error(t('cvImport.syncRequired'));
+                    const saved: UserCV = { id: record.id, user_id: user.id, name: record.name,
+                        data_json: imported.cv, is_primary: false, match_score: 0,
+                        created_at: record.updatedAt, updated_at: record.updatedAt };
+
+                    importedCount += 1;
+                    setUserCVs((current) => [saved, ...current.filter((cv) => cv.id !== saved.id)]);
+                    updateCvImportItem(item.id, {
+                        status: 'ready',
+                        uploadId: upload.uploadId,
+                        cvId: saved.id,
+                    });
+                } catch (error) {
+                    const message = importErrorMessage(error);
+                    updateCvImportItem(item.id, { status: 'failed', error: message });
+                    // Billing refusals are account-wide for this operation; do
+                    // not spend more upload/AI work on the remaining files.
+                    if (isAiBillingError(error)) {
+                        for (let next = index + 1; next < items.length; next += 1) {
+                            updateCvImportItem(items[next].id, {
+                                status: 'failed',
+                                error: message,
+                            });
+                        }
+                        break;
+                    }
+                }
+            }
+
+            if (importedCount > 0) {
+                setToast(t('cvImport.completed', { count: importedCount }));
+            }
+            await loadData();
+        } catch (error) {
+            console.error('CV file import error:', error);
+            Alert.alert(t('common:states.error'), importErrorMessage(error));
+        } finally {
+            setIsCvImporting(false);
+        }
+    };
+
+    const handleReviewImportedCv = (cvId?: string) => {
+        if (!cvId) return;
+        const cv = userCVs.find((item) => item.id === cvId);
+        if (!cv) return;
+        setShowCvImportModal(false);
+        handleEditCV(cv);
     };
 
     // Rewrite just the summary with the backend LLM (falls back locally).
@@ -838,7 +922,7 @@ export default function CVBuilderScreen() {
     if (isLoading) {
         return (
             <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-                <ScreenHeader title={t('header.title')} showBack />
+                <ScreenHeader flat title={t('header.title')} showBack />
                 <View style={styles.loadingContainer}>
                     <BrandedLoader label={t('loading')} />
                 </View>
@@ -852,7 +936,7 @@ export default function CVBuilderScreen() {
                 landing (templates) section. The editor and preview each render
                 exactly one header row of their own — no stacked back chevrons. */}
             {activeSection === 'templates' && (
-                <ScreenHeader
+                <ScreenHeader flat
                     title={t('header.title')}
                     showBack
                     right={
@@ -899,63 +983,37 @@ export default function CVBuilderScreen() {
             {activeSection === 'templates' && (
                 <ScrollView showsVerticalScrollIndicator={false}>
                     {/* Quick Actions Tabs */}
-                    <Animated.View entering={FadeInDown} style={styles.quickActionsContainer}>
+                    <Animated.View entering={FadeInDown.duration(200)} style={styles.quickActionsContainer}>
                         <Text style={[styles.quickActionsTitle, { color: colors.foreground }]}>{t('quickActions.title')}</Text>
-                        <Text style={[styles.quickActionsSubtitle, { color: isDark ? '#94A3B8' : '#64748B' }]}>
-                            {t('quickActions.subtitle')}
-                        </Text>
                         <QuickActionCard
                             title={t('quickActions.create.title')}
                             subtitle={t('quickActions.create.subtitle')}
-                            icon={FilePlus}
-                            accent="#6366F1"
                             colors={colors}
-                            isDark={isDark}
                             onPress={handleCreateNewCV}
                         />
                         <QuickActionCard
                             title={t('quickActions.linkedIn.title')}
                             subtitle={t('quickActions.linkedIn.subtitle')}
-                            icon={Import}
-                            accent="#0A66C2"
                             colors={colors}
-                            isDark={isDark}
                             onPress={() => setShowLinkedInModal(true)}
+                        />
+                        <QuickActionCard
+                            title={t('quickActions.import.title')}
+                            subtitle={t('quickActions.import.subtitle')}
+                            colors={colors}
+                            onPress={() => void handleCvFileImport()}
                         />
                         <QuickActionCard
                             title={t('quickActions.tailor.title')}
                             subtitle={t('quickActions.tailor.subtitle')}
-                            icon={Target}
-                            accent="#8B5CF6"
                             colors={colors}
-                            isDark={isDark}
                             onPress={handleAITailor}
                         />
                     </Animated.View>
 
-                    {/* No CV yet — an illustrated invitation rather than a gap
-                        where the "Your CVs" rail would otherwise sit. */}
-                    {userCVs.length === 0 && (
-                        <Animated.View
-                            entering={FadeInDown.delay(100)}
-                            style={[
-                                styles.emptyCvCard,
-                                { backgroundColor: colors.card, borderColor: colors.border },
-                            ]}
-                        >
-                            <EmptyCvIllustration size={120} accent={colors.primary} />
-                            <Text style={[styles.emptyCvTitle, { color: colors.foreground }]}>
-                                {t('emptyCv.title')}
-                            </Text>
-                            <Text style={[styles.emptyCvText, { color: isDark ? '#94A3B8' : '#64748B' }]}>
-                                {t('emptyCv.description')}
-                            </Text>
-                        </Animated.View>
-                    )}
-
                     {/* Existing CVs */}
                     {userCVs.length > 0 && (
-                        <Animated.View entering={FadeInDown.delay(100)}>
+                        <Animated.View entering={FadeInDown.duration(200)}>
                             <Text style={[styles.sectionTitle, { color: colors.foreground }]}>{t('sections.yourCvs')}</Text>
                             <FlatList
                                 data={userCVs}
@@ -975,23 +1033,16 @@ export default function CVBuilderScreen() {
                     )}
 
                     {/* Template Selection */}
-                    <Animated.View entering={FadeInUp.delay(200)}>
-                        <View style={styles.sectionHeaderRow}>
-                            <View style={styles.templateHeading}>
-                                <Text style={[styles.sectionTitle, { color: colors.foreground, marginTop: 0 }]}>{t('sections.chooseTemplate')}</Text>
-                                <Text style={[styles.templateSubtitle, { color: isDark ? '#94A3B8' : '#64748B' }]}>
-                                    {t('sections.chooseTemplateSubtitle')}
-                                </Text>
-                            </View>
-                            <TemplatePickIllustration size={64} accent={colors.primary} />
-                        </View>
+                    <Animated.View entering={FadeInUp.duration(200)}>
+                        <Text accessibilityRole="header" style={[styles.sectionTitle, { color: colors.foreground }]}>
+                            {t('sections.chooseTemplate')}
+                        </Text>
                         <FlatList
                             data={templates}
                             renderItem={({ item }) => (
                                 <CVTemplateCard
                                     item={item}
                                     onSelect={setPreviewTemplate}
-                                    isPro={hasPro}
                                     preview={previewModel}
                                 />
                             )}
@@ -1094,7 +1145,7 @@ export default function CVBuilderScreen() {
                 user clear feedback while the AI reworks the CV. */}
             <Modal visible={isTailoring} transparent animationType="fade">
                 <View style={styles.tailoringOverlay}>
-                    <View style={[styles.tailoringCard, { backgroundColor: isDark ? '#1E293B' : '#FFFFFF' }]}>
+                    <View style={[styles.tailoringCard, { backgroundColor: colors.card }]}>
                         <ActivityIndicator size="large" color={colors.primary} />
                         <Text style={[styles.tailoringText, { color: colors.foreground }]}>
                             {t('tailorModal.working')}
@@ -1112,28 +1163,15 @@ export default function CVBuilderScreen() {
             >
                 <View style={styles.modalOverlay}>
                     <CvModalBackdrop onPress={() => setPreviewTemplate(null)} />
-                    <View style={[styles.sampleModalCard, { backgroundColor: isDark ? '#1E293B' : '#FFFFFF' }]}>
-                        <LinearGradient
-                            colors={getTemplatePreviewGradient(previewTemplate)}
-                            start={{ x: 0, y: 0 }}
-                            end={{ x: 1, y: 1 }}
-                            style={styles.sampleHero}
-                        >
-                            <View style={styles.sampleHeroTop}>
-                                <View style={styles.sampleBadge}>
-                                    <Text style={styles.sampleBadgeText}>{previewTemplate?.category || t('templates.badgeFallback')}</Text>
-                                </View>
-                                {previewTemplate?.is_premium && (
-                                    <View style={styles.samplePremiumBadge}>
-                                        <Crown size={13} color="#FFFFFF" />
-                                        <Text style={styles.sampleBadgeText}>{t('templates.proBadge')}</Text>
-                                    </View>
-                                )}
-                            </View>
-                        </LinearGradient>
+                    <View style={[styles.sampleModalCard, { backgroundColor: colors.card }]}>
+                        {previewTemplate?.is_premium ? (
+                            <Text style={[styles.samplePremiumLabel, { color: colors.accent }]}>
+                                {t('templates.proBadge')}
+                            </Text>
+                        ) : null}
 
                         <Text style={[styles.sampleTitle, { color: colors.foreground }]}>{previewTemplate?.name}</Text>
-                        <Text style={[styles.sampleDesc, { color: isDark ? '#CBD5E1' : '#475569' }]}>
+                        <Text style={[styles.sampleDesc, { color: colors.textSecondary }]}>
                             {previewTemplate?.description || t(getTemplateSample(previewTemplate).summary)}
                         </Text>
 
@@ -1191,7 +1229,7 @@ export default function CVBuilderScreen() {
                                         </View>
                                         <View style={styles.resumeAvatar} />
                                     </View>
-                                    <Text style={[styles.resumeSummary, { color: isDark ? '#CBD5E1' : '#475569' }]}>
+                                    <Text style={[styles.resumeSummary, { color: colors.textSecondary }]}>
                                         {t(getTemplateSample(previewTemplate).summary)}
                                     </Text>
                                     {getTemplateSample(previewTemplate).bullets.map((bullet) => (
@@ -1201,7 +1239,7 @@ export default function CVBuilderScreen() {
                                         </View>
                                     ))}
                                 </View>
-                                <Text style={[styles.sampleFallbackLabel, { color: isDark ? '#94A3B8' : '#64748B' }]}>
+                                <Text style={[styles.sampleFallbackLabel, { color: colors.textSecondary }]}>
                                     {t('templates.sampleFallback')}
                                 </Text>
                             </>
@@ -1238,14 +1276,14 @@ export default function CVBuilderScreen() {
                     <CvModalBackdrop
                         onPress={isLinkedInImporting ? undefined : () => setShowLinkedInModal(false)}
                     />
-                    <View style={[styles.modalCard, { backgroundColor: isDark ? '#1E293B' : '#FFFFFF' }]}>
+                    <View style={[styles.modalCard, { backgroundColor: colors.card }]}>
                         <Text style={[styles.modalTitle, { color: colors.foreground }]}>{t('linkedInModal.title')}</Text>
                         <Text style={styles.modalDesc}>{t('linkedInModal.description')}</Text>
 
                         <TextInput
                             style={[styles.linkInput, { backgroundColor: isDark ? '#0F172A' : '#F1F5F9', color: colors.foreground }]}
                             placeholder="https://linkedin.com/in/username"
-                            placeholderTextColor={isDark ? '#64748B' : '#94A3B8'}
+                            placeholderTextColor={colors.textSecondary}
                             value={linkedInUrl}
                             onChangeText={setLinkedInUrl}
                             autoCapitalize="none"
@@ -1254,7 +1292,7 @@ export default function CVBuilderScreen() {
 
                         <View style={styles.linkedInDivider}>
                             <View style={[styles.linkedInDividerLine, { backgroundColor: colors.border }]} />
-                            <Text style={[styles.linkedInDividerText, { color: isDark ? '#64748B' : '#94A3B8' }]}>{t('linkedInModal.or')}</Text>
+                            <Text style={[styles.linkedInDividerText, { color: colors.textSecondary }]}>{t('linkedInModal.or')}</Text>
                             <View style={[styles.linkedInDividerLine, { backgroundColor: colors.border }]} />
                         </View>
 
@@ -1268,7 +1306,7 @@ export default function CVBuilderScreen() {
                                 {t('linkedInModal.uploadExport')}
                             </Text>
                         </TouchableOpacity>
-                        <Text style={[styles.linkedInHint, { color: isDark ? '#64748B' : '#94A3B8' }]}>
+                        <Text style={[styles.linkedInHint, { color: colors.textSecondary }]}>
                             {t('linkedInModal.uploadHint')}
                         </Text>
 
@@ -1292,6 +1330,87 @@ export default function CVBuilderScreen() {
                 </View>
             </Modal>
 
+            <Modal
+                visible={showCvImportModal}
+                animationType="fade"
+                transparent
+                onRequestClose={() => {
+                    if (!isCvImporting) setShowCvImportModal(false);
+                }}
+            >
+                <View style={styles.modalOverlay}>
+                    <CvModalBackdrop
+                        onPress={isCvImporting ? undefined : () => setShowCvImportModal(false)}
+                    />
+                    <View style={[styles.modalCard, { backgroundColor: colors.card }]}>
+                        <Text style={[styles.modalTitle, { color: colors.foreground }]}>
+                            {t('cvImport.title')}
+                        </Text>
+                        <Text style={styles.modalDesc}>{t('cvImport.description')}</Text>
+
+                        <View style={styles.cvImportList}>
+                            {cvImportItems.map((item) => {
+                                const active = item.status === 'uploading' || item.status === 'reading';
+                                const statusText = item.status === 'queued'
+                                    ? t('cvImport.queued')
+                                    : item.status === 'uploading'
+                                        ? t('cvImport.uploading')
+                                        : item.status === 'reading'
+                                            ? t('cvImport.reading')
+                                            : item.status === 'ready'
+                                                ? t('cvImport.ready')
+                                                : item.error || t('cvImport.fileFailed');
+                                return (
+                                    <View key={item.id} style={[styles.cvImportRow, { borderColor: colors.border }]}>
+                                        <View style={styles.cvImportRowIcon}>
+                                            {active ? (
+                                                <ActivityIndicator size="small" color={colors.primary} />
+                                            ) : item.status === 'ready' ? (
+                                                <CheckCircle2 size={18} color={colors.success} />
+                                            ) : item.status === 'failed' ? (
+                                                <AlertCircle size={18} color={colors.error} />
+                                            ) : (
+                                                <Upload size={18} color={colors.textSecondary} />
+                                            )}
+                                        </View>
+                                        <View style={styles.cvImportRowCopy}>
+                                            <Text style={[styles.cvImportFileName, { color: colors.foreground }]} numberOfLines={1}>
+                                                {item.fileName}
+                                            </Text>
+                                            <Text style={[styles.cvImportStatus, { color: item.status === 'failed' ? colors.error : colors.textSecondary }]} numberOfLines={2}>
+                                                {statusText}
+                                            </Text>
+                                        </View>
+                                        {item.status === 'ready' && item.cvId && (
+                                            <TouchableOpacity
+                                                onPress={() => handleReviewImportedCv(item.cvId)}
+                                                accessibilityRole="button"
+                                            >
+                                                <Text style={[styles.cvImportReview, { color: colors.primary }]}>
+                                                    {t('cvImport.review')}
+                                                </Text>
+                                            </TouchableOpacity>
+                                        )}
+                                    </View>
+                                );
+                            })}
+                        </View>
+
+                        <Text style={[styles.cvImportFootnote, { color: colors.textSecondary }]}>
+                            {t('cvImport.footnote')}
+                        </Text>
+                        {!isCvImporting && (
+                            <TouchableOpacity
+                                style={[styles.modalBtnConfirm, { backgroundColor: colors.primary }]}
+                                onPress={() => setShowCvImportModal(false)}
+                            >
+                                <Text style={styles.modalBtnConfirmText}>{t('common:actions.close')}</Text>
+                            </TouchableOpacity>
+                        )}
+                    </View>
+                </View>
+            </Modal>
+
             {/* AI draft ready — branded bottom sheet replacing Alert.alert */}
             <Modal
                 visible={!!draftSheet}
@@ -1302,8 +1421,8 @@ export default function CVBuilderScreen() {
                 <View style={styles.sheetOverlay}>
                     <CvModalBackdrop onPress={() => setDraftSheet(null)} />
                     <Animated.View
-                        entering={FadeInUp.springify().damping(18)}
-                        style={[styles.draftSheetCard, { backgroundColor: isDark ? '#1E293B' : '#FFFFFF' }]}
+                        entering={FadeInUp.duration(200)}
+                        style={[styles.draftSheetCard, { backgroundColor: colors.card }]}
                     >
                         <View style={[styles.draftSheetIconCircle, { backgroundColor: `${colors.primary}1F` }]}>
                             <Sparkles size={40} color={colors.primary} strokeWidth={1.8} />
@@ -1312,13 +1431,13 @@ export default function CVBuilderScreen() {
                             {draftSheet?.title}
                         </Text>
                         {!!draftSheet?.message && (
-                            <Text style={[styles.draftSheetMessage, { color: isDark ? '#94A3B8' : '#64748B' }]}>
+                            <Text style={[styles.draftSheetMessage, { color: colors.textSecondary }]}>
                                 {draftSheet.message}
                             </Text>
                         )}
                         {(draftSheet?.suggestions.length ?? 0) > 0 && (
                             <View style={styles.draftSheetSteps}>
-                                <Text style={[styles.draftSheetStepsTitle, { color: isDark ? '#CBD5E1' : '#475569' }]}>
+                                <Text style={[styles.draftSheetStepsTitle, { color: colors.textSecondary }]}>
                                     {t('draftSheet.nextSteps')}
                                 </Text>
                                 {draftSheet?.suggestions.map((suggestion, index) => {
@@ -1355,36 +1474,6 @@ export default function CVBuilderScreen() {
 }
 
 const styles = StyleSheet.create({
-    emptyCvCard: {
-        alignItems: 'center',
-        borderWidth: 1,
-        borderRadius: 18,
-        paddingVertical: 24,
-        paddingHorizontal: 20,
-        marginTop: 20,
-        gap: 4,
-    },
-    emptyCvTitle: {
-        fontSize: 17,
-        fontWeight: '700',
-        marginTop: 6,
-        textAlign: 'center',
-    },
-    emptyCvText: {
-        fontSize: 13.5,
-        lineHeight: 20,
-        textAlign: 'center',
-        marginTop: 4,
-    },
-    templateHeading: {
-        flex: 1,
-    },
-    templateSubtitle: {
-        fontSize: 13,
-        lineHeight: 19,
-        marginTop: 2,
-        paddingRight: 8,
-    },
     container: {
         flex: 1,
     },
@@ -1400,13 +1489,8 @@ const styles = StyleSheet.create({
     },
     quickActionsTitle: {
         fontSize: 22,
-        fontWeight: '800',
+        fontWeight: '500',
         marginBottom: 6,
-    },
-    quickActionsSubtitle: {
-        fontSize: 14,
-        lineHeight: 20,
-        marginBottom: 14,
     },
     quickActionCard: {
         minHeight: 92,
@@ -1418,18 +1502,6 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         gap: 14,
         borderWidth: 1,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 8 },
-        shadowOpacity: 0.10,
-        shadowRadius: 14,
-        elevation: 4,
-    },
-    quickActionIcon: {
-        width: 48,
-        height: 48,
-        borderRadius: 14,
-        alignItems: 'center',
-        justifyContent: 'center',
     },
     quickActionCopy: {
         flex: 1,
@@ -1437,20 +1509,13 @@ const styles = StyleSheet.create({
     quickActionCardTitle: {
         fontSize: 16,
         lineHeight: 21,
-        fontWeight: '800',
+        fontWeight: '500',
     },
     quickActionCardSubtitle: {
         fontSize: 12.5,
         lineHeight: 17,
         marginTop: 3,
-        fontWeight: '600',
-    },
-    quickActionArrow: {
-        width: 34,
-        height: 34,
-        borderRadius: 17,
-        alignItems: 'center',
-        justifyContent: 'center',
+        fontWeight: '500',
     },
     proBanner: {
         flexDirection: 'row',
@@ -1471,22 +1536,14 @@ const styles = StyleSheet.create({
     proBannerText: {
         flex: 1,
         fontSize: 14,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     sectionTitle: {
         fontSize: 18,
-        fontWeight: '700',
+        fontWeight: '500',
         marginHorizontal: 16,
         marginTop: 20,
         marginBottom: 12,
-    },
-    sectionHeaderRow: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'flex-end',
-        paddingRight: 16,
-        marginTop: 20,
-        marginBottom: 4,
     },
     cvListContainer: {
         paddingHorizontal: 16,
@@ -1515,7 +1572,7 @@ const styles = StyleSheet.create({
     cvNameInput: {
         flex: 1,
         fontSize: 18,
-        fontWeight: '600',
+        fontWeight: '500',
         marginHorizontal: 12,
     },
     previewBtn: {
@@ -1532,7 +1589,7 @@ const styles = StyleSheet.create({
     },
     reportBtnText: {
         fontSize: 12,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     sheetOverlay: {
         flex: 1,
@@ -1561,7 +1618,7 @@ const styles = StyleSheet.create({
     },
     draftSheetTitle: {
         fontSize: 21,
-        fontWeight: '800',
+        fontWeight: '500',
         textAlign: 'center',
         marginBottom: 8,
     },
@@ -1577,8 +1634,7 @@ const styles = StyleSheet.create({
     },
     draftSheetStepsTitle: {
         fontSize: 13,
-        fontWeight: '800',
-        textTransform: 'uppercase',
+        fontWeight: '500',
         letterSpacing: 0.6,
         marginBottom: 10,
     },
@@ -1611,7 +1667,7 @@ const styles = StyleSheet.create({
     draftSheetCtaText: {
         color: '#FFFFFF',
         fontSize: 15,
-        fontWeight: '800',
+        fontWeight: '500',
     },
     modalOverlay: {
         flex: 1,
@@ -1637,7 +1693,7 @@ const styles = StyleSheet.create({
     },
     tailoringText: {
         fontSize: 15,
-        fontWeight: '600',
+        fontWeight: '500',
         textAlign: 'center',
     },
     modalCard: {
@@ -1661,45 +1717,11 @@ const styles = StyleSheet.create({
         shadowRadius: 18,
         elevation: 10,
     },
-    sampleHero: {
-        height: 132,
-        borderRadius: 20,
-        overflow: 'hidden',
-        padding: 14,
-        marginBottom: 16,
-        justifyContent: 'flex-start',
-    },
-    sampleHeroTop: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-    },
-    sampleBadge: {
-        alignSelf: 'flex-start',
-        paddingHorizontal: 10,
-        paddingVertical: 6,
-        borderRadius: 999,
-        backgroundColor: 'rgba(255,255,255,0.22)',
-    },
-    samplePremiumBadge: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 5,
-        paddingHorizontal: 10,
-        paddingVertical: 6,
-        borderRadius: 999,
-        backgroundColor: '#F59E0B',
-    },
-    sampleBadgeText: {
-        color: '#FFFFFF',
-        fontSize: 11,
-        fontWeight: '800',
-        textTransform: 'uppercase',
-    },
+    samplePremiumLabel: { fontWeight: '500', marginBottom: 8 },
     sampleTitle: {
         fontSize: 22,
         lineHeight: 28,
-        fontWeight: '900',
+        fontWeight: '500',
         marginBottom: 6,
     },
     sampleDesc: {
@@ -1719,7 +1741,7 @@ const styles = StyleSheet.create({
     },
     previewCvChipText: {
         fontSize: 12.5,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     sampleFallbackLabel: {
         fontSize: 12,
@@ -1743,11 +1765,11 @@ const styles = StyleSheet.create({
     },
     resumeName: {
         fontSize: 18,
-        fontWeight: '900',
+        fontWeight: '500',
     },
     resumeHeadline: {
         fontSize: 12,
-        fontWeight: '800',
+        fontWeight: '500',
         marginTop: 3,
     },
     resumeAvatar: {
@@ -1778,11 +1800,11 @@ const styles = StyleSheet.create({
         flex: 1,
         fontSize: 13,
         lineHeight: 18,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     modalTitle: {
         fontSize: 20,
-        fontWeight: 'bold',
+        fontWeight: '500',
         marginBottom: 8,
     },
     modalDesc: {
@@ -1790,6 +1812,47 @@ const styles = StyleSheet.create({
         color: '#64748B',
         marginBottom: 20,
         lineHeight: 20,
+    },
+    cvImportList: {
+        gap: 8,
+        marginBottom: 14,
+    },
+    cvImportRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        minHeight: 58,
+        paddingVertical: 9,
+        paddingHorizontal: 10,
+        borderWidth: 1,
+        borderRadius: 10,
+    },
+    cvImportRowIcon: {
+        width: 22,
+        alignItems: 'center',
+    },
+    cvImportRowCopy: {
+        flex: 1,
+        minWidth: 0,
+    },
+    cvImportFileName: {
+        fontSize: 14,
+        fontWeight: '500',
+    },
+    cvImportStatus: {
+        fontSize: 12,
+        lineHeight: 17,
+        marginTop: 2,
+    },
+    cvImportReview: {
+        fontSize: 13,
+        fontWeight: '500',
+        paddingVertical: 8,
+    },
+    cvImportFootnote: {
+        fontSize: 12,
+        lineHeight: 17,
+        marginBottom: 16,
     },
     linkInput: {
         height: 48,
@@ -1811,8 +1874,7 @@ const styles = StyleSheet.create({
     },
     linkedInDividerText: {
         fontSize: 12,
-        fontWeight: '600',
-        textTransform: 'uppercase',
+        fontWeight: '500',
         letterSpacing: 1,
     },
     uploadExportBtn: {
@@ -1826,7 +1888,7 @@ const styles = StyleSheet.create({
     },
     uploadExportText: {
         fontSize: 15,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     linkedInHint: {
         fontSize: 12,
@@ -1847,7 +1909,7 @@ const styles = StyleSheet.create({
     },
     modalBtnCancelText: {
         color: '#64748B',
-        fontWeight: '600',
+        fontWeight: '500',
     },
     modalBtnConfirm: {
         paddingVertical: 10,
@@ -1859,6 +1921,6 @@ const styles = StyleSheet.create({
     },
     modalBtnConfirmText: {
         color: '#FFFFFF',
-        fontWeight: 'bold',
+        fontWeight: '500',
     },
 });

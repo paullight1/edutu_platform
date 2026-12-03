@@ -32,29 +32,46 @@ export default defineConfig(({ mode, command }) => {
   // RegExp patterns are embedded directly into the generated service worker,
   // unlike callback patterns which are stringified and cannot safely close over
   // build-time variables. Query strings are intentionally allowed.
+  const backendBase = env.VITE_BACKEND_URL?.replace(/\/$/, '') || configuredApiUrl.replace(/\/$/, '');
+  const publicApiBase = /^https?:\/\//i.test(backendBase) ? backendBase : apiOrigin;
   const publicApiCachePattern = new RegExp(
-    `^${escapeRegExp(apiOrigin)}/(?:` +
+    `^${escapeRegExp(publicApiBase)}/(?:` +
       'blog(?:/[^?]*)?|' +
       'events(?:/[^?]*)?|' +
       'roadmaps/templates|' +
-      'opportunities(?:/search|/(?!search(?:/|$)|preferences(?:/|$)|match-scores(?:/|$)|signals(?:/|$)|sync(?:/|$)|admin(?:/|$)|apify-sync(?:/|$))[^/?]+(?:/share-pdf)?)?' +
+      'opportunities(?:/catalog/archive|/search|/(?!search(?:/|$)|preferences(?:/|$)|match-scores(?:/|$)|signals(?:/|$)|sync(?:/|$)|admin(?:/|$)|apify-sync(?:/|$))[^/?]+(?:/share-pdf)?)?' +
       ')(?:\\?.*)?$',
   );
 
   const release = randomUUID();
+  const offlineAssets = new Set<string>();
   return {
     define: { __APP_RELEASE__: JSON.stringify(release) },
     plugins: [
       react(),
       {
         name: 'release-version',
-        generateBundle() {
+        generateBundle(_options, bundle) {
+          const include = (name: string) => {
+            if (offlineAssets.has(name)) return;
+            offlineAssets.add(name);
+            const item = bundle[name];
+            if (item?.type !== 'chunk') return;
+            item.imports.forEach(include);
+            item.viteMetadata?.importedCss.forEach(css => offlineAssets.add(css));
+          };
+          for (const item of Object.values(bundle)) {
+            if (item.type === 'chunk' && (item.isEntry ||
+                /\/(PublicOpportunitiesArchivePage|OpportunityDetailFetcher|OpportunityDetail)\.tsx$/.test(item.facadeModuleId ?? ''))) {
+              include(item.fileName);
+            }
+          }
           this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ version: release }) });
         },
       },
       VitePWA({
         registerType: 'prompt',
-        includeAssets: ['favicon-16x16.png', 'favicon-32x32.png', 'apple-touch-icon.png', 'edutu-logo.webp', 'icons/*.png', 'data/opportunities.json'],
+        includeAssets: ['favicon-16x16.png', 'favicon-32x32.png', 'apple-touch-icon.png', 'edutu-logo.webp', 'edutu-logo-mark-small.webp', 'icons/*.png', 'data/opportunities.json'],
         manifest: {
           name: 'Edutu | AI Opportunity Coach',
           short_name: 'Edutu',
@@ -80,9 +97,14 @@ export default defineConfig(({ mode, command }) => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+          globPatterns: ['index.html', 'assets/*.{js,css,woff2}', '*.{ico,png,svg}', 'icons/*.png'],
+          manifestTransforms: [async entries => ({
+            manifest: entries.filter(entry => !/^assets\/.*\.(js|css)$/.test(entry.url) || offlineAssets.has(entry.url)),
+            warnings: [],
+          })],
           globIgnores: [
             'edutu-logo.png',
+            'edutu-logo-mark.png',
             'og/*',
             '**/og/*',
             // Editorial and campaign media is large and optional for the app
@@ -103,11 +125,19 @@ export default defineConfig(({ mode, command }) => {
           importScripts: ['sw-custom.js'],
           runtimeCaching: [
             {
+              urlPattern: ({ url, sameOrigin }) => sameOrigin &&
+                /^\/assets\/[^/]+-[\w-]+\.(js|css|mjs)$/.test(url.pathname),
+              handler: 'CacheFirst',
+              options: { cacheName: 'edutu-feature-assets', expiration: { maxEntries: 100, maxAgeSeconds: 2592000 } },
+            },
+            {
               // Only public catalogue/content reads are cacheable here. The API
               // origin is derived from the build environment so preview/staging
               // builds cannot accidentally route cache policy to production.
               // User-scoped routes are deliberately excluded by the pattern.
-              urlPattern: publicApiCachePattern,
+              urlPattern: backendBase === '/__api'
+                ? ({ url, sameOrigin }) => sameOrigin && /^\/__api\/(?:opportunities(?:\/catalog\/archive|\/search|\/[a-f\d-]{36})?|blog(?:\/[^/]+)?|events(?:\/[^/]+)?|roadmaps\/templates)$/.test(url.pathname)
+                : publicApiCachePattern,
               handler: 'NetworkFirst',
               method: 'GET',
               options: {

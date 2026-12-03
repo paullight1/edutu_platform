@@ -71,7 +71,7 @@ describe("wallet Bachs checkout return", () => {
     });
     expect(await screen.findByRole("heading", { name: "Payment status" }, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByText("Provider status: Processing")).toBeInTheDocument();
-    expect(screen.getByText(/returning to edutu does not confirm a payment/i)).toBeInTheDocument();
+    expect(screen.getByText(/payment is still processing/i)).toBeInTheDocument();
   });
 
   it("does not report payment success when the return reference is malformed", async () => {

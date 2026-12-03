@@ -9,10 +9,14 @@ const mockIsOpportunitySaved = jest.fn().mockResolvedValue(false);
 const mockFetchGroups = jest.fn();
 const mockPromptAuth = jest.fn();
 
+jest.mock('../lib/autoApplyActivity', () => ({ syncAutoApplyActivity: jest.fn() }));
+jest.mock('../components/opportunity/ApplicationFocusAction', () => ({ ApplicationFocusAction: () => null }));
+
 let mockIsSignedIn = false;
 let mockIsGuest = false;
 
 jest.mock('expo-router', () => ({
+  useFocusEffect: jest.fn(),
   useLocalSearchParams: () => ({ id: 'opp-1' }),
   useRouter: () => ({ push: mockPush, back: mockBack }),
 }));
@@ -185,6 +189,9 @@ jest.mock('../lib/supabase', () => ({
 
 jest.mock('@edutu/core/src/services/opportunities', () => ({
   fetchOpportunityRanking: jest.fn().mockResolvedValue(null),
+  getMemoryOpportunitiesSnapshot: jest.fn(() => []),
+  getCachedOpportunity: jest.fn(async () => null),
+  getCachedOpportunitiesSnapshot: jest.fn(async () => []),
   getOpportunity: (...args: unknown[]) => mockGetOpportunity(...args),
   getOpportunityWithStatus: async (...args: unknown[]) => {
     const opportunity = await mockGetOpportunity(...args);
@@ -196,10 +203,6 @@ jest.mock('../packages/core/src/services/bookmarks', () => ({
   isOpportunitySaved: (...args: unknown[]) => mockIsOpportunitySaved(...args),
   saveOpportunity: jest.fn().mockResolvedValue(undefined),
   unsaveOpportunity: jest.fn().mockResolvedValue(undefined),
-}), { virtual: true });
-
-jest.mock('../packages/core/src/services/applications', () => ({
-  trackOpportunityApplication: jest.fn().mockResolvedValue(undefined),
 }), { virtual: true });
 
 jest.mock('@edutu/core/src/services/opportunitySignals', () => ({
@@ -275,7 +278,7 @@ describe('opportunity detail — discussion group row', () => {
   it('keeps opportunity details usable without social links or group lookups', async () => {
     const { getByText, queryByText } = render(<OpportunityDetailScreen />);
     await waitFor(() => expect(getByText('Global Fellowship')).toBeTruthy(), { timeout: 10000 });
-    expect(getByText('Apply Now')).toBeTruthy();
+    expect(getByText('Apply now')).toBeTruthy();
     expect(queryByText('Discussion')).toBeNull();
     expect(queryByText('Start one')).toBeNull();
     expect(mockFetchGroups).not.toHaveBeenCalled();

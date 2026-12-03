@@ -86,6 +86,20 @@ function emit(channel: FakeDataChannel, payload: Record<string, unknown>) {
   channel.onmessage?.({ data: JSON.stringify(payload) });
 }
 
+function configure(channel: FakeDataChannel) {
+  channel.onopen?.();
+  emit(channel, { type: 'session.updated' });
+  channel.sent.length = 0;
+}
+
+function finishSpeech(channel: FakeDataChannel, itemId: string, transcript: string) {
+  emit(channel, {
+    type: 'conversation.item.input_audio_transcription.completed',
+    item_id: itemId,
+    transcript,
+  });
+}
+
 function setup(overrides: Record<string, unknown> = {}) {
   const handlers: RealtimeVoiceSessionHandlers = {
     onReady: jest.fn(),
@@ -170,6 +184,12 @@ describe('RealtimeVoiceSession', () => {
     expect(peer.remoteDescription).toMatchObject({ type: 'answer', sdp: 'v=0\r\na=answer' });
 
     peer.channel.onopen?.();
+    expect(handlers.onReady).not.toHaveBeenCalled();
+    expect(JSON.parse(peer.channel.sent[0])).toMatchObject({
+      type: 'session.update',
+      session: { audio: { input: { turn_detection: { create_response: false, interrupt_response: false } } } },
+    });
+    emit(peer.channel, { type: 'session.updated' });
     expect(handlers.onReady).toHaveBeenCalledWith({
       callId: 'rtc_live_1',
       expiresAt: '2026-08-30T17:00:55.000Z',
@@ -180,6 +200,7 @@ describe('RealtimeVoiceSession', () => {
     const { session, handlers } = setup();
     await session.start();
     const channel = FakePeerConnection.instances[0].channel;
+    configure(channel);
 
     emit(channel, {
       type: 'conversation.item.input_audio_transcription.delta',
@@ -211,52 +232,57 @@ describe('RealtimeVoiceSession', () => {
     );
   });
 
-  it('fulfills ask_edutu exactly once and returns the saved canonical reply for speech', async () => {
+  it('answers a finalized transcript once and keeps the saved thread for a spoken follow-up', async () => {
     const { session, handlers, sendMessage } = setup();
     await session.start();
     const channel = FakePeerConnection.instances[0].channel;
-    const toolEvent = {
-      type: 'response.function_call_arguments.done',
-      call_id: 'call_1',
-      name: 'ask_edutu',
-      arguments: JSON.stringify({ message: 'Find scholarships' }),
-    };
+    const track = (await rtc.mediaDevices.getUserMedia.mock.results[0].value).track;
+    configure(channel);
 
-    emit(channel, toolEvent);
-    emit(channel, toolEvent);
+    finishSpeech(channel, 'user-1', 'Find scholarships');
+    finishSpeech(channel, 'user-1', 'Find scholarships');
+    finishSpeech(channel, 'background-1', 'A fragment picked up while Coach is thinking');
+    expect(track.enabled).toBe(false);
     await Promise.resolve();
     await Promise.resolve();
 
     expect(sendMessage).toHaveBeenCalledTimes(1);
-    expect(sendMessage).toHaveBeenCalledWith(
-      expect.objectContaining({
-        userId: 'user_1',
-        threadId: null,
-        message: 'Find scholarships',
-        channel: 'voice',
-        authToken: 'clerk-token',
-      }),
-    );
+    expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({
+      userId: 'user_1',
+      threadId: null,
+      message: 'Find scholarships',
+      channel: 'voice',
+      authToken: 'clerk-token',
+    }));
     expect(handlers.onThread).toHaveBeenCalledWith('thread-live-1');
-    const sent = channel.sent.map((value) => JSON.parse(value));
-    expect(sent).toContainEqual({
-      type: 'conversation.item.create',
-      item: {
-        type: 'function_call_output',
-        call_id: 'call_1',
-        output: JSON.stringify({
-          threadId: 'thread-live-1',
-          reply: 'I found three strong matches.',
-        }),
-      },
-    });
-    expect(sent).toContainEqual({
+    expect(JSON.parse(channel.sent[0])).toMatchObject({
       type: 'response.create',
-      response: expect.objectContaining({
+      response: {
         output_modalities: ['audio'],
         tool_choice: 'none',
-      }),
+        input: [{
+          type: 'message',
+          role: 'user',
+          content: [{ type: 'input_text', text: 'I found three strong matches.' }],
+        }],
+      },
     });
+    expect(track.enabled).toBe(false);
+    emit(channel, { type: 'output_audio_buffer.started' });
+    finishSpeech(channel, 'echo-1', 'I found three strong matches');
+    emit(channel, { type: 'response.done' });
+    expect(track.enabled).toBe(false);
+    emit(channel, { type: 'output_audio_buffer.stopped' });
+    expect(track.enabled).toBe(true);
+
+    finishSpeech(channel, 'user-2', 'Tell me about the first one');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+    expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+      threadId: 'thread-live-1',
+      message: 'Tell me about the first one',
+    }));
   });
 
   it('keeps newly acquired tracks muted when mute was restored before startup', async () => {
@@ -265,6 +291,7 @@ describe('RealtimeVoiceSession', () => {
     await session.start();
     const track = (await rtc.mediaDevices.getUserMedia.mock.results[0].value).track;
     expect(track.enabled).toBe(false);
+    configure(FakePeerConnection.instances[0].channel);
     session.setMuted(false);
     expect(track.enabled).toBe(true);
   });
@@ -288,16 +315,39 @@ describe('RealtimeVoiceSession', () => {
     const peer = FakePeerConnection.instances[0];
     const track = (await rtc.mediaDevices.getUserMedia.mock.results[0].value).track;
 
+    configure(peer.channel);
     session.setMuted(true);
     expect(track.enabled).toBe(false);
     session.setMuted(false);
     expect(track.enabled).toBe(true);
+    emit(peer.channel, { type: 'response.created' });
+    emit(peer.channel, { type: 'output_audio_buffer.started' });
     session.interrupt();
 
-    expect(peer.channel.sent.map((value) => JSON.parse(value))).toContainEqual({
-      type: 'response.cancel',
-    });
+    expect(peer.channel.sent.map((value) => JSON.parse(value))).toEqual([
+      { type: 'response.cancel' },
+      { type: 'output_audio_buffer.clear' },
+    ]);
     expect(peer.close).not.toHaveBeenCalled();
+  });
+
+  it('keeps the speaking controls active until buffered audio stops', async () => {
+    const { session, handlers } = setup();
+    await session.start();
+    const channel = FakePeerConnection.instances[0].channel;
+    configure(channel);
+
+    emit(channel, { type: 'response.created' });
+    emit(channel, { type: 'output_audio_buffer.started' });
+    emit(channel, { type: 'response.done' });
+    expect(handlers.onStatus).toHaveBeenLastCalledWith('speaking');
+
+    session.interrupt();
+    expect(channel.sent.map((value) => JSON.parse(value))).toEqual([
+      { type: 'output_audio_buffer.clear' },
+    ]);
+    emit(channel, { type: 'output_audio_buffer.cleared' });
+    expect(handlers.onStatus).toHaveBeenLastCalledWith('listening');
   });
 
   it('barge-in aborts the current Edutu tool turn while keeping the WebRTC session reusable', async () => {
@@ -310,23 +360,14 @@ describe('RealtimeVoiceSession', () => {
     (session as any).dependencies.sendMessage = sendMessage;
     await session.start();
     const channel = FakePeerConnection.instances[0].channel;
-    emit(channel, {
-      type: 'response.function_call_arguments.done',
-      call_id: 'call_first',
-      name: 'ask_edutu',
-      arguments: JSON.stringify({ message: 'First question' }),
-    });
+    configure(channel);
+    finishSpeech(channel, 'call_first', 'First question');
     await Promise.resolve();
 
     session.interrupt();
     expect(signals[0].aborted).toBe(true);
 
-    emit(channel, {
-      type: 'response.function_call_arguments.done',
-      call_id: 'call_second',
-      name: 'ask_edutu',
-      arguments: JSON.stringify({ message: 'Second question' }),
-    });
+    finishSpeech(channel, 'call_second', 'Second question');
     await Promise.resolve();
 
     expect(sendMessage).toHaveBeenCalledTimes(2);
@@ -346,12 +387,8 @@ describe('RealtimeVoiceSession', () => {
     await session.start();
     const peer = FakePeerConnection.instances[0];
     const stream = await rtc.mediaDevices.getUserMedia.mock.results[0].value;
-    emit(peer.channel, {
-      type: 'response.function_call_arguments.done',
-      call_id: 'call_pending',
-      name: 'ask_edutu',
-      arguments: JSON.stringify({ message: 'Pending work' }),
-    });
+    configure(peer.channel);
+    finishSpeech(peer.channel, 'call_pending', 'Pending work');
     await Promise.resolve();
 
     session.close();
@@ -376,5 +413,19 @@ describe('RealtimeVoiceSession', () => {
     expect(stream.track.stop).toHaveBeenCalled();
     expect(peer.close).toHaveBeenCalled();
     expect(handlers.onError).toHaveBeenCalled();
+  });
+
+  it('preserves a daily voice limit response when closing failed session setup', async () => {
+    const { session, handlers } = setup();
+    (session as any).dependencies.fetchImpl = jest.fn(async () => new Response(
+      JSON.stringify({ code: 'limit', error: 'voice_fair_use_exceeded' }),
+      { status: 429, headers: { 'Content-Type': 'application/json' } },
+    ));
+
+    await expect(session.start()).rejects.toThrow('voice_fair_use_exceeded');
+    expect(handlers.onError).toHaveBeenCalledWith(expect.objectContaining({
+      message: 'voice_fair_use_exceeded',
+    }));
+    expect(FakePeerConnection.instances[0].close).toHaveBeenCalled();
   });
 });

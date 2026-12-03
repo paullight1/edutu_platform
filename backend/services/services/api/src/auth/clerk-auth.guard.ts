@@ -10,6 +10,8 @@ import { Reflector } from "@nestjs/core";
 import type { ClerkClient } from "@clerk/backend";
 import { verifyToken } from "@clerk/backend";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { decodeProtectedHeader } from "jose";
+import { isOAuthAccessTokenType } from "./oauth-access-token";
 import { IS_PUBLIC_KEY } from "./public.decorator";
 import { db } from "../db";
 import { profiles } from "../db/schema";
@@ -76,6 +78,12 @@ export class ClerkAuthGuard implements CanActivate {
       throw new UnauthorizedException("No token provided");
     }
 
+    // Resource-scoped Clerk OAuth tokens cannot stand in for session tokens.
+    const header = token.includes(".") ? this.readProtectedHeader(token) : null;
+    if (isOAuthAccessTokenType(header?.typ)) {
+      throw new UnauthorizedException("Invalid or expired token");
+    }
+
     const clerkAuthenticated = await this.tryAuthenticateClerk(token, request);
     if (clerkAuthenticated) {
       return true;
@@ -96,6 +104,14 @@ export class ClerkAuthGuard implements CanActivate {
     throw new UnauthorizedException("Invalid or expired token");
   }
 
+  private readProtectedHeader(token: string) {
+    try {
+      return decodeProtectedHeader(token);
+    } catch {
+      return null;
+    }
+  }
+
   private tryAuthenticateLocalAdmin(request: any): boolean {
     // SECURITY: the local-admin bypass is only valid in the explicit local
     // development mode. Unsupported, staging-like, and test environments
@@ -112,7 +128,7 @@ export class ClerkAuthGuard implements CanActivate {
     if (typeof email !== "string" || !email.trim()) return false;
 
     request.user = {
-      id: `local-admin:${email.toLowerCase()}`,
+      id: toDatabaseUserId(`local-admin:${email.toLowerCase()}`),
       authId: `local-admin:${email.toLowerCase()}`,
       email: email.toLowerCase(),
       role: "super_admin",

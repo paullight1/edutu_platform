@@ -16,7 +16,8 @@ const MAX_IDS_PER_BATCH = 100;
  * Debounced (300ms) so rapid filtering/typing doesn't spam the API; only ids
  * missing from the store are requested (once per session per id), chunking to
  * the API's 50-id limit is handled by fetchOpportunityMatchScores. Purely
- * best-effort: failures leave the local heuristic scores in place.
+ * best-effort: failures mark rows as unknown so local heuristics cannot be
+ * presented as eligibility-confirmed matches.
  */
 export function useServerMatchHydration(ids: string[]): void {
   const { isSignedIn, userId, getToken } = useClerkAuth();
@@ -52,19 +53,50 @@ export function useServerMatchHydration(ids: string[]): void {
           if (!token || cancelled) return;
 
           const scores = await fetchOpportunityMatchScores(token, missing);
-          if (cancelled || scores.length === 0) return;
+          if (cancelled) return;
+
+          const returnedIds = new Set(scores.map((score) => score.id));
+          const unknownEntries = missing
+            .filter((id) => !returnedIds.has(id))
+            .map((id) => ({
+              id,
+              score: 0,
+              reasons: [],
+              risks: ["Eligibility has not been confirmed"],
+              eligibilityStatus: "unknown" as const,
+              eligibilityPolicy: null,
+            }));
 
           primeServerMatches(
             userId,
-            scores.map((score) => ({
-              id: score.id,
-              score: score.matchScore,
-              reasons: score.matchReasonDetails,
-              risks: score.matchRisks,
-            })),
+            [
+              ...scores.map((score) => ({
+                id: score.id,
+                score: score.matchScore,
+                reasons: score.matchReasonDetails,
+                risks: score.matchRisks,
+                eligibilityStatus: score.eligibilityStatus,
+                eligibilityPolicy: score.eligibilityPolicy,
+              })),
+              ...unknownEntries,
+            ],
           );
         } catch {
-          // Best-effort hydration — badges fall back to local scoring.
+          // Mark failures as unknown so a local heuristic cannot masquerade as
+          // an eligibility-confirmed match.
+          if (!cancelled) {
+            primeServerMatches(
+              userId,
+              missing.map((id) => ({
+                id,
+                score: 0,
+                reasons: [],
+                risks: ["Eligibility has not been confirmed"],
+                eligibilityStatus: "unknown" as const,
+                eligibilityPolicy: null,
+              })),
+            );
+          }
         }
       })();
     }, HYDRATION_DEBOUNCE_MS);

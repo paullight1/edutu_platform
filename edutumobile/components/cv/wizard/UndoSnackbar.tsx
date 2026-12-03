@@ -35,8 +35,8 @@ export function UndoSnackbar({ message, actionLabel, onAction, onHide }: Props) 
 
     return (
         <Animated.View
-            entering={FadeInUp.springify().damping(16)}
-            exiting={FadeOutDown.duration(180)}
+            entering={FadeInUp.duration(200)}
+            exiting={FadeOutDown.duration(140)}
             style={styles.wrap}
         >
             <View style={[styles.bar, { backgroundColor: isDark ? '#1E293B' : '#0F172A' }]}>
@@ -88,7 +88,7 @@ const styles = StyleSheet.create({
         flex: 1,
         color: '#F8FAFC',
         fontSize: 13.5,
-        fontWeight: '600',
+        fontWeight: '500',
         lineHeight: 19,
     },
     action: {
@@ -103,6 +103,6 @@ const styles = StyleSheet.create({
     },
     actionText: {
         fontSize: 13.5,
-        fontWeight: '800',
+        fontWeight: '500',
     },
 });

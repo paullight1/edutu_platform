@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { visualTokens } from '../../lib/visualTokens';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   ActivityIndicator,
   Alert,
   AppState,
-  type AppStateStatus,
   Image,
   Linking,
   Platform,
@@ -14,21 +15,28 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Check, Settings2, X } from 'lucide-react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import type { PurchasesPackage } from 'react-native-purchases';
 import { useUser, useAuth } from '@clerk/clerk-expo';
 import { ScreenHeader } from '../../components/ui/ScreenHeader';
 import { BrandedLoader } from '../../components/ui/BrandedLoader';
 import { PremiumCelebration } from '../../components/ui/PremiumCelebration';
-import { createPurchaseFulfillmentCheck, hasRestoredServerEntitlement } from '@edutu/core/src/services/billingFulfillment';
+import {
+  capturePurchaseFulfillmentBaseline,
+  createPurchaseFulfillmentCheck,
+  hasFulfilledPurchase,
+  hasProcessedPlaySandboxSubscriptions,
+  hasRestoredServerEntitlement,
+  isPlaySandboxEntitlement,
+  type PurchaseFulfillmentBaseline,
+} from '@edutu/core/src/services/billingFulfillment';
 import { useProStatus } from '@edutu/core/src/hooks/useProStatus';
 import { supabase } from '../../lib/supabase';
 import { fetchMobileControlConfig } from '../../lib/mobileControl';
 import { getCachedOpportunitiesSnapshot } from '@edutu/core/src/services/opportunities';
 import {
-  getOfferings,
+  getPlanPackages,
   initRevenueCat,
   isRevenueCatAvailableForBuild,
   manageSubscriptions,
@@ -43,42 +51,56 @@ import {
   type PaywallContent,
   type BillingPlan,
   type SubscriptionTier,
-  effectivePrice,
-  hasPromoDiscount,
   formatMoney,
 } from '../../lib/pricing';
 import {
-  createCheckoutIdempotencyKey,
+  createBachsCheckoutStarter,
   getPaymentRail,
   nativePackageForPlan,
-  requestBachsCheckout,
+  openBachsCheckout,
   requestBachsPortalSession,
-  visibleBillingPlans,
-  webProductKeyForPlan,
 } from '../../lib/billingRouting';
 import { useTranslation } from 'react-i18next';
+import { getApiBaseUrl, requestProductApi } from '@edutu/core/src/services/productApi';
+import { autoApplyUpgradeOptions, type AutoApplyAllowance } from '../../lib/autoApplyAllowance';
+import { catalogProduct, catalogPriceText, fetchSubscriptionCatalog, productAmount,
+  storeMatchesCatalog, SUBSCRIPTION_PERIODS, SUBSCRIPTION_TIERS, type SubscriptionCatalog } from '../../lib/subscriptionCatalog';
 
 // Both stores REQUIRE their own billing for in-app digital goods (Apple 3.1.1,
 // Google Play Payments). So every on-device purchase goes through RevenueCat
 // (StoreKit on iOS, Play Billing on Android). Only the web build (Platform.OS
 // === 'web', which the stores don't police) uses the authenticated Bachs API.
 // The app NEVER routes an iOS/Android user to external payment for Pro.
+const EMPTY_IAP_PACKAGES: PurchasesPackage[] = [];
 const USE_NATIVE_IAP = getPaymentRail(Platform.OS) === 'revenuecat';
+const SANDBOX_FULFILLMENT_POLL = { attempts: 14, intervalMs: 5_000 };
 
 
 // The paywall is intentionally ALWAYS dark (reference design): the collage of
 // opportunity posters + near-black canvas reads premium in both app themes.
-const CANVAS = '#0A0A0F';
-const CARD_BG = '#16161C';
-const CARD_BORDER = 'rgba(255,255,255,0.10)';
-const TEXT_DIM = 'rgba(255,255,255,0.55)';
-const ACCENT = '#8B9DFF';
+const { canvas: CANVAS, card: CARD_BG, border: CARD_BORDER, secondary: TEXT_DIM, accent: ACCENT } =
+  visualTokens.commerce;
+const pendingAutoApplyKey = (owner: string) => 'edutu:pending-auto-apply-purchase:' + owner;
+
+function readPendingAutoApplyPurchase(raw: string | null): PurchaseFulfillmentBaseline | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw);
+    if (!SUBSCRIPTION_TIERS.includes(value?.tier) || (value.expiresAt !== undefined &&
+      value.expiresAt !== null && (typeof value.expiresAt !== 'string' || !Number.isFinite(Date.parse(value.expiresAt))))) return null;
+    return { tier: value.tier, expiresAt: value.expiresAt };
+  } catch {
+    return null;
+  }
+}
 
 export default function PaywallScreen() {
   const { t } = useTranslation('home');
   const { user } = useUser();
   const { getToken } = useAuth();
   const router = useRouter();
+  const { source } = useLocalSearchParams<{ source?: string }>();
+  const autoApplyUpgrade = source === 'auto-apply';
   const insets = useSafeAreaInsets();
   const {
     isPro,
@@ -90,9 +112,82 @@ export default function PaywallScreen() {
   // reading `user.id` inside a callback makes the compiler infer a dependency
   // on the whole `user` object, which breaks manual memoization.
   const userId = user?.id;
+  const tokenRef = useRef(getToken);
+  const activeUserRef = useRef(userId);
+  useLayoutEffect(() => { tokenRef.current = getToken; activeUserRef.current = userId; }, [getToken, userId]);
+  const getPaymentToken = useCallback(async () => {
+    if (!userId || activeUserRef.current !== userId) return null;
+    const token = await tokenRef.current();
+    return activeUserRef.current === userId ? token : null;
+  }, [userId]);
+  const [allowanceState, setAllowanceState] = useState<{ owner: string; value: AutoApplyAllowance | null } | null>(null);
+  const [autoApplyPayment, setAutoApplyPayment] = useState<{ owner: string; status: 'pending' | 'confirmed' }>();
+  const [purchaseRecoveryOwner, setPurchaseRecoveryOwner] = useState<string>();
+  const paymentStatus = autoApplyPayment?.owner === userId ? autoApplyPayment?.status : undefined;
+  const allowanceRequest = useRef(0);
+  const allowance = allowanceState?.owner === userId ? allowanceState?.value : undefined;
+  const refreshAllowance = useCallback(async (signal?: AbortSignal) => {
+    if (!userId) return null;
+    const requestId = ++allowanceRequest.current;
+    const result = await requestProductApi<AutoApplyAllowance>(
+      '/me/auto-apply/allowance', { signal }, getPaymentToken,
+    ).catch(() => null);
+    if (signal?.aborted || activeUserRef.current !== userId || requestId !== allowanceRequest.current) return null;
+    const value = result && Array.isArray(result.upgradeOptions) ? result : null;
+    setAllowanceState({ owner: userId, value });
+    return value;
+  }, [getPaymentToken, userId]);
+  const finishAutoApplyPayment = useCallback(() => {
+    if (!userId || activeUserRef.current !== userId) return;
+    setAutoApplyPayment({ owner: userId, status: 'confirmed' });
+    void AsyncStorage.removeItem(pendingAutoApplyKey(userId)).catch(() => undefined);
+    setAllowanceState(null);
+    void refreshAllowance();
+  }, [refreshAllowance, userId]);
+  useEffect(() => {
+    if (!autoApplyUpgrade || !userId) return;
+    const abort = new AbortController();
+    void refreshAllowance(abort.signal);
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') void refreshAllowance(abort.signal);
+    });
+    return () => {
+      abort.abort();
+      subscription.remove();
+    };
+  }, [autoApplyUpgrade, refreshAllowance, userId]);
+  const [catalogState, setCatalogState] = useState<{ owner?: string; catalog: SubscriptionCatalog | null; error: boolean }>({ catalog: null, error: false });
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
+  const catalog = catalogState.owner === userId ? catalogState.catalog : null;
+  const catalogError = catalogState.owner === userId && catalogState.error;
+  const catalogLoading = Boolean(userId) && !catalogError && !catalog;
+  const retryCatalog = useCallback(() => {
+    setCatalogState({ owner: userId, catalog: null, error: false });
+    setCatalogAttempt(attempt => attempt + 1);
+  }, [userId]);
+  useEffect(() => {
+    let cancelled = false;
+    if (!userId) return;
+    void fetchSubscriptionCatalog(getPaymentToken).then(value => {
+      if (!cancelled) {
+        setCatalogState({ owner: userId, catalog: value, error: false });
+      }
+    }).catch(() => { if (!cancelled) setCatalogState({ owner: userId, catalog: null, error: true }); });
+    return () => { cancelled = true; };
+  }, [userId, getPaymentToken, catalogAttempt]);
 
-  const [selectedPlan, setSelectedPlan] = useState<BillingPlan>(USE_NATIVE_IAP ? 'monthly' : 'weekly');
-  const [selectedTier, setSelectedTier] = useState<SubscriptionTier>('pro');
+  const [planChoice, setSelectedPlan] = useState<BillingPlan>(USE_NATIVE_IAP ? 'monthly' : 'weekly');
+  const [tierChoice, setSelectedTier] = useState<SubscriptionTier>('pro');
+  const upgradeOptions = autoApplyUpgradeOptions(allowance);
+  const displayedTiers = autoApplyUpgrade
+    ? SUBSCRIPTION_TIERS.filter(tier => upgradeOptions.some(option => option.tier === tier))
+    : SUBSCRIPTION_TIERS;
+  const selectedTier = displayedTiers.includes(tierChoice) ? tierChoice : displayedTiers[0] ?? tierChoice;
+  const autoApplyLimit = upgradeOptions.find(option => option.tier === selectedTier)?.monthlyLimit;
+  const [checkingAllowance, setCheckingAllowance] = useState(false);
+  const [allowanceChanged, setAllowanceChanged] = useState(false);
+  const allowanceCheck = useRef<AbortController | null>(null);
+  useEffect(() => () => allowanceCheck.current?.abort(), [autoApplyUpgrade, userId]);
   const [pricing, setPricing] = useState<PricingConfig>(DEFAULT_PRICING);
   // Admin-controlled design + copy overrides (mobile-control config). Empty
   // fields fall back to the built-in translated copy below.
@@ -108,8 +203,10 @@ export default function PaywallScreen() {
   const compact = screenHeight < 780;
   const [redirecting, setRedirecting] = useState(false);
   // Native in-app purchase state (iOS StoreKit / Android Play Billing).
-  const [iapPackages, setIapPackages] = useState<PurchasesPackage[]>([]);
+  const [offerings, setOfferings] = useState<{ owner: string; packages: PurchasesPackage[] } | null>(null);
+  const iapPackages = offerings && offerings.owner === userId ? offerings.packages : EMPTY_IAP_PACKAGES;
   const [purchasing, setPurchasing] = useState(false);
+  const storePurchaseInFlight = useRef(false);
   const [restoring, setRestoring] = useState(false);
   const [showCelebration, setShowCelebration] = useState(false);
   // On device we only ever sell via IAP. Track whether offerings are still
@@ -122,19 +219,33 @@ export default function PaywallScreen() {
   const [iapLoadingRaw, setIapLoading] = useState(USE_NATIVE_IAP);
   const [iapUnavailableRaw, setIapUnavailable] = useState(false);
   const iapBuildConfigured = isRevenueCatAvailableForBuild();
-  const iapLoading = userId ? iapLoadingRaw : false;
+  const iapLoading = USE_NATIVE_IAP && Boolean(userId) && (offerings?.owner !== userId || iapLoadingRaw);
   // Purchases need an identity, so IAP is unavailable for guests on device.
   const iapUnavailable = userId ? iapUnavailableRaw : USE_NATIVE_IAP;
-  // Set true once we hand off to the browser, so the next foreground re-checks
-  // Pro after the backend confirms the provider event.
-  const awaitingReturnRef = useRef(false);
-  const purchaseConfirmationRef = useRef<(() => Promise<boolean>) | null>(null);
+  const purchaseConfirmationRef = useRef<{ check: () => Promise<boolean>; sandbox?: boolean } | null>(null);
 
   useEffect(() => {
     purchaseConfirmationRef.current = null;
-    awaitingReturnRef.current = false;
   }, [userId]);
-  const checkoutIdempotencyKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!autoApplyUpgrade || !USE_NATIVE_IAP || !userId) return;
+    let cancelled = false;
+    void AsyncStorage.getItem(pendingAutoApplyKey(userId)).catch(() => null).then(raw => {
+      if (cancelled || activeUserRef.current !== userId) return;
+      const baseline = readPendingAutoApplyPurchase(raw);
+      if (baseline) {
+        const confirmation = { check: () => hasFulfilledPurchase(baseline, getPaymentToken) };
+        purchaseConfirmationRef.current = confirmation;
+        setAutoApplyPayment({ owner: userId, status: 'pending' });
+        void confirmation.check().then(fulfilled => {
+          if (fulfilled && !cancelled && purchaseConfirmationRef.current === confirmation) finishAutoApplyPayment();
+        }).catch(() => undefined);
+      }
+      setPurchaseRecoveryOwner(userId);
+    });
+    return () => { cancelled = true; };
+  }, [autoApplyUpgrade, finishAutoApplyPayment, getPaymentToken, userId]);
+  const [startCheckout] = useState(createBachsCheckoutStarter);
   const retryProFulfillmentRef = useRef<(onFulfilled: () => void) => void>(() => {});
 
   // Device: load StoreKit (iOS) / Play Billing (Android) offerings via
@@ -152,17 +263,21 @@ export default function PaywallScreen() {
     // useState; the retry path flips it itself (see retryIapOfferings).
     try {
       const configured = await initRevenueCat(userId);
+      if (activeUserRef.current !== userId) return;
       if (!configured) {
+        setOfferings({ owner: userId, packages: EMPTY_IAP_PACKAGES });
         setIapUnavailable(true);
         setIapLoading(false);
         return;
       }
-      const offering = await getOfferings();
-      const packages = offering?.availablePackages || [];
-      setIapPackages(packages);
+      const packages = await getPlanPackages();
+      if (activeUserRef.current !== userId) return;
+      setOfferings({ owner: userId, packages });
       setIapUnavailable(packages.length === 0);
       setIapLoading(false);
     } catch {
+      if (activeUserRef.current !== userId) return;
+      setOfferings({ owner: userId, packages: EMPTY_IAP_PACKAGES });
       setIapUnavailable(true);
       setIapLoading(false);
     }
@@ -172,10 +287,11 @@ export default function PaywallScreen() {
   // mount path this one shows the spinner again, so the tap visibly does
   // something even when the retry ends up failing the same way.
   const retryIapOfferings = useCallback(() => {
+    retryCatalog();
     setIapLoading(true);
     setIapUnavailable(false);
     void loadIapOfferings();
-  }, [loadIapOfferings]);
+  }, [loadIapOfferings, retryCatalog]);
 
   // A userId change refetches without flipping the loader first (accepted
   // SWR-style). Settling after unmount is a no-op in React 18, so this drops
@@ -189,8 +305,13 @@ export default function PaywallScreen() {
   }, [loadIapOfferings]);
 
   const iapPackageForPlan = (plan: BillingPlan) => nativePackageForPlan(plan, iapPackages, selectedTier);
-  const displayedPlans = visibleBillingPlans(Platform.OS, iapPackages);
+  const displayedPlans = autoApplyUpgrade
+    ? SUBSCRIPTION_PERIODS.filter(plan => catalogProduct(catalog, selectedTier, plan))
+    : SUBSCRIPTION_PERIODS;
+  const selectedPlan = displayedPlans.includes(planChoice) ? planChoice : displayedPlans[0] ?? planChoice;
+  const selectedCatalogProduct = catalogProduct(catalog, selectedTier, selectedPlan);
   const selectedPackage = iapPackageForPlan(selectedPlan);
+  const nativePriceAligned = storeMatchesCatalog(selectedCatalogProduct, selectedPackage?.product, Platform.OS);
   // True when this purchase will actually be charged by the store — i.e. we're
   // on device AND a matching StoreKit/Play product loaded. It gates the Apple
   // auto-renew disclosure ONLY; it is not a checkout switch. There is no
@@ -220,12 +341,13 @@ export default function PaywallScreen() {
   const seasonPackage = iapPackages.find(
     (pkg) => pkg.product?.identifier === 'season_pass' || pkg.identifier.toLowerCase().includes('season'),
   );
-  const seasonForSale = USE_NATIVE_IAP
+  const seasonCatalogProduct = catalog?.products.find(product => product.productKey === 'season_pass');
+  const seasonForSale = !autoApplyUpgrade && (USE_NATIVE_IAP
     ? Boolean(seasonPackage)
-    : pricing.seasonPass.enabled && Boolean(userId);
+    : Boolean(seasonCatalogProduct && catalog?.checkoutEnabled && userId));
   const seasonPriceText = USE_NATIVE_IAP
     ? seasonPackage?.product?.priceString ?? formatMoney(pricing.seasonPass.price, pricing.currency)
-    : formatMoney(pricing.seasonPass.price, pricing.currency);
+    : catalogPriceText(seasonCatalogProduct);
 
   // Admin-controlled prices/currency/promo + paywall design/copy (mobile-
   // control config). Falls back to defaults if the feed is unreachable, so the
@@ -268,13 +390,20 @@ export default function PaywallScreen() {
   }, []);
 
   const waitForProFulfillment = useCallback(async (onFulfilled: () => void): Promise<boolean> => {
-    const check = purchaseConfirmationRef.current;
-    const fulfilled = check ? await waitForServerFulfillment(check) : false;
-    if (purchaseConfirmationRef.current !== check) return false;
+    const confirmation = purchaseConfirmationRef.current;
+    const fulfilled = confirmation
+      ? await waitForServerFulfillment(confirmation.check, confirmation.sandbox ? SANDBOX_FULFILLMENT_POLL : undefined)
+      : false;
+    if (purchaseConfirmationRef.current !== confirmation) return false;
     if (fulfilled) {
-      onFulfilled();
+      if (confirmation?.sandbox) {
+        Alert.alert(t('paywall.sandboxPurchaseVerified', { defaultValue: 'Sandbox purchase verified' }));
+      } else {
+        onFulfilled();
+      }
       return true;
     }
+    if (autoApplyUpgrade && !confirmation?.sandbox) return false;
 
     Alert.alert(
       t('paywall.paymentProcessingTitle', { defaultValue: 'Payment is still processing' }),
@@ -292,86 +421,93 @@ export default function PaywallScreen() {
       ],
     );
     return false;
-  }, [t]);
+  }, [autoApplyUpgrade, t]);
 
   useEffect(() => {
     retryProFulfillmentRef.current = (onFulfilled) => {
+      if (storePurchaseInFlight.current) return;
+      storePurchaseInFlight.current = true;
       setPurchasing(true);
-      void waitForProFulfillment(onFulfilled).finally(() => setPurchasing(false));
+      void waitForProFulfillment(onFulfilled).finally(() => {
+        storePurchaseInFlight.current = false;
+        setPurchasing(false);
+      });
     };
-  }, [waitForProFulfillment]);
-
-  // A browser return is not fulfillment. The provider webhook writes the
-  // canonical server entitlement asynchronously, so reconcile it with bounded
-  // polling rather than showing success after a single foreground refresh.
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (state: AppStateStatus) => {
-      if (state === 'active' && awaitingReturnRef.current) {
-        awaitingReturnRef.current = false;
-        setPurchasing(true);
-        void waitForProFulfillment(() => setShowCelebration(true)).finally(() => setPurchasing(false));
-      }
-    });
-    return () => sub.remove();
   }, [waitForProFulfillment]);
 
   const openExternal = useCallback(async (url: string) => {
     try {
-      const canOpen = await Linking.canOpenURL(url);
-      if (!canOpen) throw new Error('cannot open url');
-      awaitingReturnRef.current = true;
+      if (!await Linking.canOpenURL(url)) throw new Error('cannot open url');
       await Linking.openURL(url);
     } catch {
-      awaitingReturnRef.current = false;
       Alert.alert(t('common:states.error'), t('paywall.checkoutFailed'));
     }
   }, [t]);
 
-  const redirectToWebCheckout = useCallback(async () => {
-    if (!userId) return;
+  const redirectToWebCheckout = useCallback(async (productKey?: string) => {
+    if (storePurchaseInFlight.current) return;
+    if (!userId || !catalog?.checkoutEnabled || !productKey) {
+      Alert.alert(t('common:states.error'), 'Checkout is temporarily unavailable. Please reopen plans and try again.');
+      return;
+    }
+    storePurchaseInFlight.current = true;
     setRedirecting(true);
     try {
-      const token = await getToken();
+      const token = await getPaymentToken();
       if (!token) throw new Error('missing session');
-      const idempotencyKey = checkoutIdempotencyKeyRef.current ?? createCheckoutIdempotencyKey();
-      checkoutIdempotencyKeyRef.current = idempotencyKey;
-      purchaseConfirmationRef.current = await createPurchaseFulfillmentCheck(supabase, userId, selectedTier);
-      const checkout = await requestBachsCheckout({
+      const checkout = await startCheckout(userId, {
         accessToken: token,
-        productKey: webProductKeyForPlan(selectedPlan, selectedTier),
-        idempotencyKey,
+        productKey,
+        config: { enabled: catalog.checkoutEnabled, apiBaseUrl: getApiBaseUrl() },
       });
-      await openExternal(checkout.checkoutUrl);
+      if (activeUserRef.current === userId) openBachsCheckout(checkout.checkoutUrl);
     } catch {
-      Alert.alert(t('common:states.error'), t('paywall.checkoutFailed'));
+      if (activeUserRef.current === userId) Alert.alert(t('common:states.error'), t('paywall.checkoutFailed'));
     } finally {
-      // Give the app-switch a beat before releasing the button spinner.
-      setTimeout(() => setRedirecting(false), 800);
+      storePurchaseInFlight.current = false;
+      setRedirecting(false);
     }
-  }, [userId, getToken, selectedPlan, selectedTier, openExternal, t]);
+  }, [userId, getPaymentToken, t, catalog, startCheckout]);
 
   const handleRestore = useCallback(async () => {
+    if (!userId || storePurchaseInFlight.current) return;
+    storePurchaseInFlight.current = true;
     setRestoring(true);
     try {
+      if (!await initRevenueCat(userId)) throw new Error(t('paywall.restoreFailed'));
+      if (activeUserRef.current !== userId) return;
       const result = await restorePurchases();
+      if (activeUserRef.current !== userId) return;
       if (result.success) {
-        const restored = Object.keys(result.customerInfo?.entitlements.active ?? {})
-          .filter((key) => ['lite', 'pro', 'scholar'].includes(key));
+        const restored = Object.entries(result.customerInfo?.entitlements.active ?? {})
+          .filter(([key]) => ['lite', 'pro', 'scholar'].includes(key));
+        const sandbox = restored.map(([, entitlement]) => entitlement).filter(isPlaySandboxEntitlement);
+        const live = restored.filter(([, entitlement]) => !isPlaySandboxEntitlement(entitlement)).map(([key]) => key);
         if (!restored.length) {
           Alert.alert(
             t('paywall.restoreNoneTitle', { defaultValue: 'No active subscription found' }),
             t('paywall.restoreNoneMessage', { defaultValue: 'No active subscription was found for this store account.' }),
           );
-        } else if (userId && await waitForServerFulfillment(
-          () => hasRestoredServerEntitlement(supabase, userId, restored),
-        )) {
-          await refreshStatus();
-          Alert.alert(t('paywall.restoredTitle'), t('paywall.restoredMessage'));
         } else {
-          Alert.alert(
-            t('paywall.restoreProcessingTitle', { defaultValue: 'Restore is still processing' }),
-            t('paywall.restoreProcessingMessage', { defaultValue: 'Your store subscription was found. Access will be available after the server confirms it. Please try again later.' }),
+          const confirmed = await waitForServerFulfillment(
+            async () =>
+              (!live.length || await hasRestoredServerEntitlement(supabase, userId, live, getPaymentToken))
+              && (!sandbox.length || await hasProcessedPlaySandboxSubscriptions(sandbox, getPaymentToken)),
+            sandbox.length ? SANDBOX_FULFILLMENT_POLL : undefined,
           );
+          if (activeUserRef.current !== userId) return;
+          if (!confirmed) {
+            Alert.alert(
+              t('paywall.restoreProcessingTitle', { defaultValue: 'Restore is still processing' }),
+              t('paywall.restoreProcessingMessage', { defaultValue: 'Your store subscription was found. Access will be available after the server confirms it. Please try again later.' }),
+            );
+          } else if (live.length) {
+            await refreshStatus();
+            if (autoApplyUpgrade) await refreshAllowance();
+            Alert.alert(t('paywall.restoredTitle'), t('paywall.restoredMessage'));
+          } else {
+            Alert.alert(t('paywall.sandboxRestoreVerified', { defaultValue: 'Sandbox restore verified' }));
+          }
         }
       } else {
         Alert.alert(t('common:states.error'), result.error || t('paywall.restoreFailed'));
@@ -379,12 +515,14 @@ export default function PaywallScreen() {
     } catch (error: any) {
       Alert.alert(t('common:states.error'), error?.message || t('paywall.restoreFailed'));
     } finally {
+      storePurchaseInFlight.current = false;
       setRestoring(false);
     }
-  }, [refreshStatus, t, userId]);
+  }, [refreshStatus, t, userId, getPaymentToken, autoApplyUpgrade, refreshAllowance]);
 
   const purchaseWithIap = useCallback(async () => {
-    if (!selectedPackage) {
+    if (storePurchaseInFlight.current) return;
+    if (!selectedPackage || !nativePriceAligned) {
       // Store policy forbids an external checkout here, so this branch can't
       // route anywhere — but it must not be a dead end either. The CTA stays
       // tappable (see the disabled prop below) so the user gets a useful
@@ -392,7 +530,11 @@ export default function PaywallScreen() {
       // when it does not, don't imply either action can fix the build.
       Alert.alert(
         t('paywall.iapUnavailableTitle', { defaultValue: 'Subscriptions unavailable right now' }),
-        iapBlockedMessage,
+        !catalog
+          ? t('paywall.catalogUnavailable', { defaultValue: 'Edutu could not verify the current plan price. Please try again.' })
+          : selectedPackage && !nativePriceAligned
+            ? 'This store plan is not yet aligned with Edutu web pricing. Please try again after the store catalogue is updated.'
+            : iapBlockedMessage,
         iapBuildConfigured
           ? [
               { text: t('common:actions.cancel'), style: 'cancel' },
@@ -403,34 +545,64 @@ export default function PaywallScreen() {
       );
       return;
     }
+    if (!userId) return;
+    storePurchaseInFlight.current = true;
     setPurchasing(true);
     try {
-      if (!userId) return;
-      purchaseConfirmationRef.current = await createPurchaseFulfillmentCheck(supabase, userId, selectedTier);
+      const baseline = autoApplyUpgrade ? await capturePurchaseFulfillmentBaseline(selectedTier, getPaymentToken) : null;
+      const check = baseline ? () => hasFulfilledPurchase(baseline, getPaymentToken)
+        : await createPurchaseFulfillmentCheck(supabase, userId, selectedTier, getPaymentToken);
+      if (activeUserRef.current !== userId || !await initRevenueCat(userId)) return;
+      if (activeUserRef.current !== userId) return;
+      purchaseConfirmationRef.current = { check };
       const result = await purchasePackage(selectedPackage);
+      if (activeUserRef.current !== userId) return;
       if (result.success) {
+        const entitlement = result.customerInfo?.entitlements.active[selectedTier];
+        if (entitlement && isPlaySandboxEntitlement(entitlement)) {
+          purchaseConfirmationRef.current = {
+            sandbox: true,
+            check: () => hasProcessedPlaySandboxSubscriptions([entitlement], getPaymentToken, selectedPackage.product.identifier),
+          };
+        } else if (autoApplyUpgrade && entitlement?.isSandbox) {
+          purchaseConfirmationRef.current = null;
+          Alert.alert('Store test purchase received', 'Live Auto Apply attempts require a confirmed live plan.');
+          return;
+        } else if (baseline) {
+          setAutoApplyPayment({ owner: userId, status: 'pending' });
+          await AsyncStorage.setItem(pendingAutoApplyKey(userId), JSON.stringify(baseline)).catch(() => undefined);
+        }
         // RevenueCat returning success only means StoreKit/Play accepted the
         // transaction. The webhook's entitlement is the completion signal.
-        await waitForProFulfillment(() => setShowCelebration(true));
+        await waitForProFulfillment(() => {
+          if (activeUserRef.current !== userId) return;
+          if (autoApplyUpgrade) finishAutoApplyPayment();
+          else setShowCelebration(true);
+        });
       } else if (result.error && result.error !== 'User cancelled') {
         Alert.alert(t('common:states.error'), result.error);
       }
     } catch (error: any) {
       Alert.alert(t('common:states.error'), error?.message || t('paywall.purchaseFailed'));
     } finally {
+      storePurchaseInFlight.current = false;
       setPurchasing(false);
     }
-  }, [selectedPackage, userId, selectedTier, waitForProFulfillment, handleRestore, retryIapOfferings, iapBlockedMessage, iapBuildConfigured, t]);
+  }, [selectedPackage, userId, selectedTier, getPaymentToken, waitForProFulfillment, handleRestore, retryIapOfferings, iapBlockedMessage, iapBuildConfigured, nativePriceAligned, catalog, t, autoApplyUpgrade, finishAutoApplyPayment]);
 
   // Season Pass purchase — native buys the RC product; web asks the authenticated
   // backend to create the Bachs checkout for its server-owned product key.
   const purchaseSeasonIap = useCallback(async () => {
-    if (!seasonPackage) return;
+    if (!seasonPackage || !userId || storePurchaseInFlight.current) return;
+    storePurchaseInFlight.current = true;
     setPurchasing(true);
     try {
-      if (!userId) return;
-      purchaseConfirmationRef.current = await createPurchaseFulfillmentCheck(supabase, userId, 'pro');
+      const check = await createPurchaseFulfillmentCheck(supabase, userId, 'pro', getPaymentToken);
+      if (activeUserRef.current !== userId || !await initRevenueCat(userId)) return;
+      if (activeUserRef.current !== userId) return;
+      purchaseConfirmationRef.current = { check };
       const result = await purchasePackage(seasonPackage);
+      if (activeUserRef.current !== userId) return;
       if (result.success) {
         await waitForProFulfillment(() => {
           Alert.alert(t('paywall.premiumActiveTitle'), t('paywall.premiumActiveMessage'));
@@ -442,41 +614,36 @@ export default function PaywallScreen() {
     } catch (error: any) {
       Alert.alert(t('common:states.error'), error?.message || t('paywall.purchaseFailed'));
     } finally {
+      storePurchaseInFlight.current = false;
       setPurchasing(false);
     }
-  }, [seasonPackage, userId, waitForProFulfillment, router, t]);
+  }, [seasonPackage, userId, waitForProFulfillment, router, t, getPaymentToken]);
 
-  const redirectSeasonCheckout = useCallback(async () => {
-    if (!userId) return;
-    setRedirecting(true);
+  const handleSeason = USE_NATIVE_IAP ? purchaseSeasonIap : () => redirectToWebCheckout(seasonCatalogProduct?.productKey);
+  const checkout = USE_NATIVE_IAP ? purchaseWithIap : () => redirectToWebCheckout(selectedCatalogProduct?.productKey);
+  const handleCheckout = async () => {
+    if (!autoApplyUpgrade) return checkout();
+    if (paymentStatus || allowanceCheck.current || storePurchaseInFlight.current || autoApplyLimit === undefined) return;
+    const controller = new AbortController();
+    allowanceCheck.current = controller;
+    setCheckingAllowance(true);
+    setAllowanceChanged(false);
     try {
-      const token = await getToken();
-      if (!token) throw new Error('missing session');
-      const idempotencyKey = checkoutIdempotencyKeyRef.current ?? createCheckoutIdempotencyKey();
-      checkoutIdempotencyKeyRef.current = idempotencyKey;
-      purchaseConfirmationRef.current = await createPurchaseFulfillmentCheck(supabase, userId, 'pro');
-      const checkout = await requestBachsCheckout({
-        accessToken: token,
-        productKey: webProductKeyForPlan('season'),
-        idempotencyKey,
-      });
-      await openExternal(checkout.checkoutUrl);
-    } catch {
-      Alert.alert(t('common:states.error'), t('paywall.checkoutFailed'));
+      const latest = await refreshAllowance(controller.signal);
+      if (controller.signal.aborted) return;
+      if (autoApplyUpgradeOptions(latest).some(
+        option => option.tier === selectedTier && option.monthlyLimit === autoApplyLimit,
+      )) await checkout();
+      else if (latest) setAllowanceChanged(true);
     } finally {
-      setTimeout(() => setRedirecting(false), 800);
+      allowanceCheck.current = null;
+      setCheckingAllowance(false);
     }
-  }, [userId, getToken, openExternal, t]);
-
-  const handleSeason = USE_NATIVE_IAP ? purchaseSeasonIap : redirectSeasonCheckout;
-
-  // On device ALWAYS go through native IAP (never the external web checkout —
-  // store policy). Only the web build uses an authenticated Bachs checkout.
-  const handleCheckout = USE_NATIVE_IAP ? purchaseWithIap : redirectToWebCheckout;
+  };
   // Whether a purchase can complete right now. Used to DIM the CTA and to show
   // the explanatory line — not to disable it: a greyed-out button with no way
   // forward is the dead end we're avoiding (purchaseWithIap handles the tap).
-  const canPurchase = USE_NATIVE_IAP ? Boolean(selectedPackage) : true;
+  const canPurchase = USE_NATIVE_IAP ? nativePriceAligned : Boolean(selectedCatalogProduct && catalog?.checkoutEnabled);
 
   const handleManage = useCallback(async () => {
     if (!userId) return;
@@ -488,30 +655,25 @@ export default function PaywallScreen() {
       return;
     }
     try {
-      const token = await getToken();
+      const token = await getPaymentToken();
       if (!token) throw new Error('missing session');
-      await openExternal(await requestBachsPortalSession({ accessToken: token }));
+      await openExternal(await requestBachsPortalSession({ accessToken: token, config: { enabled: Boolean(catalog?.checkoutEnabled), apiBaseUrl: getApiBaseUrl() } }));
     } catch {
       Alert.alert(t('common:states.error'), t('paywall.checkoutFailed'));
     }
-  }, [userId, getToken, openExternal, t]);
+  }, [userId, getPaymentToken, openExternal, t, catalog]);
 
-  // StoreKit/Play owns the charged amount on native. Use the product returned
-  // by RevenueCat whenever it is available; admin prices remain the fallback
-  // for web and unconfigured store products.
+  // Native displays the store price, including Google Play's local NGN price.
   const storeProductForPlan = (plan: BillingPlan) => iapPackageForPlan(plan)?.product;
   const displayPrice = (plan: BillingPlan) => {
-    const storePrice = storeProductForPlan(plan)?.price;
-    return typeof storePrice === 'number' && Number.isFinite(storePrice)
-      ? storePrice
-      : effectivePrice(pricing, plan, selectedTier, { applyPromo: false });
+    const product = USE_NATIVE_IAP ? storeProductForPlan(plan) : catalogProduct(catalog, selectedTier, plan);
+    return product ? ('amountMinor' in product ? productAmount(product) : product.price) : 0;
   };
-  const displayCurrency = (plan: BillingPlan) => storeProductForPlan(plan)?.currencyCode || pricing.currency;
-  const displayPriceText = (plan: BillingPlan) =>
-    storeProductForPlan(plan)?.priceString || formatMoney(displayPrice(plan), displayCurrency(plan));
-
-  const regularPriceOf = (plan: BillingPlan) =>
-    plan === 'weekly' ? pricing[selectedTier].weeklyPrice : plan === 'monthly' ? pricing[selectedTier].monthlyPrice : pricing[selectedTier].yearlyPrice;
+  const displayCurrency = (plan: BillingPlan) =>
+    (USE_NATIVE_IAP ? storeProductForPlan(plan)?.currencyCode : catalogProduct(catalog, selectedTier, plan)?.currency) || 'USD';
+  const displayPriceText = (plan: BillingPlan) => USE_NATIVE_IAP
+    ? storeProductForPlan(plan)?.priceString || '—'
+    : catalogPriceText(catalogProduct(catalog, selectedTier, plan));
 
   const planLabel = (plan: BillingPlan) =>
     plan === 'weekly' ? t('paywall.weekly') : plan === 'monthly' ? t('paywall.monthly') : t('paywall.yearly');
@@ -527,16 +689,14 @@ export default function PaywallScreen() {
   const copy = (override: string, fallback: string) => override || fallback;
   const accent = paywall.accentColor || ACCENT;
 
-  // Admin bullets win; otherwise three concrete unlocks from the translations.
-  const benefits = (
-    paywall.features.length
-      ? paywall.features
-      : [
-          t('paywall.features.unlimitedAi'),
-          t('paywall.features.aiTailoring'),
-          t('paywall.features.priorityTools'),
-        ]
-  ).slice(0, 3);
+  // Common paid tools, without the legacy single-tier promise of unlimited use.
+  const benefits = autoApplyUpgrade && autoApplyLimit !== undefined ? [
+    `${autoApplyLimit} Auto Apply attempts per month`,
+  ] : [
+    t('paywall.features.premiumTemplates'),
+    t('paywall.features.aiTailoring'),
+    t('paywall.features.pdfExport'),
+  ];
 
   // Everything compared on one axis: what the plan costs per week.
   const perWeekOf = (plan: BillingPlan) => {
@@ -563,37 +723,67 @@ export default function PaywallScreen() {
     return pct >= 5 ? t('paywall.savePct', { pct }) : '';
   };
 
-  const bestValuePlan = displayedPlans.reduce((best, plan) =>
-    perWeekOf(plan) < perWeekOf(best) ? plan : best,
+  const bestValuePlan = displayedPlans.filter(plan => displayPrice(plan) > 0).reduce<BillingPlan | null>((best, plan) =>
+    !best || perWeekOf(plan) < perWeekOf(best) ? plan : best, null,
   );
 
-  const promoOffPct = (plan: BillingPlan) => {
-    const regular = regularPriceOf(plan);
-    const price = displayPrice(plan);
-    if (!hasPromoDiscount(pricing, plan, selectedTier, { applyPromo: false }) || regular <= 0) return 0;
-    return Math.max(0, Math.round((1 - price / regular) * 100));
-  };
 
-  // Lite has premium access but can still upgrade to Pro or Scholar. Full Pro
-  // and Scholar users should see their active state instead of another plan
+  // Lite and Pro members can still compare and upgrade to higher tiers.
+  // Scholar users should see their active state instead of another plan
   // purchase surface.
   // planTier is canonical. isPro is a backwards-compatible fallback for
   // older/mocked status providers that have not supplied planTier yet.
-  const canUpgrade = planTier == null
+  const canUpgrade = autoApplyUpgrade ? displayedTiers.length > 0 : planTier == null
     ? !isPro
-    : planTier === 'none' || planTier === 'lite';
+    : planTier === 'none' || planTier === 'lite' || planTier === 'pro';
 
-  if (proLoading) {
+  if (proLoading || (autoApplyUpgrade && !!userId &&
+      (allowance === undefined || (USE_NATIVE_IAP && purchaseRecoveryOwner !== userId)))) {
     return (
       <View style={[styles.container, { backgroundColor: CANVAS }]}>
         <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-          <ScreenHeader title={t('paywall.title')} showBack />
+          <ScreenHeader flat title={t('paywall.title')} showBack />
           <View style={styles.centered}>
             <BrandedLoader label={t('paywall.loading')} />
           </View>
         </SafeAreaView>
       </View>
     );
+  }
+  if (autoApplyUpgrade && (paymentStatus || !canUpgrade)) {
+    const remaining = allowance ? Math.max(0, allowance.monthlyLimit - allowance.used) : 0;
+    return <View style={[styles.container, { backgroundColor: CANVAS }]}>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+        <ScreenHeader flat title="Auto Apply plans" showBack />
+        <View style={[styles.centered, { paddingHorizontal: 20, gap: 16 }]}>
+          <Text accessibilityLiveRegion="polite" style={{ color: visualTokens.commerce.text, textAlign: 'center' }}>
+            {paymentStatus === 'pending' ? 'The store accepted your purchase. Edutu is waiting for payment confirmation.'
+              : !allowance ? 'Could not load your Auto Apply allowance.'
+              : remaining > 0 ? `You have ${remaining} Auto Apply ${remaining === 1 ? 'attempt' : 'attempts'} available this month.`
+                : paymentStatus === 'confirmed' ? 'Your plan is active. Your current Auto Apply allowance has no attempts available.'
+                  : 'There are no plans that add Auto Apply attempts for your account right now.'}
+          </Text>
+          {paymentStatus === 'pending' && <TouchableOpacity accessibilityRole="button" disabled={purchasing}
+            style={{ minHeight: 44, justifyContent: 'center' }}
+            onPress={() => retryProFulfillmentRef.current(finishAutoApplyPayment)}>
+            <Text style={{ color: ACCENT }}>{purchasing ? 'Checking payment…' : 'Check payment'}</Text>
+          </TouchableOpacity>}
+          {paymentStatus !== 'pending' && (!allowance || (paymentStatus === 'confirmed' && !remaining)) && Boolean(userId) &&
+            <TouchableOpacity accessibilityRole="button" style={{ minHeight: 44, justifyContent: 'center' }} onPress={() => {
+              setAllowanceState(null);
+              void refreshAllowance();
+            }}>
+              <Text style={{ color: ACCENT }}>{allowance ? 'Refresh allowance' : 'Try again'}</Text>
+            </TouchableOpacity>}
+          <TouchableOpacity accessibilityRole="button" onPress={() => {
+            if (router.canGoBack()) router.back();
+            else router.replace('/my-plan');
+          }}>
+            <Text style={{ color: ACCENT }}>Back to Auto Apply</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    </View>;
   }
 
   // Full-screen tilted mosaic of real opportunity posters behind everything
@@ -638,22 +828,13 @@ export default function PaywallScreen() {
       {/* Scrim: darker band up top so the headline stays legible over the
           posters, clearer in the middle so the imagery shows, solid canvas by
           ~60% down where the copy, plans and CTA now live. */}
-      <LinearGradient
-        colors={['rgba(10,10,15,0.42)', 'rgba(10,10,15,0.18)', 'rgba(10,10,15,0.92)', CANVAS]}
-        locations={[0, 0.3, 0.48, 0.6]}
-        style={StyleSheet.absoluteFill}
-      />
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: CANVAS, opacity: 0.86 }]} />
     </View>
   );
 
   return (
     <View style={[styles.container, { backgroundColor: CANVAS }]}>
-      {collage || (
-        <LinearGradient
-          colors={[CANVAS, '#0B1B3F', CANVAS]}
-          style={StyleSheet.absoluteFill}
-        />
-      )}
+      {collage}
 
       {/* Fixed one-screen layout — no scrolling. The stack is bottom-anchored:
           leftover space can only ever land ABOVE the copy (where the collage
@@ -673,24 +854,21 @@ export default function PaywallScreen() {
         <View style={styles.topGroup}>
           <View style={styles.brandRow}>
             <Text style={styles.brandText}>edutu</Text>
-            <View style={styles.proPill}>
-              <Text style={styles.proPillText}>{t('paywall.proBadge')}</Text>
-            </View>
           </View>
 
           {/* Two-tone headline over the collage. Sized off the viewport so long
               admin copy stays on two lines instead of stealing vertical space. */}
           <View style={styles.headline}>
             <Text style={[styles.headlineLine, headlineType, { color: accent }]} numberOfLines={2}>
-              {planTier === 'pro' || planTier === 'scholar'
+              {autoApplyUpgrade ? 'Get more Auto Apply attempts' : planTier === 'pro' || planTier === 'scholar'
                 ? t('paywall.premiumIsActive')
                 : planTier === 'lite'
                   ? 'You are on Lite — upgrade to Pro for 10× more daily usage.'
                   : copy(paywall.heroLine1, t('paywall.heroLine1'))}
             </Text>
-            {canUpgrade && (
-              <Text style={[styles.headlineLine, headlineType, { color: '#FFFFFF' }]} numberOfLines={2}>
-                {copy(paywall.heroLine2, t('paywall.heroLine2'))}
+            {canUpgrade && !autoApplyUpgrade && (
+              <Text style={[styles.headlineLine, headlineType, { color: visualTokens.commerce.text }]} numberOfLines={2}>
+                {selectedTier === 'pro' ? copy(paywall.heroLine2, t('paywall.heroLine2')) : t('paywall.tierHeadline', { defaultValue: 'Go {{tier}} with Edutu', tier: selectedTier === 'lite' ? 'Lite' : 'Scholar' })}
               </Text>
             )}
           </View>
@@ -706,9 +884,7 @@ export default function PaywallScreen() {
               <View style={styles.benefits}>
                 {benefits.map((benefit) => (
                   <View key={benefit} style={styles.benefitRow}>
-                    <View style={[styles.benefitTick, { backgroundColor: `${accent}2E` }]}>
-                      <Check size={11} color={accent} strokeWidth={3.2} />
-                    </View>
+                    <Check size={11} color={accent} strokeWidth={3.2} />
                     {/* Two lines: the translated feature strings run long in
                         several locales and truncation reads as a bug. */}
                     <Text style={styles.benefitText} numberOfLines={2}>
@@ -725,44 +901,60 @@ export default function PaywallScreen() {
         <View style={styles.bottomGroup}>
         {canUpgrade ? (
           <>
+            {autoApplyUpgrade && allowanceChanged && <Text accessibilityRole="alert" style={{ color: TEXT_DIM }}>
+              Your Auto Apply options changed. Review the updated plans before continuing.
+            </Text>}
+            {!canPurchase && !catalogLoading && !iapLoading && (
+              <Text accessibilityRole="alert" style={{ color: TEXT_DIM, textAlign: 'center', marginBottom: 10 }}>
+                {!catalog ? 'Plans are temporarily unavailable.'
+                  : USE_NATIVE_IAP ? 'This store plan is not available at the web price yet.' : 'Checkout is temporarily unavailable.'}
+              </Text>
+            )}
+            {catalogError && (
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={t('paywall.retryPlans', { defaultValue: 'Retry loading plans' })}
+                onPress={USE_NATIVE_IAP ? retryIapOfferings : retryCatalog}
+              >
+                <Text style={{ color: TEXT_DIM, textAlign: 'center', marginBottom: 10 }}>
+                  {t('common:actions.tryAgain')}
+                </Text>
+              </TouchableOpacity>
+            )}
             <View style={styles.tierToggle}>
-              {(['lite', 'pro', 'scholar'] as const).map((tier) => (
+              {displayedTiers.map((tier) => (
                 <TouchableOpacity
                   key={tier}
-                  onPress={() => {
-                    setSelectedTier(tier);
-                    checkoutIdempotencyKeyRef.current = null;
-                  }}
+                  disabled={checkingAllowance}
+                  onPress={() => setSelectedTier(tier)}
                   style={[styles.tierOption, selectedTier === tier && { backgroundColor: accent }]}
                   accessibilityRole="button"
                   accessibilityState={{ selected: selectedTier === tier }}
                 >
                   <Text style={[styles.tierOptionText, selectedTier === tier && { color: CANVAS }]}>
-                    {tier === 'lite' ? 'Lite' : tier === 'pro' ? 'Pro · 10× usage' : 'Scholar · max'}
+                    {tier === 'lite' ? 'Lite' : tier === 'pro' ? 'Pro' : 'Scholar'}
                   </Text>
                 </TouchableOpacity>
               ))}
             </View>
-            {/* Plan cards — badge slot / name / per-week rate / total + cadence */}
+            {/* Plan name, rate, total and billing cadence */}
             <View style={styles.planRow}>
               {displayedPlans.map((plan) => {
                 const active = selectedPlan === plan;
-                    const discounted = hasPromoDiscount(pricing, plan, selectedTier, { applyPromo: false });
-                const offPct = promoOffPct(plan);
                 const badge = planBadge(plan);
                 return (
                   <TouchableOpacity
                     key={plan}
+                    disabled={checkingAllowance}
                     onPress={() => {
                       userPickedPlanRef.current = true;
-                      checkoutIdempotencyKeyRef.current = null;
                       setSelectedPlan(plan);
                     }}
                     activeOpacity={0.85}
                     style={[
                       styles.planCard,
                       active && styles.planCardActive,
-                      active && { shadowColor: accent },
+
                       // The cheapest-per-week card keeps a faint accent edge
                       // even unselected, so the recommendation survives the
                       // user tapping something else.
@@ -772,33 +964,15 @@ export default function PaywallScreen() {
                     accessibilityState={{ selected: active }}
                     accessibilityLabel={planLabel(plan)}
                   >
-                    {discounted && offPct > 0 && (
-                      <View style={styles.offBurst}>
-                        <Text style={styles.offBurstText}>{t('paywall.promoOff', { pct: offPct })}</Text>
-                      </View>
-                    )}
-                    {active && (
-                      <View style={[styles.planCheckBadge, { backgroundColor: accent }]}>
-                        <Check size={11} color={CANVAS} strokeWidth={3.4} />
-                      </View>
-                    )}
-                    {/* Badge slot is always reserved so the three cards keep a
-                        common baseline even when only one of them earns a chip. */}
+                    {/* Reserve space for factual savings so prices stay aligned. */}
                     <View style={styles.planBadgeSlot}>
                       {Boolean(badge) && (
-                        <View
-                          style={[
-                            styles.planBadgeChip,
-                            active ? { backgroundColor: accent } : { backgroundColor: 'rgba(255,255,255,0.10)' },
-                          ]}
-                        >
-                          <Text
-                            style={[styles.planBadgeText, { color: active ? CANVAS : 'rgba(255,255,255,0.88)' }]}
+                        <Text
+                            style={[styles.planBadgeText, { color: active ? accent : TEXT_DIM }]}
                             numberOfLines={1}
                           >
                             {badge}
                           </Text>
-                        </View>
                       )}
                     </View>
                     <Text style={styles.planName} numberOfLines={1} adjustsFontSizeToFit>
@@ -808,23 +982,15 @@ export default function PaywallScreen() {
                         the amount actually charged sits right under it. Both are
                         legible — the total is no longer the loudest thing here. */}
                     <Text style={[styles.planRate, active && { color: accent }]} numberOfLines={1} adjustsFontSizeToFit>
-                      {t('paywall.perWeek', {
-                        price: formatMoney(Math.round(perWeekOf(plan) * 100) / 100, displayCurrency(plan)),
-                      })}
+                      {displayPriceText(plan) === '—' ? '—' : t('paywall.perWeek', { price: formatMoney(Math.round(perWeekOf(plan) * 100) / 100, displayCurrency(plan)) })}
                     </Text>
                     <View style={styles.planDivider} />
                     <Text style={styles.planTotal} numberOfLines={1} adjustsFontSizeToFit>
                       {displayPriceText(plan)}
                     </Text>
-                    {discounted ? (
-                      <Text style={styles.planStrike} numberOfLines={1}>
-                        {formatMoney(regularPriceOf(plan), pricing.currency)}
-                      </Text>
-                    ) : (
-                      <Text style={styles.planCadence} numberOfLines={1}>
-                        {cadenceLabel(plan)}
-                      </Text>
-                    )}
+                    <Text style={styles.planCadence} numberOfLines={1}>
+                      {cadenceLabel(plan)}
+                    </Text>
                   </TouchableOpacity>
                 );
               })}
@@ -836,25 +1002,24 @@ export default function PaywallScreen() {
               // Only ever disabled while something is genuinely in flight. When
               // store products are missing the button stays live and its tap
               // opens the retry/restore dialog.
-              disabled={redirecting || purchasing || (USE_NATIVE_IAP && iapLoading)}
+              disabled={checkingAllowance || redirecting || purchasing || catalogLoading || (!USE_NATIVE_IAP && !canPurchase) || (USE_NATIVE_IAP && iapLoading)}
               onPress={handleCheckout}
               style={[
                 styles.ctaButton,
                 USE_NATIVE_IAP && !iapLoading && !canPurchase && styles.ctaButtonDisabled,
               ]}
             >
-              {(redirecting || purchasing || (USE_NATIVE_IAP && iapLoading)) ? (
+              {(checkingAllowance || redirecting || purchasing || catalogLoading || (USE_NATIVE_IAP && iapLoading)) ? (
                 <ActivityIndicator color={CANVAS} />
               ) : (
                 <Text style={styles.ctaText} numberOfLines={1} adjustsFontSizeToFit>
-                  {copy(
-                    paywall.ctaLabel,
-                    t('paywall.startPlan', {
+                  {autoApplyUpgrade && !canPurchase
+                    ? USE_NATIVE_IAP ? 'Check store availability' : 'Checkout unavailable'
+                    : t('paywall.startPlan', {
                       defaultValue: 'Start {{plan}} — {{price}}',
-                      plan: planLabel(selectedPlan),
+                      plan: `${selectedTier[0].toUpperCase()}${selectedTier.slice(1)} ${planLabel(selectedPlan)}`,
                       price: displayPriceText(selectedPlan),
-                    }),
-                  )}
+                    })}
                 </Text>
               )}
             </TouchableOpacity>
@@ -894,7 +1059,7 @@ export default function PaywallScreen() {
               {[
                 t('paywall.trustCancel', { defaultValue: 'Cancel anytime' }),
                 t('paywall.trustSecure', { defaultValue: 'Secure payment' }),
-                t('paywall.trustInstant', { defaultValue: 'Instant access' }),
+                ...(!autoApplyUpgrade ? [t('paywall.trustInstant', { defaultValue: 'Instant access' })] : []),
               ].map((item, index) => (
                 <React.Fragment key={item}>
                   {index > 0 && <View style={styles.trustDot} />}
@@ -963,7 +1128,7 @@ export default function PaywallScreen() {
         ) : (
           <>
             <TouchableOpacity activeOpacity={0.9} onPress={handleManage} style={styles.manageButton}>
-              <Settings2 size={18} color="#FFFFFF" />
+              <Settings2 size={18} color={visualTokens.commerce.text} />
               <Text style={styles.manageText}>{t('paywall.manageSubscription')}</Text>
             </TouchableOpacity>
             <TouchableOpacity activeOpacity={0.85} onPress={() => router.back()} style={styles.textButton}>
@@ -974,15 +1139,6 @@ export default function PaywallScreen() {
         </View>
       </View>
 
-      {/* Legibility scrim for the overlay controls — they sit directly on the
-          poster mosaic, which is bright and unpredictable (white logos, paper
-          scans). Cheap, and it doubles as a lens hood for the status bar. */}
-      <LinearGradient
-        colors={['rgba(0,0,0,0.50)', 'rgba(0,0,0,0.14)', 'transparent']}
-        locations={[0, 0.6, 1]}
-        pointerEvents="none"
-        style={[styles.topScrim, { height: insets.top + 46 }]}
-      />
 
       {/* Overlay controls pinned to the very top of the page. Rendered as a
           sibling of pageContent (not a child): RN offsets absolutely-positioned
@@ -999,7 +1155,7 @@ export default function PaywallScreen() {
         >
           <X size={19} color="rgba(255,255,255,0.85)" />
         </TouchableOpacity>
-        {USE_NATIVE_IAP && canUpgrade && iapBuildConfigured ? (
+        {USE_NATIVE_IAP && userId && canUpgrade && iapBuildConfigured ? (
           <TouchableOpacity
             onPress={handleRestore}
             disabled={restoring}
@@ -1065,7 +1221,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: 'rgba(139,157,255,0.9)',
   },
-  devPreviewLabel: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  devPreviewLabel: { color: visualTokens.commerce.text, fontSize: 12, fontWeight: '500' },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   pageContent: { flex: 1, justifyContent: 'flex-end' },
 
@@ -1092,7 +1248,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     zIndex: 5,
   },
-  topScrim: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 4 },
   // Both controls share one glass treatment so the row reads as a pair of
   // chrome affordances rather than a button and some loose white text.
   closeButton: {
@@ -1118,7 +1273,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'rgba(255,255,255,0.16)',
   },
-  restoreText: { color: 'rgba(255,255,255,0.72)', fontSize: 12.5, fontWeight: '600' },
+  restoreText: { color: 'rgba(255,255,255,0.72)', fontSize: 12.5, fontWeight: '500' },
 
   // ── Layout groups ──
   // Nothing here flexes: the stack is bottom-anchored (pageContent uses
@@ -1135,18 +1290,10 @@ const styles = StyleSheet.create({
     gap: 8,
     marginBottom: 8,
   },
-  brandText: { color: '#FFFFFF', fontSize: 20, fontWeight: '800', letterSpacing: -0.5 },
-  proPill: {
-    borderWidth: 1.3,
-    borderColor: 'rgba(255,255,255,0.75)',
-    borderRadius: 6,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-  },
-  proPillText: { color: '#FFFFFF', fontSize: 10.5, fontWeight: '800', letterSpacing: 1.5 },
+  brandText: { color: visualTokens.commerce.text, fontSize: 20, fontWeight: '500', letterSpacing: -0.5 },
   headline: { alignItems: 'center', marginBottom: 8 },
   headlineLine: {
-    fontWeight: '800',
+    fontWeight: '500',
     letterSpacing: -0.6,
     textAlign: 'center',
     // Sits directly over the poster collage — keep it legible on busy tiles.
@@ -1171,17 +1318,10 @@ const styles = StyleSheet.create({
   // common edge for the eye to run down.
   benefits: { alignSelf: 'center', gap: 8, paddingHorizontal: 4 },
   benefitRow: { flexDirection: 'row', alignItems: 'center', gap: 9 },
-  benefitTick: {
-    width: 19,
-    height: 19,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   benefitText: {
     color: 'rgba(255,255,255,0.90)',
     fontSize: 13.5,
-    fontWeight: '600',
+    fontWeight: '500',
     flexShrink: 1,
   },
 
@@ -1189,19 +1329,22 @@ const styles = StyleSheet.create({
   tierToggle: {
     flexDirection: 'row',
     alignSelf: 'center',
-    borderRadius: 999,
+    width: '100%',
+    maxWidth: 342,
+    borderRadius: 12,
     padding: 3,
     marginBottom: 12,
     backgroundColor: 'rgba(255,255,255,0.10)',
   },
   tierOption: {
-    minWidth: 112,
-    paddingHorizontal: 12,
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: 4,
     paddingVertical: 8,
-    borderRadius: 999,
+    borderRadius: 8,
     alignItems: 'center',
   },
-  tierOptionText: { color: 'rgba(255,255,255,0.78)', fontSize: 12, fontWeight: '800' },
+  tierOptionText: { color: 'rgba(255,255,255,0.78)', fontSize: 12, fontWeight: '500' },
   planRow: { flexDirection: 'row', gap: 9, marginBottom: 14, alignItems: 'flex-end' },
   planCard: {
     flex: 1,
@@ -1217,36 +1360,13 @@ const styles = StyleSheet.create({
     borderWidth: 2.5,
     paddingTop: 14,
     paddingBottom: 14,
-    shadowColor: ACCENT,
-    shadowOpacity: 0.45,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 0 },
-    elevation: 8,
-  },
-  planCheckBadge: {
-    position: 'absolute',
-    top: -9,
-    right: -7,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: ACCENT,
-    zIndex: 3,
   },
   planBadgeSlot: { height: 21, justifyContent: 'center', marginBottom: 6, maxWidth: '100%' },
-  planBadgeChip: {
-    borderRadius: 999,
-    paddingHorizontal: 7,
-    paddingVertical: 3.5,
-    maxWidth: '100%',
-  },
   // Tight tracking so "SAVE 42%" fits a third of the row without the ellipsis
   // the previous scale forced.
-  planBadgeText: { fontSize: 9, fontWeight: '800', letterSpacing: 0.3, textTransform: 'uppercase' },
-  planName: { color: 'rgba(255,255,255,0.72)', fontSize: 13, fontWeight: '700', marginBottom: 5 },
-  planRate: { color: '#FFFFFF', fontSize: 17, fontWeight: '800', letterSpacing: -0.3 },
+  planBadgeText: { fontSize: 9, fontWeight: '500', letterSpacing: 0.3, },
+  planName: { color: 'rgba(255,255,255,0.72)', fontSize: 13, fontWeight: '500', marginBottom: 5 },
+  planRate: { color: visualTokens.commerce.text, fontSize: 17, fontWeight: '500', letterSpacing: -0.3 },
   planDivider: {
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: 'rgba(255,255,255,0.14)',
@@ -1254,38 +1374,19 @@ const styles = StyleSheet.create({
     marginTop: 8,
     marginBottom: 7,
   },
-  planTotal: { color: 'rgba(255,255,255,0.94)', fontSize: 13.5, fontWeight: '700' },
-  planCadence: { color: TEXT_DIM, fontSize: 10.5, fontWeight: '600', marginTop: 2 },
-  planStrike: {
-    color: TEXT_DIM,
-    fontSize: 11,
-    fontWeight: '600',
-    textDecorationLine: 'line-through',
-    marginTop: 2,
-  },
-  offBurst: {
-    position: 'absolute',
-    top: -12,
-    right: -9,
-    backgroundColor: '#FF6600',
-    borderRadius: 999,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    transform: [{ rotate: '9deg' }],
-    zIndex: 4,
-  },
-  offBurstText: { color: '#FFFFFF', fontSize: 10, fontWeight: '800' },
+  planTotal: { color: 'rgba(255,255,255,0.94)', fontSize: 13.5, fontWeight: '500' },
+  planCadence: { color: TEXT_DIM, fontSize: 10.5, fontWeight: '500', marginTop: 2 },
   // ── CTA + legal ──
   ctaButton: {
     minHeight: 54,
     borderRadius: 16,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: visualTokens.commerce.text,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 18,
   },
   ctaButtonDisabled: { opacity: 0.5 },
-  ctaText: { color: CANVAS, fontSize: 16, fontWeight: '800', letterSpacing: 0.3 },
+  ctaText: { color: CANVAS, fontSize: 16, fontWeight: '500', letterSpacing: 0.3 },
   seasonButton: {
     marginTop: 10,
     minHeight: 54,
@@ -1299,9 +1400,9 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   seasonTextWrap: { flex: 1, paddingRight: 12 },
-  seasonTitle: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
-  seasonSub: { color: TEXT_DIM, fontSize: 12, fontWeight: '600', marginTop: 2 },
-  seasonPrice: { fontSize: 15, fontWeight: '800' },
+  seasonTitle: { color: visualTokens.commerce.text, fontSize: 15, fontWeight: '500' },
+  seasonSub: { color: TEXT_DIM, fontSize: 12, fontWeight: '500', marginTop: 2 },
+  seasonPrice: { fontSize: 15, fontWeight: '500' },
   secureNote: {
     color: TEXT_DIM,
     fontSize: 11,
@@ -1315,7 +1416,7 @@ const styles = StyleSheet.create({
   retryLink: {
     color: 'rgba(255,255,255,0.86)',
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '500',
     textAlign: 'center',
     textDecorationLine: 'underline',
     marginTop: 3,
@@ -1327,7 +1428,7 @@ const styles = StyleSheet.create({
     gap: 8,
     marginTop: 10,
   },
-  trustText: { color: 'rgba(255,255,255,0.62)', fontSize: 11.5, fontWeight: '600' },
+  trustText: { color: 'rgba(255,255,255,0.62)', fontSize: 11.5, fontWeight: '500' },
   trustDot: {
     width: 3,
     height: 3,
@@ -1345,7 +1446,7 @@ const styles = StyleSheet.create({
   legalText: {
     color: 'rgba(255,255,255,0.42)',
     fontSize: 11.5,
-    fontWeight: '600',
+    fontWeight: '500',
   },
 
   // ── Pro-active state ──
@@ -1360,7 +1461,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 10,
   },
-  manageText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
+  manageText: { color: visualTokens.commerce.text, fontSize: 15, fontWeight: '500' },
   textButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
-  textButtonLabel: { color: TEXT_DIM, fontSize: 15, fontWeight: '600' },
+  textButtonLabel: { color: TEXT_DIM, fontSize: 15, fontWeight: '500' },
 });

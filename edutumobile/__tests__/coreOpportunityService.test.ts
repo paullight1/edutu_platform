@@ -57,11 +57,16 @@ describe('core opportunity service contract', () => {
         id: 'opp-cache',
         title: 'Cached Scholarship',
         organization: 'Edutu',
+        eligibilityStatus: 'unknown',
       },
     ]);
   });
 
-  it('searches the complete catalogue through the public hybrid search endpoint', async () => {
+  it.each([
+    [undefined, ''],
+    ['lexical', '&mode=lexical'],
+    ['hybrid', '&mode=hybrid'],
+  ] as const)('searches the complete catalogue with mode %s', async (mode, modeParam) => {
     const { searchOpportunities } = loadService();
     mockFetch.mockResolvedValueOnce({
       ok: true,
@@ -76,15 +81,34 @@ describe('core opportunity service contract', () => {
       ],
     } as Response);
 
-    const result = await searchOpportunities('women tech');
+    const result = await searchOpportunities('women tech', { mode });
 
     expect(mockFetch).toHaveBeenCalledWith(
-      'https://api.example.test/opportunities/search?q=women+tech&limit=60&offset=0',
+      `https://api.example.test/opportunities/search?q=women+tech&limit=60&offset=0${modeParam}`,
       expect.objectContaining({ method: 'GET' }),
     );
     expect(result).toEqual([
       expect.objectContaining({ id: 'opp-search', title: 'Women in Tech Fellowship' }),
     ]);
+  });
+
+  it('stops a stalled catalog request so the screen can keep using local results', async () => {
+    jest.useFakeTimers();
+    try {
+      mockFetch.mockImplementation((_url, { signal }) => new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new Error('Request aborted')));
+      }));
+      const { searchOpportunities } = loadService();
+      let failure: unknown;
+      const result = searchOpportunities('women tech', { mode: 'lexical' })
+        .catch((error) => { failure = error; });
+
+      await jest.advanceTimersByTimeAsync(6_000);
+      expect(failure).toEqual(new Error('Request aborted'));
+      await result;
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('fetches authenticated recommendations, normalizes them, and persists the cache', async () => {
@@ -147,8 +171,81 @@ describe('core opportunity service contract', () => {
       ]),
     );
 
-    expect(onSyncSnapshot).toHaveBeenCalledWith(result);
+    // Unknown personalized rows never reach widgets or background surfaces.
+    expect(onSyncSnapshot).toHaveBeenCalledWith([]);
     await expect(getCachedOpportunitiesSnapshot('user-1')).resolves.toEqual(result);
+  });
+
+  it('requires the profile-checked eligibility contract for personalized surfaces', async () => {
+    const { fetchOpportunities, isVerifiedOpportunity } = loadService();
+    const supabase = { from: jest.fn() };
+
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        eligibility_policy: 'profile_checked_v1',
+        opportunities: [
+          { id: 'opp-match', title: 'Matched', eligibility_status: 'matched' },
+          { id: 'opp-unknown', title: 'Needs review' },
+          { id: 'opp-ineligible', title: 'Wrong profile', eligibility_status: 'ineligible' },
+        ],
+      }),
+    } as Response);
+
+    const result = await fetchOpportunities({
+      supabase: supabase as never,
+      userId: 'user-1',
+      getAuthToken: async () => 'token-123',
+    });
+
+    expect(result.map((row) => row.eligibilityStatus)).toEqual(['matched', 'unknown', 'ineligible']);
+    expect(result.every((row) => row.eligibilityPolicy === 'profile_checked_v1')).toBe(true);
+    expect(result.filter(isVerifiedOpportunity).map((row) => row.id)).toEqual(['opp-match']);
+  });
+
+  it('rejects a matched row when the response policy marker is missing', async () => {
+    const { fetchOpportunities, isVerifiedOpportunity } = loadService();
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        opportunities: [{ id: 'opp-unmarked', title: 'Unmarked match', eligibility_status: 'matched' }],
+      }),
+    } as Response);
+
+    const result = await fetchOpportunities({
+      supabase: { from: jest.fn() } as never,
+      userId: 'user-1',
+      getAuthToken: async () => 'token-123',
+    });
+
+    expect(result[0]).toEqual(expect.objectContaining({
+      eligibilityStatus: 'matched',
+      eligibilityPolicy: undefined,
+    }));
+    expect(isVerifiedOpportunity(result[0])).toBe(false);
+  });
+
+  it('clears a signed-in cache when the server authoritatively returns no matches', async () => {
+    await mockAsyncStorage.setItem(
+      'edutu_opportunities_cache:user-1',
+      JSON.stringify([{ id: 'opp-stale', title: 'Old match', match: 88 }]),
+    );
+    const { fetchOpportunities, getCachedOpportunitiesSnapshot } = loadService();
+    const supabase = { from: jest.fn() };
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ eligibility_policy: 'profile_checked_v1', opportunities: [] }),
+    } as Response);
+
+    await expect(fetchOpportunities({
+      supabase: supabase as never,
+      userId: 'user-1',
+      getAuthToken: async () => 'token-123',
+      force: true,
+    })).resolves.toEqual([]);
+
+    await expect(getCachedOpportunitiesSnapshot('user-1')).resolves.toEqual([]);
+    expect(supabase.from).not.toHaveBeenCalled();
   });
 
   describe('feed loading performance', () => {
@@ -162,6 +259,42 @@ describe('core opportunity service contract', () => {
       json: async () => ({ opportunities: [{ id, title: id }] }),
     });
 
+    it('returns fresh results even while disk persistence is stalled', async () => {
+      const { fetchOpportunities, getMemoryOpportunitiesSnapshot, clearOpportunitiesCache } = loadService();
+      mockAsyncStorage.setItem.mockImplementationOnce(() => new Promise(() => {}));
+      mockFetch.mockResolvedValue(response('ready'));
+      const rows = await fetchOpportunities({
+        supabase: makeClient() as never, userId: 'user-1', getAuthToken: async () => 'token',
+      });
+      expect(rows[0].id).toBe('ready');
+      expect(getMemoryOpportunitiesSnapshot('user-1')).toEqual(rows);
+      expect(getMemoryOpportunitiesSnapshot('other-account')).toEqual([]);
+      expect(getMemoryOpportunitiesSnapshot()).toEqual([]);
+      clearOpportunitiesCache();
+      expect(getMemoryOpportunitiesSnapshot('user-1')).toEqual([]);
+    });
+
+    it('aborts a stalled recommendation request and preserves the signed-in cached ranking', async () => {
+      jest.useFakeTimers();
+      const warning = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        const { fetchOpportunities } = loadService();
+        mockStorage.set('edutu_opportunities_cache:user-1', JSON.stringify([{ id: 'cached-ranking', title: 'Cached' }]));
+        mockFetch.mockImplementation((_url, init) => new Promise((_resolve, reject) => {
+          init.signal.addEventListener('abort', () => reject(new Error('aborted')));
+        }));
+        const supabase = makeClient();
+        const pending = fetchOpportunities({ supabase: supabase as never, userId: 'user-1', getAuthToken: async () => 'token' });
+        await jest.advanceTimersByTimeAsync(18000);
+        expect((await pending)[0].id).toBe('cached-ranking');
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+        expect(supabase.from).not.toHaveBeenCalled();
+      } finally {
+        warning.mockRestore();
+        jest.useRealTimers();
+      }
+    });
+
     it('loads authenticated recommendations without waiting for profile reads', async () => {
       const { fetchOpportunities } = loadService();
       const supabase = makeClient();
@@ -171,6 +304,28 @@ describe('core opportunity service contract', () => {
       });
       expect(result[0].id).toBe('fast-feed');
       expect(supabase.from).not.toHaveBeenCalled();
+    });
+
+    it('ends the feed load when auth stalls and ignores the late token', async () => {
+      jest.useFakeTimers();
+      try {
+        const { fetchOpportunities } = loadService();
+        let finishToken!: (token: string) => void;
+        const token = new Promise<string>(resolve => { finishToken = resolve; });
+        const supabase = makeClient();
+        const pending = fetchOpportunities({
+          supabase: supabase as never, userId: 'user-1', getAuthToken: () => token,
+        });
+        const result = expect(pending).rejects.toThrow('taking too long');
+        await jest.advanceTimersByTimeAsync(20000);
+        await result;
+        finishToken('late-token');
+        await jest.advanceTimersByTimeAsync(0);
+        expect(mockFetch).not.toHaveBeenCalled();
+        expect(supabase.from).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it('shares simultaneous requests and reuses a recent feed across screens', async () => {
@@ -188,8 +343,8 @@ describe('core opportunity service contract', () => {
       expect(explore).toEqual(home);
       expect(reopened).toEqual(home);
       expect(mockFetch).toHaveBeenCalledTimes(1);
-      expect(syncHome).toHaveBeenCalledWith(home);
-      expect(syncExplore).toHaveBeenCalledWith(explore);
+      expect(syncHome).toHaveBeenCalledWith([]);
+      expect(syncExplore).toHaveBeenCalledWith([]);
     });
 
     it('refreshes on demand and after the short freshness window', async () => {
@@ -289,7 +444,7 @@ describe('core opportunity service contract', () => {
     const body = JSON.parse(mockFetch.mock.calls[0][1].body as string);
     expect(body).toEqual(
       expect.objectContaining({
-        limit: 1000,
+        limit: 40,
         minMatchScore: 0,
         excludeOpportunityIds: ['opp-dismissed-1', 'opp-dismissed-2'],
       }),
@@ -342,10 +497,10 @@ describe('core opportunity service contract', () => {
       from: jest.fn(() => ({
         select: () => ({
           eq: () => ({
-            order: async () => ({
+            order: () => ({ limit: async () => ({
               data: [{ id: 'opp-catalog', title: 'Catalog Row' }],
               error: null,
-            }),
+            }) }),
           }),
         }),
       })),
@@ -359,6 +514,47 @@ describe('core opportunity service contract', () => {
     const body = JSON.parse(mockFetch.mock.calls[0][1].body as string);
     expect(body.minMatchScore).toBe(0);
     expect(result.map((opportunity) => opportunity.id)).toEqual(['opp-catalog']);
+  });
+
+  it('keeps direct-catalog fallback rows unknown before personalized rendering', async () => {
+    const { fetchOpportunities, isVerifiedOpportunity } = loadService();
+    mockFetch.mockRejectedValue(new Error('API unavailable'));
+
+    const supabase = {
+      from: jest.fn((table: string) => {
+        if (table === 'profiles' || table === 'user_opportunity_preferences') {
+          return { select: () => ({ in: async () => ({ data: [], error: null }) }) };
+        }
+        return {
+          select: () => ({
+            eq: () => ({
+              order: () => ({
+                limit: async () => ({
+                  data: [
+                    { id: 'opp-too-young', title: 'Age gated', eligibility: { age_max: 18 } },
+                    { id: 'opp-unstructured', title: 'No structured rules', eligibility: {} },
+                  ],
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        };
+      }),
+    };
+
+    const result = await fetchOpportunities({
+      supabase: supabase as never,
+      userId: 'user-1',
+      profileOverride: { country: 'Nigeria', age: 24, degree: "Bachelor's" },
+      force: true,
+    });
+
+    expect(result.map((row) => [row.id, row.eligibilityStatus])).toEqual([
+      ['opp-too-young', 'unknown'],
+      ['opp-unstructured', 'unknown'],
+    ]);
+    expect(result.filter(isVerifiedOpportunity)).toEqual([]);
   });
 
   // Regression: a signed-in user whose token is momentarily unavailable (cold
@@ -424,6 +620,37 @@ describe('core opportunity service contract', () => {
     // No anonymous request at all — the cached feed is the stable answer.
     expect(mockFetch).not.toHaveBeenCalled();
     expect(result.map((o) => o.id)).toEqual(['opp-cached']);
+  });
+
+  it('never uses the unauthenticated recommendation query for a signed-in user', async () => {
+    const { fetchOpportunities } = loadService();
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ opportunities: [{ id: 'anonymous-match', title: 'Anonymous match' }] }),
+    } as Response);
+    const supabase = {
+      from: jest.fn((table: string) => {
+        if (table === 'profiles' || table === 'user_opportunity_preferences') {
+          return { select: () => ({ in: async () => ({ data: [], error: null }) }) };
+        }
+        return {
+          select: () => ({
+            eq: () => ({
+              order: () => ({ limit: async () => ({ data: [], error: null }) }),
+            }),
+          }),
+        };
+      }),
+    };
+
+    await fetchOpportunities({
+      supabase: supabase as never,
+      userId: 'user-1',
+      getAuthToken: async () => null,
+      force: true,
+    });
+
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 
   // Regression: the home rail used to filter `featured` out of the ranked
@@ -537,13 +764,13 @@ describe('core opportunity service contract', () => {
       from: jest.fn(() => ({
         select: () => ({
           eq: () => ({
-            order: async () => ({
+            order: () => ({ limit: async () => ({
               data: [
                 { id: 'opp-keep', title: 'Keep Me' },
                 { id: 'opp-dismissed', title: 'Drop Me' },
               ],
               error: null,
-            }),
+            }) }),
           }),
         }),
       })),

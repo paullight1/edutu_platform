@@ -349,29 +349,17 @@ export const PersonalizationProvider: React.FC<{
         if (!isActive) return;
         setBackendProfile(profile);
 
-        const backendInterests = normaliseStrings(profile.interests);
-        const backendSkills = normaliseStrings(profile.skills);
-
-        if (backendInterests.length || backendSkills.length) {
-          setPreferences((prev) => {
-            // Explicit local prefs win; backend fills the gaps.
-            const base = prev ?? emptyPreferences();
-            const interests = base.interests.length
-              ? base.interests
-              : Array.from(new Set([...backendInterests, ...backendSkills]));
-            const merged: PersonalizationPreferences = {
-              ...base,
-              interests,
-              preferredCategories: base.preferredCategories.length
-                ? base.preferredCategories
-                : deriveCategories(interests),
-              location:
-                base.location ||
-                (typeof profile.country === "string" ? profile.country : ""),
-            };
-            return merged;
-          });
-        }
+        setPreferences((previous) => {
+          const base = previous ?? emptyPreferences();
+          const interests = Array.isArray(profile.interests) ? normaliseStrings(profile.interests) : base.interests;
+          return {
+            ...base,
+            interests,
+            careerGoals: Array.isArray(profile.ambitions) ? normaliseStrings(profile.ambitions) : base.careerGoals,
+            preferredCategories: deriveCategories(interests),
+            location: typeof profile.country === "string" ? profile.country : "",
+          };
+        });
       } catch (error) {
         console.warn("Personalization: backend profile unavailable", error);
       } finally {
@@ -447,12 +435,31 @@ export const PersonalizationProvider: React.FC<{
       if (userId) {
         const serverMatch = getServerMatch(userId, opportunity.id);
         if (serverMatch) {
+          if (
+            serverMatch.eligibilityStatus !== "matched" ||
+            serverMatch.eligibilityPolicy !== "profile_checked_v1"
+          ) {
+            return {
+              score: 0,
+              reasons: [],
+              risks: serverMatch.risks.length ? serverMatch.risks : ["Eligibility has not been confirmed"],
+            };
+          }
           return {
             score: serverMatch.score,
             reasons: serverMatch.reasons,
             risks: serverMatch.risks,
           };
         }
+
+        // A signed-in learner's fit badge must come from the server policy.
+        // Until that score is hydrated, keep the opportunity discoverable but
+        // do not present a client heuristic as an eligibility-confirmed match.
+        return {
+          score: 0,
+          reasons: [],
+          risks: ["Eligibility has not been confirmed"],
+        };
       }
 
       const base: MatchResult = recommendationProfile
@@ -503,6 +510,15 @@ export const PersonalizationProvider: React.FC<{
     ): T[] => {
       const { seed = 1, tierSize = 15 } = options;
       const scored = opportunities
+        .filter((opportunity) => {
+          if (!userId) return true;
+          const serverMatch = getServerMatch(userId, opportunity.id);
+          return (
+            serverMatch?.eligibilityStatus === "matched" &&
+            serverMatch.score > 0 &&
+            serverMatch.eligibilityPolicy === "profile_checked_v1"
+          );
+        })
         .map((opportunity) => ({
           opportunity,
           score: scoreOpportunity(opportunity),
@@ -533,7 +549,7 @@ export const PersonalizationProvider: React.FC<{
       }
       return result;
     },
-    [scoreOpportunity],
+    [scoreOpportunity, userId],
   );
 
   const trackInteraction = useCallback(
@@ -607,30 +623,17 @@ export const PersonalizationProvider: React.FC<{
           update.preferredCategories ?? deriveCategories(interests),
         completedAt: new Date().toISOString(),
       };
+      const token = await getProductApiToken(getToken);
+      if (!token) throw new Error("Sign in to save recommendation preferences.");
+      const patch = {
+        ...(update.interests !== undefined ? { interests: next.interests } : {}),
+        ...(update.careerGoals !== undefined ? { ambitions: next.careerGoals } : {}),
+        ...(update.location !== undefined ? { country: next.location.trim() || null } : {}),
+      };
+      if (Object.keys(patch).length) await updateBackendProfile(token, patch);
       setPreferences(next);
       if (prefsKey) writeJson(prefsKey, next);
-
-      // Drop the cached recommendation run so the feed refetches with the new
-      // signals instead of serving the pre-personalization cached results for
-      // up to the cache TTL after the user finishes onboarding.
       clearRecommendationCache();
-
-      // Best-effort sync into the backend profile so the server-side
-      // recommender (and other devices) see the same signals.
-      try {
-        const token = await getProductApiToken(getToken);
-        if (token) {
-          await updateBackendProfile(token, {
-            interests: next.interests,
-            ...(next.location ? { country: next.location } : {}),
-          });
-        }
-      } catch (error) {
-        console.warn(
-          "Personalization: could not sync preferences to backend",
-          error,
-        );
-      }
     },
     [preferences, prefsKey, getToken],
   );

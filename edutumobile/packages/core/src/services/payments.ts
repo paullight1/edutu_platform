@@ -47,7 +47,9 @@ export const ENTITLEMENTS = {
   CREDITS: 'credits',
 } as const;
 
-// Product identifiers (configured in RevenueCat dashboard)
+// Logical subscription package identifiers in RevenueCat. Actual Apple/Play
+// product IDs are matched by lib/billingRouting against the backend store bindings.
+// Credit and season identifiers below remain one-off store product identifiers.
 export const PRODUCTS = {
   // Consumer subscriptions. Lite and Pro are separate store products.
   LITE_WEEKLY: 'lite_weekly',
@@ -214,6 +216,17 @@ export async function getOfferings(): Promise<PurchasesOffering | null> {
 export async function getAvailablePackages(): Promise<PurchasesPackage[]> {
   const offering = await getOfferings();
   return offering?.availablePackages || [];
+}
+
+/** Tiers may live in separate offerings; keep the targeted offering first. */
+export async function getPlanPackages(): Promise<PurchasesPackage[]> {
+  if (!canUseRevenueCat()) return [];
+  const offerings = await Purchases.getOfferings();
+  const packages = [offerings.current, ...Object.values(offerings.all ?? {})]
+    .flatMap(offering => offering?.availablePackages ?? []);
+  const unique = new Map<string, PurchasesPackage>();
+  for (const pkg of packages) if (!unique.has(pkg.product.identifier)) unique.set(pkg.product.identifier, pkg);
+  return Array.from(unique.values());
 }
 
 export async function getSubscriptionProducts(): Promise<PurchasesStoreProduct[]> {

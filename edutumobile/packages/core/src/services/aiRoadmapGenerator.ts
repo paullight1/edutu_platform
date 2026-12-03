@@ -1,7 +1,7 @@
 import { Opportunity } from '../types/opportunity';
 import { isAiBillingError, throwIfBillingResponse, type GetAuthToken } from './productApi';
 
-const API_URL = (process.env.EXPO_PUBLIC_API_URL || 'https://edutu-platform.onrender.com').replace(/\/$/, '');
+const API_URL = (process.env.EXPO_PUBLIC_API_URL || 'https://backend.edutu.org').replace(/\/$/, '');
 
 export interface RoadmapMilestone {
   id: string;

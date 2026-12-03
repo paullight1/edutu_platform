@@ -13,6 +13,7 @@ import { streamChatMessage } from '@edutu/core/src/services/chatStream';
 import { getConfig } from '../lib/config';
 import i18n from '../lib/i18n';
 import { setVoiceModeThread } from '../lib/voiceModeStore';
+import { VOICE_DAILY_LIMIT, VoiceDailyLimitError } from '../lib/voiceErrors';
 import { getVoiceSettings } from '../lib/voiceSettingsStore';
 import { speak as edutuSpeak, stopSpeaking } from '../lib/edutuSpeech';
 
@@ -32,7 +33,7 @@ export type VoiceSessionStatus =
   | 'speaking'
   | 'error';
 
-export type VoiceSessionError = 'permission' | 'limit' | 'network' | null;
+export type VoiceSessionError = 'permission' | 'limit' | 'voice-limit' | 'network' | null;
 
 export interface VoiceSessionController {
   status: VoiceSessionStatus;
@@ -334,6 +335,9 @@ export function useVoiceSession({ mode, userId, getAuthToken, greeting }: UseVoi
     if (!isCurrentTurn(turn)) throw abortError();
     if (!res.ok) {
       const body = await res.json().catch(() => null);
+      if (res.status === 429 && body?.error === VOICE_DAILY_LIMIT) {
+        throw new VoiceDailyLimitError();
+      }
       throw new Error(body?.error || 'Transcription failed');
     }
     const { transcript } = await res.json();
@@ -462,7 +466,7 @@ export function useVoiceSession({ mode, userId, getAuthToken, greeting }: UseVoi
       if (!isCurrentTurn(turn)) return;
       processingRef.current = false;
       const isLimit = err instanceof ChatRateLimitError || (err as any)?.name === 'ChatRateLimitError';
-      setErrorCode(isLimit ? 'limit' : 'network');
+      setErrorCode(err instanceof VoiceDailyLimitError ? 'voice-limit' : isLimit ? 'limit' : 'network');
       updateStatus('error');
       haptics.error();
     }

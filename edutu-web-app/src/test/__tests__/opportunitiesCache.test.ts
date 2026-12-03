@@ -70,6 +70,20 @@ describe("opportunities snapshot cache", () => {
     }));
   });
 
+  it("shares overlapping public catalog reads and reuses the normalized cache", async () => {
+    mockFetchSuccess();
+    const service = await importOpportunities();
+    const [first, second] = await Promise.all([
+      service.fetchOpportunities(),
+      service.fetchOpportunities({ force: true }),
+    ]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(second).toBe(first);
+    expect(service.getCachedOpportunitiesSync()).toBe(first);
+    await service.fetchOpportunities({ force: true });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it("persists fetched opportunities and serves them synchronously in a new session", async () => {
     mockFetchSuccess();
     const first = await importOpportunities();

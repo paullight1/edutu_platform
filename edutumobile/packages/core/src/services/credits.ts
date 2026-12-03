@@ -10,12 +10,14 @@
  * - Write a review: +2 credits (once per day)
  * - Streak bonus: +2 credits for every 7-day login streak
  *
- * All amounts, claim gates, and streak state are enforced server-side by
- * SECURITY DEFINER functions scoped to auth.uid() (migration 015). The
+ * All amounts, claim gates, and streak state are enforced by the authenticated
+ * backend wallet endpoints. The
  * client only requests a claim — it can never assert an amount.
  */
 
-import { SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { requestProductApi } from './productApi';
+type TokenGetter = () => Promise<string | null>;
 
 export const CREDIT_REWARDS = {
   PROFILE_COMPLETE: 5,
@@ -30,42 +32,21 @@ export const CREDIT_REWARDS = {
 export type EngagementReason = Exclude<keyof typeof CREDIT_REWARDS, 'DAILY_LOGIN' | 'STREAK_BONUS'>;
 
 export async function claimDailyLoginCredit(
-  supabase: SupabaseClient,
+  _supabase: SupabaseClient,
+  getAuthToken?: TokenGetter,
 ): Promise<{ earned: number; streak: number }> {
-  const { data, error } = await supabase.rpc('claim_daily_credit');
-
-  if (error) {
-    // PGRST301 = Supabase rejected the caller's JWT (e.g. the Clerk instance
-    // isn't registered under Supabase Third-Party Auth). Auth-config issues
-    // are environment problems, not user-visible failures — warn, don't error.
-    if (error.code === 'PGRST301') {
-      console.warn(
-        'Daily credit skipped: Supabase rejected the auth token (register the Clerk instance under Supabase → Authentication → Third-Party Auth).',
-      );
-    } else {
-      console.error('Failed to claim daily login credit:', error);
-    }
-    return { earned: 0, streak: 0 };
-  }
-
-  return {
-    earned: Number(data?.earned ?? 0),
-    streak: Number(data?.streak ?? 0),
-  };
+  return await requestProductApi<{ earned: number; streak: number }>(
+    '/billing/wallet/daily-claim', { method: 'POST' }, getAuthToken,
+  ) ?? { earned: 0, streak: 0 };
 }
 
 export async function awardCredits(
-  supabase: SupabaseClient,
+  _supabase: SupabaseClient,
   reason: EngagementReason,
+  getAuthToken?: TokenGetter,
 ): Promise<number> {
-  const { data, error } = await supabase.rpc('award_engagement_credit', {
-    p_reason: reason,
-  });
-
-  if (error) {
-    console.error('Failed to award engagement credit:', error);
-    return 0;
-  }
-
-  return Number(data ?? 0);
+  const result = await requestProductApi<{ earned: number }>(
+    '/billing/wallet/engagement-claim', { method: 'POST', body: JSON.stringify({ reason }) }, getAuthToken,
+  );
+  return result?.earned ?? 0;
 }

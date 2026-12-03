@@ -61,4 +61,25 @@ describe("toEligibilityProfile", () => {
       degree: undefined,
     });
   });
+  it("uses the date of birth over a stale age and never treats residence as citizenship", () => {
+    const now = new Date("2026-12-03T00:00:00Z");
+    expect(
+      toEligibilityProfile(
+        {
+          country: "Ghana",
+          preferences: { citizenship: "Nigeria" },
+          dateOfBirth: "2000-12-04",
+          age: 18,
+        },
+        now,
+      ),
+    ).toMatchObject({ country: "Ghana", citizenship: "Nigeria", age: 25 });
+    expect(
+      toEligibilityProfile({ country: "Ghana", dateOfBirth: "2000-02-31" }, now)
+        .age,
+    ).toBeUndefined();
+    expect(
+      toEligibilityProfile({ country: "Ghana" }).citizenship,
+    ).toBeUndefined();
+  });
 });

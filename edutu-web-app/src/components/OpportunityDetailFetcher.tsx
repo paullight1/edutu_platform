@@ -85,12 +85,12 @@ const OpportunityDetailFetcher: React.FC<OpportunityDetailFetcherProps> = ({
 
     // Always revalidate so a stale cached row (edited deadline, fixed link)
     // self-corrects, but without blocking the already-painted view.
-    getOpportunity(id)
+    getOpportunity(id, { revalidate: true })
       .then((result) => {
         if (!isActive) return;
         if (result) {
           setOpportunity(result);
-        } else if (!known) {
+        } else {
           // Definitive 404/absent record — fall through to not-found below.
           setOpportunity(null);
         }

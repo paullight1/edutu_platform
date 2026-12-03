@@ -122,10 +122,12 @@ class FakeMessagesStore implements MessagesStore {
 
   async listComments(
     parentMessageId: string,
+    page?: { limit: number; offset: number },
   ): Promise<CommunityGroupMessage[]> {
-    return this.messages
+    const comments = this.messages
       .filter((message) => message.parentMessageId === parentMessageId)
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+    return page ? comments.slice(page.offset, page.offset + page.limit) : comments;
   }
 
   async getMessageEngagement(
@@ -770,6 +772,15 @@ describe("MessagesService", () => {
         earlier,
         later,
       ]);
+
+      const service = engagementService(db);
+      const first = await service.getPostThread("user_ada", GROUP_ID, MESSAGE_ID, { limit: 1, offset: 0 });
+      expect(first.comments.map((comment) => comment.createdAt)).toEqual([earlier]);
+      expect(first.nextOffset).toBe(1);
+      expect(first.canComment).toBe(true);
+      const second = await service.getPostThread("user_ada", GROUP_ID, MESSAGE_ID, { limit: 1, offset: 1 });
+      expect(second.comments.map((comment) => comment.createdAt)).toEqual([later]);
+      expect(second.nextOffset).toBeNull();
     });
   });
 

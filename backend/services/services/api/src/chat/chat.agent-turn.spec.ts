@@ -1,3 +1,4 @@
+import { withinFreeBudget } from "../ai/free-chat-budget";
 import { ChatService } from "./chat.service";
 import type { AiService } from "../ai";
 import type { OpportunityRankingService } from "../opportunities/opportunity-ranking.service";
@@ -215,6 +216,43 @@ function streamToolCallRound(
 }
 
 describe("runAgentTurn — tool.result ok flag", () => {
+  it("bounds free conversation history and tool rounds before the closing answer", async () => {
+    const { aiService, coachTools, runTurn } = makeService();
+    const history = Array.from({ length: 8 }, (_, i) => ({
+      role: "user", content: String(i).repeat(2000),
+    }));
+    coachTools.getDefinitions.mockReturnValue([{ name: "get_opportunity_image" }, { name: "search_opportunities" }]);
+    aiService.generateChat
+      .mockResolvedValueOnce(toolCallRound([{ id: "image", name: "get_opportunity_image" }]))
+      .mockResolvedValueOnce(proseRound("Closing answer"));
+    const answer = await withinFreeBudget(24576, () => runTurn({ history }), async () => {});
+    const request = aiService.generateChat.mock.calls[0][0];
+    expect(request.messages.slice(1, 5).map((row: { content: string }) => row.content))
+      .toEqual(history.slice(-4).map(row => row.content.slice(0, 400)));
+    expect(request.tools).toEqual([{ name: "search_opportunities" }]);
+    expect(coachTools.execute).not.toHaveBeenCalled();
+    expect(aiService.generateChat).toHaveBeenCalledTimes(2);
+    expect(answer.finalText).toBe("Closing answer");
+  });
+
+  it("rejects model tool calls outside the WhatsApp allowlist", async () => {
+    const { aiService, coachTools, runTurn } = makeService();
+    coachTools.getDefinitions.mockReturnValue([
+      { name: "search_opportunities" },
+      { name: "draft_cv" },
+    ]);
+    aiService.generateChat
+      .mockResolvedValueOnce(toolCallRound([{ id: "blocked", name: "draft_cv" }]))
+      .mockResolvedValueOnce(proseRound("Use CV HELP."));
+
+    await runTurn({ allowedTools: new Set(["search_opportunities"]) });
+
+    expect(aiService.generateChat.mock.calls[0][0].tools).toEqual([
+      { name: "search_opportunities" },
+    ]);
+    expect(coachTools.execute).not.toHaveBeenCalled();
+  });
+
   it('reports ok for a successful result whose payload contains a nested "error" key', async () => {
     const { aiService, coachTools, emitted, runTurn } = makeService();
     aiService.generateChat
@@ -653,6 +691,17 @@ describe("sendMessage — SSE token stream", () => {
     expect(result.assistantMessage?.content).toBe(
       "Try the Mastercard Foundation scholarship.",
     );
+  });
+
+  it.each([
+    ["When is the deadline?", 0],
+    ["I prefer fully funded scholarships.", 1],
+  ])("only extracts durable memory for %s", async (message, expected) => {
+    const { service, aiService } = makeService();
+    aiService.generateChat.mockResolvedValue(proseRound("Here is your answer."));
+    await service.sendMessage("user-1", { message: String(message) });
+    await flush();
+    expect(aiService.generateJson).toHaveBeenCalledTimes(expected as number);
   });
 
   it("does not stream on the plain POST /chat/messages path", async () => {

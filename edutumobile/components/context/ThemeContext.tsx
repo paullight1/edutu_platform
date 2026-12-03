@@ -117,8 +117,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [fontSize, setFontSizeState] = useState<'small' | 'medium' | 'large'>('medium');
   const [reducedMotion, setReducedMotionState] = useState(false);
   const [highContrast, setHighContrastState] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-
   useEffect(() => {
     Promise.all([
       AsyncStorage.getItem(KEYS.THEME), AsyncStorage.getItem(KEYS.MODE),
@@ -130,7 +128,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       if (fs) setFontSizeState(fs as 'small' | 'medium' | 'large');
       if (rm) setReducedMotionState(rm === 'true');
       if (hc) setHighContrastState(hc === 'true');
-      setLoaded(true);
     });
   }, []);
 
@@ -142,8 +139,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const setFontSize = useCallback((s: 'small' | 'medium' | 'large') => { setFontSizeState(s); AsyncStorage.setItem(KEYS.FONT_SIZE, s); }, []);
   const setReducedMotion = useCallback((v: boolean) => { setReducedMotionState(v); AsyncStorage.setItem(KEYS.REDUCED_MOTION, String(v)); }, []);
   const setHighContrast = useCallback((v: boolean) => { setHighContrastState(v); AsyncStorage.setItem(KEYS.HIGH_CONTRAST, String(v)); }, []);
-
-  if (!loaded) return null;
 
   return (
     <ThemeContext.Provider value={{

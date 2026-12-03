@@ -5,16 +5,16 @@
     "language": "Language",
     "notifications": "Notifications",
     "accessibility": "Accessibility",
-    "privacySecurity": "Privacy & Security",
-    "support": "Support & About",
+    "privacySecurity": "Privacy & security",
+    "support": "Support & about",
     "legal": "Legal",
-    "dangerZone": "Danger Zone"
+    "dangerZone": "Danger zone"
   },
   "account": {
     "manage": "Manage account",
     "signOut": "Sign out",
     "signOutConfirm": "You'll need to sign in again to access your account.",
-    "deleteAccount": "Delete Account",
+    "deleteAccount": "Delete account",
     "deleteHint": "Request account deletion. Some records may need to be retained.",
     "deleteConfirmMessage": "Do you want to request account deletion? Some records may need to be retained for legal or security reasons.",
     "userNotFound": "User not found. Please try again.",
@@ -30,7 +30,7 @@
     "systemAppearance": "System Appearance",
     "systemAppearanceDesc": "Matches your device settings",
     "auto": "Auto",
-    "selectTheme": "Color Theme",
+    "selectTheme": "Color theme",
     "themes": {
       "default": "Indigo Pulse",
       "ocean": "Ocean Breeze",
@@ -42,7 +42,7 @@
       "graphite": "Graphite",
       "crimson": "Crimson"
     },
-    "navBar": "Navigation Bar",
+    "navBar": "Navigation bar",
     "navBarGlass": "Glass pill",
     "navBarGlassDesc": "A floating translucent pill that blurs the content behind it, with a separate action button.",
     "navBarFab": "Bar + button",
@@ -53,7 +53,7 @@
     "navBarCenterDesc": "A full-width bar across the bottom, with the action raised over its centre and tabs split around it."
   },
   "language": {
-    "label": "App Language",
+    "label": "App language",
     "desc": "Choose the language Edutu uses",
     "restartTitle": "Restart required",
     "restartMessage": "Switching to {{language}} changes the layout direction. Edutu needs to restart to apply it.",
@@ -61,13 +61,13 @@
     "restartLater": "Later"
   },
   "notifications": {
-    "push": "Push Notifications",
+    "push": "Push notifications",
     "pushDesc": "Real-time updates",
-    "email": "Email Alerts",
+    "email": "Email alerts",
     "emailDesc": "Product news & announcements",
     "haptics": "Haptics",
     "hapticsDesc": "Vibration feedback",
-    "quietHours": "Quiet Hours",
+    "quietHours": "Quiet hours",
     "quietHoursDesc": "Mute alerts during set times",
     "from": "From",
     "to": "To",
@@ -79,11 +79,11 @@
     "openSettings": "Open Settings"
   },
   "accessibility": {
-    "reduceMotion": "Reduce Motion",
+    "reduceMotion": "Reduce motion",
     "reduceMotionDesc": "Minimize animations across the app"
   },
   "security": {
-    "passwordKeys": "Password & Keys",
+    "passwordKeys": "Password & keys",
     "passwordKeysDesc": "Manage account access",
     "privacy": "Privacy",
     "privacyDesc": "Data visibility settings",
@@ -135,21 +135,21 @@
     }
   },
   "support": {
-    "help": "Help Center",
+    "help": "Help center",
     "helpDesc": "Guides, FAQs & contact support",
     "rate": "Rate Edutu",
     "rateDesc": "Enjoying the app? Leave a review",
     "share": "Share Edutu",
     "shareDesc": "Invite friends to grow with you",
     "shareMessage": "I'm using Edutu to find scholarships, internships and opportunities across Africa. Join me: https://edutu.org",
-    "version": "App Version",
+    "version": "App version",
     "versionValue": "You're on version {{version}}"
   },
   "legal": {
-    "privacyPolicy": "Privacy Policy",
+    "privacyPolicy": "Privacy policy",
     "privacyPolicyDesc": "How we handle your data",
-    "terms": "Terms of Service",
+    "terms": "Terms of service",
     "termsDesc": "User agreement & policies"
   },
-  "helpCenter": "Help Center"
+  "helpCenter": "Help center"
 }

@@ -11,7 +11,11 @@ function candidate(overrides: Record<string, unknown>) {
     location: "Remote",
     isRemote: true,
     deadline: "2026-11-01T00:00:00Z",
-    eligibility: { countries: ["Nigeria"] },
+    eligibility: {
+      rules_complete: true,
+      country_basis: "residence",
+      countries: ["Nigeria"],
+    },
     match: 70,
     matchReasons: ["Profile fit"],
     matchRisks: [],
@@ -142,13 +146,21 @@ describe("OpportunityShortlistService", () => {
           candidate({
             id: "00000000-0000-4000-8000-000000000020",
             title: "Wrong country",
-            eligibility: { countries: ["Kenya"] },
+            eligibility: {
+              rules_complete: true,
+              country_basis: "residence",
+              countries: ["Kenya"],
+            },
             match: 98,
           }),
           candidate({
             id: "00000000-0000-4000-8000-000000000021",
             title: "Eligible option",
-            eligibility: { countries: ["Nigeria"] },
+            eligibility: {
+              rules_complete: true,
+              country_basis: "residence",
+              countries: ["Nigeria"],
+            },
             match: 75,
           }),
         ],
@@ -194,7 +206,7 @@ describe("OpportunityShortlistService", () => {
     });
   });
 
-  it("returns a disclosed degraded fallback instead of an empty success", async () => {
+  it("reports an outage without recommending unchecked catalog candidates", async () => {
     const { service, repository } = createService({
       recommendationError: new Error("recommender unavailable"),
       fallback: [
@@ -210,7 +222,7 @@ describe("OpportunityShortlistService", () => {
     await expect(service.getShortlist(USER_ID)).resolves.toMatchObject({
       degraded: true,
       degradedReasons: ["personalized_recommendations_unavailable"],
-      recommendations: [expect.objectContaining({ title: "Catalog fallback" })],
+      recommendations: [],
     });
     expect(repository.recordUserEvent).toHaveBeenCalledWith(
       USER_ID,

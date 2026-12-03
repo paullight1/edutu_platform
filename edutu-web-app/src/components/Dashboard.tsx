@@ -3,18 +3,14 @@ import {
   BadgeDollarSign,
   Briefcase,
   Calendar,
-  Bookmark,
   ChevronRight,
   Clock,
-  FolderOpen,
   GraduationCap,
   LayoutGrid,
   List,
-  Send,
   Shuffle,
   Sparkles,
   X,
-  UserCheck,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -22,12 +18,13 @@ import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 import { useAuth as useClerkAuth } from "@clerk/clerk-react";
 import { StateView, useScreenState } from "./state";
+import { ShortcutIllustration } from "./dashboard/ShortcutIllustration";
+import { nextMatchingDetail } from "./dashboard/nextMatchingDetail";
 import CalendarStrip from "./CalendarStrip";
 import EventsHomeSection from "./EventsHomeSection";
 import MemberSettingsPanel from "./MemberSettingsPanel";
-import type { CalendarEvent } from "./CalendarStrip";
+import { selectUpcomingDeadlines } from "./dashboard/upcomingDeadlines";
 import { useDarkMode } from "../hooks/useDarkMode";
-import { useOpportunities } from "../hooks/useOpportunities";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { usePersonalizedOpportunities } from "../hooks/usePersonalizedOpportunities";
 import { usePersonalization } from "../hooks/usePersonalization";
@@ -79,28 +76,7 @@ import { isInternalDestination } from "../lib/googleSignupWelcome";
 import { consumePremiumWelcome } from "../lib/premiumWelcome";
 import { PremiumWelcomeDialog } from "./dashboard/PremiumWelcomeDialog";
 
-// The home feed is a fixed shortlist, not an endless scroll: six picks at a
-// time, with opened items advancing to the next unseen opportunity this session.
 const HOME_FEED_SIZE = 9;
-const HOME_VIEWED_OPPORTUNITIES_KEY = "edutu_home_viewed_opportunities:v1";
-
-function readViewedOpportunityIds(userId: string | null | undefined): string[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const scope = userId || "anonymous";
-    const raw = window.sessionStorage.getItem(`${HOME_VIEWED_OPPORTUNITIES_KEY}:${scope}`);
-    const parsed: unknown = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed)
-      ? parsed
-          .filter((id): id is string => typeof id === "string")
-          .slice(-200)
-      : [];
-  } catch {
-    return [];
-  }
-}
-
-
 
 type DiscoveryCategoryId =
   | "scholarships"
@@ -165,34 +141,10 @@ const DISCOVERY_CATEGORIES: DiscoveryCategory[] = [
 ];
 
 const HOME_SHORTCUTS = [
-  {
-    title: "Applications",
-    href: "/app/applications",
-    image: "/discovery/internships.png",
-    tint: "from-sky-950/85 via-blue-950/70 to-indigo-950/65",
-    icon: Send,
-  },
-  {
-    title: "Documents",
-    href: "/app/documents",
-    image: "/discovery/grants.png",
-    tint: "from-emerald-950/85 via-teal-950/70 to-slate-950/65",
-    icon: FolderOpen,
-  },
-  {
-    title: "Saved",
-    href: "/app/saved",
-    image: "/discovery/scholarships.png",
-    tint: "from-blue-500/80 via-indigo-500/70 to-cyan-400/65",
-    icon: Bookmark,
-  },
-  {
-    title: "Deadlines",
-    href: "/app/deadlines",
-    image: "/discovery/fellowships.png",
-    tint: "from-amber-950/85 via-orange-950/70 to-rose-950/65",
-    icon: Calendar,
-  },
+  { kind: "applications", title: "Applications", href: "/app/applications" },
+  { kind: "documents", title: "Documents", href: "/app/documents" },
+  { kind: "saved", title: "Saved", href: "/app/saved" },
+  { kind: "deadlines", title: "Deadlines", href: "/app/deadlines" },
 ] as const;
 
 function escapeRegExp(value: string) {
@@ -297,9 +249,9 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
     _ref,
   ) {
     const [activePanel, setActivePanel] = useState<DashboardPanel | null>(null);
-    const [dismissBanner, setDismissBanner] = usePersistentState<boolean>(
-      "edutu_dashboard_banner_dismissed",
-      false,
+    const [dismissedProfileSteps, setDismissedProfileSteps] = usePersistentState<Record<string, string>>(
+      "edutu_dashboard_profile_steps",
+      {},
     );
     const [dismissActivityStrip, setDismissActivityStrip] =
       usePersistentState<boolean>(
@@ -312,9 +264,7 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
         false,
       );
     const [viewMode, setViewMode] = useState<"list" | "grid">("grid");
-    const [homeShuffleSeed, setHomeShuffleSeed] = useState(() =>
-      createOpportunityShuffleSeed(),
-    );
+    const [homeShuffleSeed, setHomeShuffleSeed] = useState<number | null>(null);
     const [activeDiscoveryCategory, setActiveDiscoveryCategory] =
       useState<DiscoveryCategoryId | null>(null);
     const { isDarkMode } = useDarkMode();
@@ -338,9 +288,6 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
     const [dismissedOpportunityIds, setDismissedOpportunityIds] = useState<
       string[]
     >([]);
-    const [viewedOpportunityIds, setViewedOpportunityIds] = useState<string[]>(
-      [],
-    );
     const [opportunityHome, setOpportunityHome] =
       useState<OpportunityHomeView | null>(null);
     const [opportunityHomeState, setOpportunityHomeState] = useState<
@@ -351,7 +298,6 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
 
     useEffect(() => {
       setDismissedOpportunityIds(getDismissedOpportunityIds(user?.id));
-      setViewedOpportunityIds(readViewedOpportunityIds(user?.id));
     }, [user?.id]);
 
     useEffect(() => {
@@ -444,30 +390,6 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
       [bookmarks],
     );
 
-    const markOpportunityAsViewed = useCallback(
-      (opportunityId: string) => {
-        setViewedOpportunityIds((previous) =>
-          previous.includes(opportunityId)
-            ? previous
-            : [...previous, opportunityId].slice(-200),
-        );
-        try {
-          if (typeof window === "undefined") return;
-          const key = `${HOME_VIEWED_OPPORTUNITIES_KEY}:${user?.id || "anonymous"}`;
-          const viewed = readViewedOpportunityIds(user?.id);
-          if (!viewed.includes(opportunityId)) {
-            window.sessionStorage.setItem(
-              key,
-              JSON.stringify([...viewed, opportunityId].slice(-200)),
-            );
-          }
-        } catch {
-          // The feed still updates for this render if session storage is unavailable.
-        }
-      },
-      [user?.id],
-    );
-
     const handleToggleBookmark = useCallback(
       async (opportunity: Opportunity, e: React.MouseEvent) => {
         e.stopPropagation();
@@ -540,21 +462,53 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
       (opportunity: Opportunity) => {
         if (opportunity?.id) {
           trackInteraction(opportunity, "view", { context: "card_open" });
-          markOpportunityAsViewed(opportunity.id);
         }
         onOpportunityClick(opportunity);
       },
-      [markOpportunityAsViewed, onOpportunityClick, trackInteraction],
+      [onOpportunityClick, trackInteraction],
     );
     const [applications, setApplications] = useState<ApplicationRecord[]>([]);
-    const [dashboardDeadlines, setDashboardDeadlines] = useState<Deadline[]>(
-      [],
-    );
-    const [profileScore, setProfileScore] = useState<{
-      score: number;
-      missingFields: string[];
-      isMatchEnabled: boolean;
+    const [deadlineResult, setDeadlineResult] = useState<{
+      userId: string;
+      rows: Deadline[];
+      failed: boolean;
     } | null>(null);
+    const [deadlineAttempt, setDeadlineAttempt] = useState(0);
+    const [today, setToday] = useState(() => new Date());
+
+    useEffect(() => {
+      let timer: number;
+      function refreshDay() {
+        const now = new Date();
+        setToday(now);
+        const midnight = new Date(now);
+        midnight.setHours(24, 0, 0, 0);
+        window.clearTimeout(timer);
+        timer = window.setTimeout(refreshDay, midnight.getTime() - now.getTime());
+      }
+      function onVisibilityChange() {
+        if (document.visibilityState === "visible") refreshDay();
+      }
+      refreshDay();
+      document.addEventListener("visibilitychange", onVisibilityChange);
+      return () => {
+        window.clearTimeout(timer);
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      };
+    }, []);
+
+    const [profileResult, setProfileResult] = useState<{ owner: string; profile: BackendProfile | null } | null>(null);
+    const profileRequest = useRef(0);
+    const backendProfile = profileResult?.owner === user?.id ? profileResult?.profile : null;
+    const completeness = backendProfile?.completeness;
+    const profileScore = completeness && {
+      score: completeness.percent,
+      missingFields: completeness.missing.map(field => field.label),
+    };
+    const nextProfileStep = nextMatchingDetail(completeness?.missing ?? []);
+    const profilePrompt = t("dashboard.matchStep." + nextProfileStep.key, { defaultValue: nextProfileStep.prompt });
+    const profileHref = `/app/profile?edit=matches&section=${nextProfileStep.section}`;
+    const dismissBanner = Boolean(user && dismissedProfileSteps[user.id] === nextProfileStep.key);
     const [dismissedProfilePromptSessionId, setDismissedProfilePromptSessionId] =
       useState<string | null>(() =>
         readDismissedProfilePromptSession(
@@ -562,7 +516,6 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
         ),
       );
     const [premiumWelcomeOpen, setPremiumWelcomeOpen] = useState(false);
-    const [backendProfile, setBackendProfile] = useState<BackendProfile | null>(null);
     // Hero banners are admin-managed (Settings → Web hero banners); the
     // hardcoded defaults only show until the public config loads or when the
     // admin list is empty/unreachable.
@@ -581,7 +534,7 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
         dismissedProfilePromptSessionId === profilePromptSessionId,
     });
 
-    const profileNoticePending = Boolean(user?.id) && profileScore === null;
+    const profileNoticePending = Boolean(user?.id) && profileResult?.owner !== user?.id;
 
     useEffect(() => {
       if (!user?.id || profileNoticePending || showProfileCompletionPrompt) return;
@@ -626,26 +579,15 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
     }, [googleSignupWelcome, location.hash, location.pathname, location.search, profilePromptSessionId, routerNavigate]);
 
     const refreshProfileCompleteness = useCallback(async () => {
-      if (!user?.id) {
-        setBackendProfile(null);
-        setProfileScore(null);
-        return;
-      }
-
+      const version = ++profileRequest.current;
+      const owner = user?.id;
+      if (!owner) return;
       try {
-        const token = await getToken().catch(() => null);
-        if (!token) return;
-        const profile = await fetchBackendProfile(token);
-        const percent = profile.completeness?.percent ?? 0;
-        setBackendProfile(profile);
-        setProfileScore({
-          score: percent,
-          missingFields:
-            profile.completeness?.missing.map((field) => field.label) ?? [],
-          isMatchEnabled: percent >= 60,
-        });
-      } catch (error) {
-        console.error("Failed to load profile completeness:", error);
+        const token = await getProductApiToken(getToken);
+        const profile = token ? await fetchBackendProfile(token) : null;
+        if (version === profileRequest.current) setProfileResult({ owner, profile });
+      } catch {
+        if (version === profileRequest.current) setProfileResult({ owner, profile: null });
       }
     }, [getToken, user?.id]);
 
@@ -664,30 +606,34 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
       let cancelled = false;
       fetchHeroBanners().then((remote) => {
         if (cancelled || remote.length === 0) return;
-        setHeroBanners(
-          remote.map((banner) => ({
+        setHeroBanners([
+          ...DEFAULT_BANNERS,
+          ...remote.map((banner) => ({
             image: banner.imageUrl,
             url: banner.linkUrl || "",
             alt: banner.title,
             title: banner.title,
             subtitle: banner.subtitle || "",
           })),
-        );
+        ]);
       });
       return () => {
         cancelled = true;
       };
     }, []);
 
-    const opportunities = useOpportunities();
     const personalized = usePersonalizedOpportunities();
-    const { setUserProfile: setPersonalizedUserProfile } = personalized;
     const {
-      data: opportunityFeed,
+      data: personalizedOpportunityFeed,
       loading: opportunitiesLoading,
       error: opportunityFeedError,
       refresh: hookRefreshOpportunities,
-    } = opportunities;
+      setUserProfile: setPersonalizedUserProfile,
+    } = personalized;
+    // Dashboard cards are populated only from the verified personalized
+    // response. Explicit public catalog discovery remains on the browse route
+    // linked by the dashboard actions.
+    const opportunityFeed = personalizedOpportunityFeed;
     const feedErrorMessage = opportunityFeedError;
 
     useEffect(() => {
@@ -695,11 +641,12 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
     }, [hookRefreshOpportunities]);
 
     useEffect(() => {
-      setHomeShuffleSeed(createOpportunityShuffleSeed());
+      setHomeShuffleSeed(null);
     }, [user?.id]);
 
     useEffect(() => {
       void refreshProfileCompleteness();
+      return () => { profileRequest.current++; };
     }, [refreshProfileCompleteness]);
 
     const personalizedUserId = user?.id;
@@ -729,8 +676,8 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
             ? profileRecord.fieldOfStudy
             : typeof profileRecord.field_of_study === "string"
               ? profileRecord.field_of_study
-              : typeof profileRecord.course_of_study === "string"
-                ? profileRecord.course_of_study
+              : typeof profileRecord.major === "string"
+                ? profileRecord.major
                 : userCourseOfStudy;
         const backendCountry =
           typeof profileRecord.country === "string"
@@ -808,37 +755,35 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
     ]);
 
     useEffect(() => {
-      if (!user?.id) return;
-      const userId = user.id;
-      let isMounted = true;
-
-      async function loadDeadlines() {
-        try {
-          const token = await getToken().catch(() => null);
-          const [bookmarksData, appsData] = await Promise.all([
-            getBookmarks(userId, token),
-            getApplications(userId, token),
-          ]);
-          const deadlinesData = token
-            ? await getDeadlines(userId, token)
-            : { groups: [], summary: { total: 0, overdue: 0, urgent: 0, soon: 0, thisWeek: 0, critical: 0 } };
-          if (isMounted) {
-            setBookmarks(bookmarksData);
-            setApplications(appsData);
-            setDashboardDeadlines(
-              deadlinesData.groups.flatMap((group) => group.deadlines),
-            );
-          }
-        } catch (e) {
-          console.error("Failed to load deadlines:", e);
-        }
-      }
-
-      loadDeadlines();
-      return () => {
-        isMounted = false;
-      };
+      let current = true;
+      const userId = user?.id;
+      setBookmarks([]);
+      setApplications([]);
+      if (!userId) return;
+      const token = getProductApiToken(getToken);
+      void token.then(value => getBookmarks(userId, value))
+        .then(rows => { if (current) setBookmarks(rows); })
+        .catch(error => console.error("Failed to load bookmarks:", error));
+      void token.then(value => getApplications(userId, value))
+        .then(rows => { if (current) setApplications(rows); })
+        .catch(error => console.error("Failed to load applications:", error));
+      return () => { current = false; };
     }, [getToken, user?.id]);
+
+    useEffect(() => {
+      const userId = user?.id;
+      if (!userId) return;
+      let current = true;
+      void getProductApiToken(getToken)
+        .then(token => getDeadlines(userId, token))
+        .then(({ groups }) => {
+          if (current) setDeadlineResult({ userId, rows: groups.flatMap(group => group.deadlines), failed: false });
+        })
+        .catch(() => {
+          if (current) setDeadlineResult({ userId, rows: [], failed: true });
+        });
+      return () => { current = false; };
+    }, [getToken, user?.id, deadlineAttempt]);
 
     const normalizedOpportunityFeed = useMemo(() => {
       if (!Array.isArray(opportunityFeed)) return [];
@@ -857,19 +802,14 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
       () => new Set(dismissedOpportunityIds),
       [dismissedOpportunityIds],
     );
-    const viewedOpportunitySet = useMemo(
-      () => new Set(viewedOpportunityIds),
-      [viewedOpportunityIds],
-    );
     const availableOpportunityFeed = useMemo(
       () =>
         normalizedOpportunityFeed.filter(
           (opportunity: Opportunity) =>
             opportunity?.id &&
-            !dismissedOpportunitySet.has(opportunity.id) &&
-            !viewedOpportunitySet.has(opportunity.id),
+            !dismissedOpportunitySet.has(opportunity.id),
         ),
-      [dismissedOpportunitySet, normalizedOpportunityFeed, viewedOpportunitySet],
+      [dismissedOpportunitySet, normalizedOpportunityFeed],
     );
 
     const selectedDiscoveryCategory =
@@ -888,10 +828,8 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
       );
     }, [availableOpportunityFeed, selectedDiscoveryCategory]);
 
-    // Keep discovery open to everyone. Profile-based rankings and fit
-    // explanations remain available through the paid personalized tool.
     const shuffledOpportunityFeed = useMemo(
-      () => shuffleOpportunityFeed(filteredOpportunityFeed, homeShuffleSeed),
+      () => homeShuffleSeed === null ? filteredOpportunityFeed : shuffleOpportunityFeed(filteredOpportunityFeed, homeShuffleSeed),
       [filteredOpportunityFeed, homeShuffleSeed],
     );
 
@@ -916,7 +854,8 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
       : t("dashboard.empty.noRecommendations");
     const opportunityEmptyDescription = selectedDiscoveryCategory
       ? t("dashboard.empty.tryAnotherCategory")
-      : t("dashboard.empty.noRecommendationsDescription");
+      : personalized.awaitingCatalogReview ? t("dashboard.pendingRules")
+      : nextProfileStep.key !== "review" ? `${t("dashboard.empty.noRecommendations")} ${profilePrompt}` : t("dashboard.empty.noRecommendationsDescription");
     const opportunityEmptyAction = selectedDiscoveryCategory
       ? {
           label: t("dashboard.empty.showAll"),
@@ -943,57 +882,15 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
       setHomeShuffleSeed(createOpportunityShuffleSeed());
     }
 
-    const handleCalendarEventClick = (event: CalendarEvent) => {
-      if (event.type === "goal") {
-        onNavigate?.("deadlines");
-        return;
-      }
-
-      if (event.sourceId) {
-        onOpportunityClick({ id: event.sourceId, title: event.title });
-        return;
-      }
-
-      if (event.type === "bookmark") {
-        const bookmark = bookmarks.find((item) => item.id === event.id);
-        if (bookmark?.opportunity_id) {
-          onOpportunityClick({
-            id: bookmark.opportunity_id,
-            title: bookmark.opportunity_title,
-            category: bookmark.opportunity_category,
-          });
-          return;
-        }
-        setActivePanel("saved");
-        return;
-      }
-
-      const application = applications.find((item) => item.id === event.id);
-      if (application?.opportunity_id) {
-        onOpportunityClick({
-          id: application.opportunity_id,
-          title: application.opportunity_title,
-          category: application.opportunity_category,
-        });
-        return;
-      }
-      setActivePanel("applied");
+    const currentDeadlines = deadlineResult?.userId === user?.id ? deadlineResult : null;
+    const deadlineItems = useMemo(
+      () => selectUpcomingDeadlines(currentDeadlines?.rows ?? [], today),
+      [currentDeadlines, today],
+    );
+    const retryDeadlines = () => {
+      setDeadlineResult(null);
+      setDeadlineAttempt(attempt => attempt + 1);
     };
-
-    const deadlineItems = useMemo(() => {
-      return dashboardDeadlines
-        .map((deadline) => ({
-          id: deadline.id,
-          sourceId: deadline.sourceId,
-          type: deadline.type,
-          title: deadline.title,
-          category: deadline.category,
-          date: deadline.deadline,
-          daysUntil: deadline.daysUntil,
-        }))
-        .sort((a, b) => a.daysUntil - b.daysUntil)
-        .slice(0, 8);
-    }, [dashboardDeadlines]);
 
     const formatPanelDate = (date?: string | null) => {
       if (!date) return "No date";
@@ -1147,73 +1044,16 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
       }
 
       if (activePanel === "deadlines") {
-        if (deadlineItems.length === 0) {
+        if (!currentDeadlines) return <p role="status">{t("dashboard.agenda.loading")}</p>;
+        if (!deadlineItems.length && !currentDeadlines.failed) {
           return panelEmpty(
-            "No deadlines yet",
-            "Save opportunities with deadlines and this panel becomes your planning list.",
-            "Browse opportunities",
+            t("dashboard.agenda.title"),
+            t("deadlines.empty"),
+            t("navigation.explore"),
             onViewAllOpportunities,
           );
         }
-
-        return (
-          <div className="space-y-3">
-            {deadlineItems.map(
-              (item) =>
-                item && (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      if (item.type === "goal") {
-                        setActivePanel(null);
-                        onNavigate?.("deadlines");
-                        return;
-                      }
-
-                      if (item.sourceId) {
-                        openPanelOpportunity({
-                          id: item.sourceId,
-                          title: item.title,
-                          category: item.category,
-                        });
-                      }
-                    }}
-                    className={`w-full rounded-2xl border border-subtle bg-white p-4 text-left transition hover:-translate-y-0.5 hover:shadow-sm`}
-                  >
-                    <div className="flex items-start gap-3">
-                      <div
-                        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
-                          item.daysUntil < 0
-                            ? "bg-danger/10 text-danger"
-                            : item.daysUntil <= 7
-                              ? "bg-warning/10 text-warning"
-                              : "bg-brand-500/10 text-brand-600"
-                        }`}
-                      >
-                        <Calendar size={18} />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold leading-5 text-text-primary">
-                          {item.title}
-                        </p>
-                        <p className="mt-1 text-xs font-medium text-text-muted">
-                          {formatPanelDate(item.date)}
-                        </p>
-                      </div>
-                      <span className="shrink-0 rounded-lg bg-surface-elevated px-2 py-1 text-2xs font-semibold text-text-secondary">
-                        {item.daysUntil < 0
-                          ? "Past"
-                          : item.daysUntil === 0
-                            ? "Today"
-                            : `${item.daysUntil}d`}
-                      </span>
-                    </div>
-                  </button>
-                ),
-            )}
-          </div>
-        );
+        return <CalendarStrip deadlines={deadlineItems} today={today} failed={currentDeadlines.failed} onRetry={retryDeadlines} limit={8} />;
       }
 
       if (activePanel === "profile") {
@@ -1243,7 +1083,7 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
             >
               <div className="flex items-center justify-between">
                 <p className="text-sm font-semibold text-text-primary">
-                  Match readiness
+                  Profile completeness
                 </p>
                 <span className="text-sm font-semibold text-brand-600">
                   {score}%
@@ -1256,9 +1096,7 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
                 />
               </div>
               <p className="mt-3 text-sm leading-6 text-text-muted">
-                {score >= 60
-                  ? "Your profile has enough detail for ranked recommendations."
-                  : "Add the missing details below so recommendations are less generic."}
+                {profilePrompt}
               </p>
             </div>
 
@@ -1286,7 +1124,7 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
               type="button"
               onClick={() => {
                 setActivePanel(null);
-                routerNavigate("/app/profile");
+                routerNavigate(profileHref);
               }}
               className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-brand-500 px-4 text-sm font-semibold text-white transition hover:bg-brand-600"
             >
@@ -1418,42 +1256,23 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
               animate={{ opacity: 1, y: 0 }}
               className="dashboard-shortcuts space-y-3"
             >
-              <h2 className="text-base font-semibold tracking-tight text-text-primary">
-                Your next steps
+              <h2 className="text-base font-medium tracking-tight text-text-primary">
+                {t("dashboard.next", { defaultValue: "Your next steps" })}
               </h2>
-              <div className="dashboard-shortcut-grid grid grid-cols-2 gap-2 md:gap-3">
-                {HOME_SHORTCUTS.map((shortcut) => {
-                  const Icon = shortcut.icon;
-                  return (
-                    <Link
-                      key={shortcut.href}
-                      to={shortcut.href}
-                      className="group relative flex min-h-16 items-center gap-2.5 overflow-hidden rounded-[18px] border border-white/20 bg-slate-950 px-3 text-white shadow-sm transition hover:-translate-y-0.5 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 md:min-h-20 md:px-4"
-                    >
-                      <img
-                        src={shortcut.image}
-                        alt=""
-                        aria-hidden="true"
-                        className="absolute inset-0 h-full w-full object-cover opacity-80 transition duration-500 group-hover:scale-105"
-                        loading="lazy"
-                        decoding="async"
-                      />
-                      <span className={`absolute inset-0 bg-gradient-to-r ${shortcut.tint}`} />
-                      <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/15 text-white backdrop-blur-sm">
-                        <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
-                      </span>
-                      <span className="relative min-w-0 flex-1 break-words text-sm font-semibold text-white">
-                        {shortcut.title}
-                      </span>
-                      <ChevronRight size={17} className="relative shrink-0 text-white/85" aria-hidden="true" />
-                    </Link>
-                  );
-                })}
+              <div className="dashboard-shortcut-grid grid grid-cols-2 gap-2.5 md:gap-3">
+                {HOME_SHORTCUTS.map(({ kind, title, href }) => (
+                  <Link key={kind} to={href} state={{ workspaceBack: "previous-entry" }}
+                    className={`dashboard-shortcut dashboard-shortcut--${kind}`}>
+                    <ShortcutIllustration kind={kind} />
+                    <ChevronRight className="dashboard-shortcut-arrow" size={16} aria-hidden="true" />
+                    <span>{t(kind === "documents" ? "planWorkspace.documents" : "navigation." + kind, { defaultValue: title })}</span>
+                  </Link>
+                ))}
               </div>
             </motion.section>
 
             <section
-              aria-label="Dashboard priorities"
+              aria-label={t("dashboard.priorities", { defaultValue: "Dashboard priorities" })}
               className="dashboard-priorities grid content-start items-start gap-4"
             >
               <AnimatePresence>
@@ -1465,65 +1284,21 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, x: 100 }}
                     transition={{ duration: 0.3 }}
-                    className="profile-completion-card relative overflow-hidden rounded-[18px] border border-subtle bg-surface-layer shadow-soft lg:col-span-1 lg:min-h-[150px]"
+                    className="profile-completion-card relative overflow-hidden rounded-xl border border-subtle bg-surface-layer lg:col-span-1"
                   >
                     <button
                       type="button"
-                      onClick={() => setActivePanel("profile")}
-                      className="group flex h-full w-full items-center gap-3.5 p-4 pr-11 text-left transition hover:bg-surface-elevated/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 lg:items-start lg:p-5 lg:pr-12"
+                      onClick={() => routerNavigate(profileHref)}
+                      className="group flex h-full w-full items-center gap-3 p-4 pe-14 text-start transition-colors hover:bg-surface-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500"
                     >
-                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-600 lg:h-12 lg:w-12">
-                        <UserCheck size={19} />
-                      </span>
-                      <span className="min-w-0 flex-1 lg:flex lg:h-full lg:flex-col">
-                        <span className="mb-2 hidden text-2xs font-semibold uppercase tracking-[0.16em] text-text-muted lg:block">
-                          Profile readiness
-                        </span>
+                      <span className="min-w-0 flex-1">
                         <span className="flex items-baseline justify-between gap-2">
-                          <span className="min-w-0 break-words text-sm font-semibold text-text-primary lg:font-display lg:text-lg lg:tracking-tight">
-                            {t("dashboard.completeProfile")}
-                          </span>
-                          <span className="shrink-0 font-mono text-xs font-semibold tabular-nums text-brand-600 lg:text-sm">
-                            {profileScore.score}%
-                          </span>
+                          <span className="text-base font-medium text-text-primary">{t("dashboard.completeProfile")}</span>
+                          <span className="text-xs tabular-nums text-brand">{profileScore.score}%</span>
                         </span>
-                        <span className="mt-0.5 block text-xs font-medium leading-5 text-text-muted lg:mt-1">
-                          {!profileScore.isMatchEnabled
-                            ? t("dashboard.needForMatches")
-                            : profileScore.missingFields.length > 0
-                              ? `Next: ${profileScore.missingFields[0]}`
-                              : t("dashboard.profileBanner.unlock", {
-                                  score: profileScore.score,
-                                })}
-                        </span>
-                        <span className="mt-2 block h-1.5 overflow-hidden rounded-full bg-surface-elevated">
-                          <motion.span
-                            initial={
-                              prefersReducedMotion ? false : { width: 0 }
-                            }
-                            animate={{ width: `${profileScore.score}%` }}
-                            transition={{ duration: 0.8, ease: "easeOut" }}
-                            className={`block h-full rounded-full ${
-                              profileScore.score >= 60
-                                ? "bg-gradient-to-r from-emerald-500 to-emerald-400"
-                                : "bg-gradient-to-r from-amber-500 to-amber-400"
-                            }`}
-                          />
-                        </span>
-                        <span className="mt-auto hidden flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-4 text-xs font-semibold text-text-secondary lg:flex">
-                          <span>
-                            {profileScore.score < 60
-                              ? `${60 - profileScore.score}% to matching`
-                              : "Matching is active"}
-                          </span>
-                          <span className="inline-flex items-center gap-1 text-brand-600">
-                            Continue profile
-                            <ChevronRight
-                              size={14}
-                              className="transition-transform group-hover:translate-x-0.5"
-                              aria-hidden="true"
-                            />
-                          </span>
+                        <span className="mt-1 block text-sm leading-5 text-text-secondary">{profilePrompt}</span>
+                        <span className="mt-3 block h-1 overflow-hidden rounded-full bg-surface-elevated" aria-hidden="true">
+                          <span className="block h-full bg-brand-500" style={{ width: `${profileScore.score}%` }} />
                         </span>
                       </span>
                       <ChevronRight
@@ -1532,9 +1307,9 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
                       />
                     </button>
                     <button
-                      onClick={() => setDismissBanner(true)}
-                      aria-label="Dismiss profile banner"
-                      className="absolute right-2 top-2 rounded-lg p-1 text-text-muted transition-colors hover:bg-surface-elevated"
+                      onClick={() => user && setDismissedProfileSteps(current => ({ ...current, [user.id]: nextProfileStep.key }))}
+                      aria-label={t("dashboard.hideProfile", { defaultValue: "Dismiss profile banner" })}
+                      className="absolute end-0 top-0 grid h-11 w-11 place-items-center rounded-lg text-text-muted transition-colors hover:bg-surface-elevated"
                     >
                       <X size={14} />
                     </button>
@@ -1542,23 +1317,18 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
                 )}
               </AnimatePresence>
 
-              {(bookmarks.length > 0 ||
-                applications.length > 0 ||
-                dashboardDeadlines.length > 0) &&
-                !dismissActivityStrip && (
-                  <section className="lg:col-span-1">
-                    <CalendarStrip
-                      bookmarks={bookmarks}
-                      applications={applications}
-                      deadlines={dashboardDeadlines}
-                      compact
-                      onClose={() => setDismissActivityStrip(true)}
-                      onEventClick={handleCalendarEventClick}
-                    />
-                  </section>
-                )}
+              {!dismissActivityStrip && currentDeadlines && (
+                <CalendarStrip
+                  deadlines={deadlineItems}
+                  today={today}
+                  failed={currentDeadlines.failed}
+                  onRetry={retryDeadlines}
+                  onClose={() => setDismissActivityStrip(true)}
+                />
+              )}
 
-              <EventsHomeSection variant="app" desktopPriority />
+              <EventsHomeSection variant="app" desktopPriority deadlines={deadlineItems} today={today}
+                deadlineState={!currentDeadlines ? "loading" : currentDeadlines.failed ? "error" : "ready"} />
 
               {user?.id &&
                 personalizationReady &&
@@ -1618,27 +1388,18 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
                   <section aria-labelledby="recommended-picks-heading">
                   <div className="mb-3 sm:mb-5">
                     <div className="flex items-center justify-between gap-3 lg:items-end">
-                      <div className="flex min-w-0 items-center gap-3">
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-600 lg:h-11 lg:w-11">
-                          <Briefcase size={19} />
-                        </div>
-                        <div className="min-w-0">
-                          <h2
-                            id="recommended-picks-heading"
-                            className="truncate text-lg font-semibold tracking-tight text-text-primary lg:font-display lg:text-2xl"
-                          >
-                            Explore opportunities
-                          </h2>
-                          <p className="truncate text-xs font-medium text-text-muted lg:mt-0.5">
-                            {selectedDiscoveryCategory
-                              ? selectedDiscoveryCategory.title
-                              : `${visibleHomeOpportunities.length} opportunities to explore`}
-                          </p>
-                        </div>
+                      <div className="min-w-0">
+                        <h2
+                          id="recommended-picks-heading"
+                          className="truncate text-lg font-semibold tracking-tight text-text-primary lg:font-display lg:text-2xl"
+                        >
+                          {t("dashboard.matchesTitle", { defaultValue: "Opportunities for you" })}
+                        </h2>
+                        {selectedDiscoveryCategory && <p className="text-xs text-text-muted">{selectedDiscoveryCategory.title}</p>}
                       </div>
                       <div
                         role="toolbar"
-                        aria-label="View and organize recommendations"
+                        aria-label={t("dashboard.organize", { defaultValue: "View and organize recommendations" })}
                         className="flex shrink-0 items-center gap-1.5"
                       >
                         <div
@@ -1676,8 +1437,9 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
                         <button
                           type="button"
                           onClick={handleShuffleOpportunities}
+                          disabled={filteredOpportunityFeed.length < 2}
                           className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-xs font-semibold text-text-secondary transition-all hover:bg-surface-elevated hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 active:scale-[0.98] sm:w-auto sm:px-3"
-                          aria-label="Shuffle recommended opportunities"
+                          aria-label={t("dashboard.mix", { defaultValue: "Shuffle recommended opportunities" })}
                           title={t("dashboard.shuffle")}
                         >
                           <Shuffle size={14} />
@@ -1689,7 +1451,7 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
                           type="button"
                           onClick={onViewAllOpportunities}
                           className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-brand-500/10 text-xs font-semibold text-brand-600 transition-all hover:bg-brand-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 active:scale-[0.98] sm:w-auto sm:px-3"
-                          aria-label="View all opportunities"
+                          aria-label={t("dashboard.allOpportunities", { defaultValue: "View all opportunities" })}
                           title={t("dashboard.viewMore")}
                         >
                           <span className="hidden sm:inline">
@@ -1828,7 +1590,7 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
                             onSecondaryAction={
                               selectedDiscoveryCategory
                                 ? onViewAllOpportunities
-                                : () => setActivePanel("profile")
+                                : () => routerNavigate(profileHref)
                             }
                           />
                         </div>
@@ -1897,7 +1659,7 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
                             onSecondaryAction={
                               selectedDiscoveryCategory
                                 ? onViewAllOpportunities
-                                : () => setActivePanel("profile")
+                                : () => routerNavigate(profileHref)
                             }
                           />
                         </div>

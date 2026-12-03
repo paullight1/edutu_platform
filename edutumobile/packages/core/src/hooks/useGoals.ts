@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useReducer } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { SupabaseClient } from '@supabase/supabase-js';
 import { toSafeUUID } from '../utils/auth';
+import { requestProductApi } from '../services/productApi';
 
 export type GoalStatus = 'active' | 'completed' | 'archived';
 
@@ -55,17 +56,26 @@ export type GoalUpdate = Partial<Omit<Goal, 'id' | 'user_id' | 'created_at'>>;
 interface GoalsState {
   goals: Goal[];
   isLoading: boolean;
+  loadFailed: boolean;
 }
 
 type GoalsAction =
+  | { type: 'RESET' }
+  | { type: 'SET_LOAD_FAILED'; payload: boolean }
   | { type: 'SET_GOALS'; payload: Goal[] }
   | { type: 'ADD_GOAL'; payload: Goal }
   | { type: 'UPDATE_GOAL'; payload: { id: string; updates: GoalUpdate } }
   | { type: 'DELETE_GOAL'; payload: { id: string } }
   | { type: 'SET_LOADING'; payload: boolean };
 
+const INITIAL_GOALS: GoalsState = { goals: [], isLoading: true, loadFailed: false };
+
 function goalsReducer(state: GoalsState, action: GoalsAction): GoalsState {
   switch (action.type) {
+    case 'RESET':
+      return INITIAL_GOALS;
+    case 'SET_LOAD_FAILED':
+      return { ...state, loadFailed: action.payload };
     case 'SET_GOALS':
       return { ...state, goals: action.payload };
     case 'ADD_GOAL':
@@ -75,7 +85,7 @@ function goalsReducer(state: GoalsState, action: GoalsAction): GoalsState {
         ...state,
         goals: state.goals.map((goal) => {
           if (goal.id !== action.payload.id) return goal;
-          return { ...goal, ...action.payload.updates, updated_at: new Date().toISOString() };
+          return { ...goal, updated_at: new Date().toISOString(), ...action.payload.updates };
         })
       };
     case 'DELETE_GOAL':
@@ -88,6 +98,7 @@ function goalsReducer(state: GoalsState, action: GoalsAction): GoalsState {
 }
 
 interface UseGoalsOptions {
+  loadOnMount?: boolean;
   onGoalCreated?: (goal: Goal) => void;
   onGoalUpdated?: (goal: Goal) => void;
   onGoalDeleted?: (id: string) => void;
@@ -98,30 +109,67 @@ function getUserLookupIds(userId: string): string[] {
 }
 
 export function useGoals(supabase: SupabaseClient, userId: string | null, options?: UseGoalsOptions) {
-  const [state, dispatch] = useReducer(goalsReducer, { goals: [], isLoading: true });
+  const [state, dispatch] = useReducer(goalsReducer, INITIAL_GOALS);
+  const [listOwner, setListOwner] = useState(userId);
+  if (listOwner !== userId) {
+    setListOwner(userId);
+    dispatch({ type: 'RESET' });
+  }
+  const owner = useRef<{ userId: string | null; pending?: Promise<void> }>({ userId });
+  useLayoutEffect(() => {
+    owner.current = { userId };
+    return () => { owner.current = { userId: null }; };
+  }, [userId]);
 
-  const loadGoals = useCallback(async () => {
-    if (!userId) return;
+  const loadGoals = useCallback(() => {
+    const session = owner.current;
+    if (!userId || session.userId !== userId) return Promise.resolve();
+    if (session.pending) return session.pending;
 
     dispatch({ type: 'SET_LOADING', payload: true });
-    try {
-      const { data, error } = await supabase
-        .from('goals')
-        .select('*')
-        .in('user_id', getUserLookupIds(userId))
-        .order('created_at', { ascending: false });
+    const request = requestProductApi<Goal[]>('/goals')
+      .then((goals) => {
+        if (!Array.isArray(goals)) throw new Error('Invalid goal list response');
+        if (owner.current !== session) return;
+        dispatch({ type: 'SET_GOALS', payload: goals });
+        dispatch({ type: 'SET_LOAD_FAILED', payload: false });
+      })
+      .catch(() => {
+        if (owner.current === session) dispatch({ type: 'SET_LOAD_FAILED', payload: true });
+      })
+      .finally(() => {
+        session.pending = undefined;
+        if (owner.current === session) dispatch({ type: 'SET_LOADING', payload: false });
+      });
 
-      if (error) throw error;
-      dispatch({ type: 'SET_GOALS', payload: data as Goal[] });
-    } catch (error: any) {
-      console.error('Error loading goals:', error);
-    } finally {
-      dispatch({ type: 'SET_LOADING', payload: false });
-    }
-  }, [supabase, userId]);
+    session.pending = request;
+    return request;
+  }, [userId]);
 
   const createGoal = useCallback(async (input: GoalInput): Promise<Goal> => {
     if (!userId) throw new Error('User not authenticated');
+
+    if (!input.roadmap_id && !input.opportunity_title && !input.reminder_enabled && !input.reminder_date) {
+      const goal = await requestProductApi<Goal>('/goals', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: input.title.trim(),
+          description: input.description?.trim(),
+          category: input.category,
+          deadline: input.deadline,
+          progress: input.progress,
+          priority: input.priority,
+          source: input.source,
+          templateId: input.templateId,
+        }),
+      }, undefined, undefined, { throwOnError: true });
+      if (!goal?.id) throw new Error('Unable to confirm goal creation');
+      if (owner.current.userId === userId) {
+        dispatch({ type: 'ADD_GOAL', payload: goal });
+        options?.onGoalCreated?.(goal);
+      }
+      return goal;
+    }
 
     const now = new Date().toISOString();
     const newGoalData = {
@@ -162,36 +210,27 @@ export function useGoals(supabase: SupabaseClient, userId: string | null, option
   const updateGoal = useCallback(async (id: string, updates: GoalUpdate): Promise<void> => {
     if (!userId) throw new Error('User not authenticated');
 
-    const { error } = await supabase
-      .from('goals')
-      .update({ ...updates, updated_at: new Date().toISOString() })
-      .eq('id', id)
-      .in('user_id', getUserLookupIds(userId));
-
-    if (error) throw error;
-
-    const updatedGoal = state.goals.find(g => g.id === id);
-    if (updatedGoal) {
-      const g = { ...updatedGoal, ...updates };
-      dispatch({ type: 'UPDATE_GOAL', payload: { id, updates } });
-      options?.onGoalUpdated?.(g);
+    const goal = await requestProductApi<Goal>(`/goals/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(updates),
+    }, undefined, undefined, { throwOnError: true });
+    if (!goal?.id) throw new Error('Unable to confirm goal update');
+    if (owner.current.userId === userId) {
+      dispatch({ type: 'UPDATE_GOAL', payload: { id, updates: goal } });
+      options?.onGoalUpdated?.(goal);
     }
-  }, [supabase, userId, options, state.goals]);
+  }, [userId, options]);
 
   const deleteGoal = useCallback(async (id: string): Promise<void> => {
     if (!userId) throw new Error('User not authenticated');
-
-    const { error } = await supabase
-      .from('goals')
-      .delete()
-      .eq('id', id)
-      .in('user_id', getUserLookupIds(userId));
-
-    if (error) throw error;
-
-    dispatch({ type: 'DELETE_GOAL', payload: { id } });
-    options?.onGoalDeleted?.(id);
-  }, [supabase, userId, options]);
+    await requestProductApi(`/goals/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }, undefined, undefined, { throwOnError: true });
+    if (owner.current.userId === userId) {
+      dispatch({ type: 'DELETE_GOAL', payload: { id } });
+      options?.onGoalDeleted?.(id);
+    }
+  }, [userId, options]);
 
   // Import goals from a roadmap
   const importFromRoadmap = useCallback(async (
@@ -329,18 +368,15 @@ export function useGoals(supabase: SupabaseClient, userId: string | null, option
     return data as Goal[];
   }, [supabase, userId]);
 
+  const loadOnMount = options?.loadOnMount ?? true;
   useEffect(() => {
-    if (userId) {
-      loadGoals();
-    } else {
-      dispatch({ type: 'SET_GOALS', payload: [] });
-      dispatch({ type: 'SET_LOADING', payload: false });
-    }
-  }, [userId, loadGoals]);
+    if (userId && loadOnMount) void loadGoals();
+  }, [userId, loadOnMount, loadGoals]);
 
   return {
     goals: state.goals,
-    isLoading: state.isLoading,
+    isLoading: !!userId && loadOnMount && state.isLoading,
+    loadFailed: state.loadFailed,
     loadGoals,
     createGoal,
     updateGoal,

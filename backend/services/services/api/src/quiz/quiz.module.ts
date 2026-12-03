@@ -7,5 +7,6 @@ import { AiModule } from "../ai";
   imports: [AiModule],
   controllers: [QuizController],
   providers: [QuizService],
+  exports: [QuizService],
 })
 export class QuizModule {}

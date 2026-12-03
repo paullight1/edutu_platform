@@ -1,0 +1,76 @@
+.profile-editor {
+  max-width: 42rem;
+  margin-inline: auto;
+  padding-block-end: env(safe-area-inset-bottom);
+}
+.profile-editor-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-bottom: 1px solid rgb(var(--border-subtle));
+}
+.profile-editor-tabs > button {
+  min-height: 2.875rem;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  font-size: .875rem;
+  font-weight: 500;
+  color: rgb(var(--text-secondary));
+}
+.profile-editor-tabs > [aria-selected="true"] {
+  color: rgb(var(--color-brand-600));
+  border-bottom-color: currentColor;
+}
+.profile-editor-fields {
+  display: grid;
+  gap: 1rem;
+  padding-block: 1.25rem;
+}
+.profile-editor-fields label:not([role]), .profile-field-label {
+  display: block;
+  margin-bottom: .375rem;
+  font-size: .875rem;
+  font-weight: 500;
+  color: rgb(var(--text-primary));
+}
+.profile-editor-fields :is(input:not([type="checkbox"]), select, textarea, button[aria-haspopup="listbox"]) {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.875rem;
+  border-radius: .5rem;
+  font-size: 1rem;
+  font-weight: 400;
+}
+.profile-editor-fields :is(input, select, textarea) {
+  color: rgb(var(--text-primary));
+}
+.profile-editor-fields select {
+  border: 1px solid rgb(var(--border-subtle));
+  background: rgb(var(--surface-layer));
+  padding-inline: .75rem;
+}
+.profile-editor-fields :is(input, select, textarea, button):focus-visible,
+.profile-editor :is(button, [role="tab"]):focus-visible {
+  outline: 2px solid rgb(var(--color-brand-600));
+  outline-offset: 2px;
+}
+.profile-editor-actions {
+  display: flex;
+  gap: .75rem;
+  justify-content: flex-end;
+  border-top: 1px solid rgb(var(--border-subtle));
+  padding-block: 1rem .25rem;
+}
+.profile-editor-actions button {
+  min-height: 2.875rem;
+  border-radius: .5rem;
+}
+@media (max-width: 639px) {
+  .profile-editor-actions button[type="submit"] { flex: 1; }
+}
+@media (min-width: 640px) {
+  .profile-editor-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .profile-editor button { transition: transform 100ms ease; }
+  .profile-editor button:active:not(:disabled) { transform: scale(.97); }
+}

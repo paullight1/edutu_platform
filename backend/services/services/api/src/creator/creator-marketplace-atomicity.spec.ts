@@ -58,6 +58,23 @@ describe("CreatorService marketplace enrollment atomicity", () => {
     jest.resetAllMocks();
   });
 
+  it("refuses a changed confirmed price under the listing lock before any purchase writes", async () => {
+    const tx = createTransaction([
+      [{ id: "listing-1", status: "active", price: 120 }],
+      [],
+    ]);
+    mockedDb.transaction.mockImplementation(async (callback) => callback(tx));
+    const service = new CreatorService({ broadcast: jest.fn() } as any);
+
+    await expect(
+      service.enrollInListing("buyer-1", "listing-1", 100),
+    ).rejects.toThrow("The listing price changed");
+    expect(tx.lockCalls).toBe(1);
+    expect(tx.insert).not.toHaveBeenCalled();
+    expect(tx.update).not.toHaveBeenCalled();
+    expect(tx.execute).not.toHaveBeenCalled();
+  });
+
   it("executes the complete paid enrollment inside one database transaction with locked balances", async () => {
     const tx = createTransaction([
       [

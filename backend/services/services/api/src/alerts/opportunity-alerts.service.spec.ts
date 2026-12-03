@@ -50,6 +50,30 @@ describe("OpportunityAlertsService", () => {
     execute.mockResolvedValue({ rows: [] });
   });
 
+  it("never sends a fresh interest alert for an unconfirmed high-scoring listing", async () => {
+    const picks = [
+      { id: "unknown", title: "Unknown", canonicalCategory: null },
+      { id: "matched", title: "Matched", canonicalCategory: null },
+    ];
+    const ranking = {
+      scoreOpportunitiesForUser: async () => ({
+        scores: [
+          { id: "unknown", match_score: 99, eligibility_status: "unknown" },
+          { id: "matched", match_score: 85, eligibility_status: "matched" },
+        ],
+      }),
+    };
+    const alerts = new OpportunityAlertsService(
+      {} as never,
+      ranking as never,
+      {} as never,
+    );
+    jest.spyOn(alerts as any, "getExcludedIds").mockResolvedValue(new Set());
+    await expect(
+      (alerts as any).pickFromFresh("user", picks),
+    ).resolves.toMatchObject({ id: "matched", othersCount: 0 });
+  });
+
   describe("daysPhrase", () => {
     it("phrases day counts naturally", () => {
       expect(service.daysPhrase(0)).toBe("today");

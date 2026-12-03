@@ -1,3 +1,4 @@
+import { useAnimatedValue } from '../../hooks/useAnimatedValue';
 import React, {
   createContext,
   useCallback,
@@ -7,7 +8,7 @@ import React, {
   useState,
 } from 'react';
 import {
-  Animated, useAnimatedValue,
+  Animated,
   Modal,
   Pressable,
   StyleSheet,

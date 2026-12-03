@@ -281,13 +281,13 @@ const styles = StyleSheet.create({
     },
     label: {
         fontSize: 13,
-        fontWeight: '600',
+        fontWeight: '500',
         marginBottom: 7,
         letterSpacing: 0.1,
     },
     requiredMark: {
         color: '#EF4444',
-        fontWeight: '700',
+        fontWeight: '500',
     },
     hint: {
         fontSize: 12,
@@ -311,7 +311,7 @@ const styles = StyleSheet.create({
     error: {
         color: '#EF4444',
         fontSize: 12,
-        fontWeight: '600',
+        fontWeight: '500',
         marginTop: 6,
     },
     card: {
@@ -335,7 +335,7 @@ const styles = StyleSheet.create({
     },
     introTitle: {
         fontSize: 22,
-        fontWeight: '800',
+        fontWeight: '500',
         letterSpacing: -0.3,
     },
     introDescription: {
@@ -356,7 +356,7 @@ const styles = StyleSheet.create({
     },
     listHeaderTitle: {
         fontSize: 17,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     countBadge: {
         minWidth: 22,
@@ -368,7 +368,7 @@ const styles = StyleSheet.create({
     },
     countBadgeText: {
         fontSize: 12,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     addBtn: {
         borderWidth: 1.5,
@@ -384,7 +384,7 @@ const styles = StyleSheet.create({
     },
     addBtnText: {
         fontSize: 13,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     itemHeader: {
         flexDirection: 'row',
@@ -396,7 +396,7 @@ const styles = StyleSheet.create({
     itemHeaderText: {
         flex: 1,
         fontSize: 15,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     emptyHint: {
         borderWidth: 1.5,

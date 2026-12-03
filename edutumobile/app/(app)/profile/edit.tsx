@@ -12,17 +12,16 @@ import {
     Platform,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useUser } from '@clerk/clerk-expo';
+import { useUser, useAuth } from '@clerk/clerk-expo';
 import { useRouter } from 'expo-router';
 import { ScreenHeader } from "../../../components/ui/ScreenHeader";
 import { supabase } from '../../../lib/supabase';
-import { cacheProfileName } from '@edutu/core/src/services/profile';
+import { cacheProfileName, fetchProfile, updateProfile, type ProfileUpdateInput } from '@edutu/core/src/services/profile';
 import { useTheme } from '../../../components/context/ThemeContext';
 import { CountrySelectModal } from '../../../components/ui/CountrySelectModal';
 import { Card } from '../../../components/ui/Card';
 import { AnimatedPressable } from '../../../components/ui/AnimatedPressable';
 import { BrandedLoader } from '../../../components/ui/BrandedLoader';
-import { LinearGradient } from 'expo-linear-gradient';
 import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
 import {
     User,
@@ -41,7 +40,12 @@ import { useToast } from '../../../components/context/ToastContext';
 import { SuccessDialog } from '../../../components/ui/SuccessDialog';
 import { useTranslation } from 'react-i18next';
 
+import { invalidateProfileRecommendations } from '@edutu/core/src/services/opportunities';
+
 interface ProfileData {
+    citizenship?: string;
+    interests?: string;
+    degree?: string;
     full_name?: string;
     school?: string;
     major?: string;
@@ -51,6 +55,7 @@ interface ProfileData {
 
 export default function EditProfileScreen() {
     const { user } = useUser();
+    const { getToken } = useAuth();
     const router = useRouter();
     const { colors, isDark } = useTheme();
     const insets = useSafeAreaInsets();
@@ -60,11 +65,14 @@ export default function EditProfileScreen() {
     const [saving, setSaving] = useState(false);
     const [profile, setProfile] = useState<ProfileData>({});
     const [focusedField, setFocusedField] = useState<string | null>(null);
-    const [countryPickerOpen, setCountryPickerOpen] = useState(false);
+    const [countryPicker, setCountryPicker] = useState<'country' | 'citizenship' | null>(null);
+    const [initial, setInitial] = useState<ProfileData | null>(null);
+    const [loadAttempt, setLoadAttempt] = useState(0);
     const [savedOpen, setSavedOpen] = useState(false);
 
     const { show: showToast } = useToast();
     const { award } = useCreditRewards(supabase, user?.id || null, {
+        getAuthToken: getToken,
         onEarned: (amount) => {
             showToast({
                 emoji: '🎯',
@@ -79,48 +87,26 @@ export default function EditProfileScreen() {
 
     useEffect(() => {
         if (!user) return;
-        const loadProfile = async () => {
-        try {
-            // Read the row directly from Supabase. The RLS policy authorizes it
-            // via current_app_user_id() = user_id (the Clerk sub carried by the
-            // supabase-templated token), so the row is keyed by the raw Clerk
-            // id — the same row every other Supabase-backed screen reads and
-            // that the chat backend seeds. (The product API path was returning
-            // 401s and silently falling back to an empty profile.)
-            const { data } = await supabase
-                .from('profiles')
-                .select('full_name, school, major, cgpa, country')
-                .eq('user_id', user!.id)
-                .maybeSingle();
-
-            // "Edutu User" is the backend's placeholder name for a freshly
-            // seeded row — prefer the real Clerk name over it.
-            const storedName = data?.full_name && data.full_name !== 'Edutu User'
-                ? data.full_name
-                : '';
-
-            setProfile({
-                full_name: storedName || user?.fullName || '',
-                school: data?.school || '',
-                major: data?.major || '',
-                cgpa: data?.cgpa != null ? String(data.cgpa) : '',
-                country: data?.country || '',
-            });
-        } catch (error) {
-            console.error('Error loading profile:', error);
-            setProfile({
-                full_name: user?.fullName || '',
-                school: '',
-                major: '',
-                cgpa: '',
-                country: '',
-            });
-        } finally {
-            setLoading(false);
-        }
-        };
-        loadProfile();
-    }, [user]);
+        let active = true;
+        setLoading(true);
+        setInitial(null);
+        void fetchProfile(getToken).then(data => {
+            if (!active || !data) return;
+            const fields: ProfileData = {
+                full_name: data.fullName && data.fullName !== 'Edutu User' ? data.fullName : user.fullName || '',
+                school: data.school ?? '',
+                major: data.major ?? '',
+                cgpa: data.cgpa == null ? '' : String(data.cgpa),
+                country: data.country ?? '',
+                citizenship: data.citizenship ?? '',
+                degree: data.degree ?? '',
+                interests: data.interests?.join(', ') ?? '',
+            };
+            setProfile(fields);
+            setInitial(fields);
+        }).catch(() => {}).finally(() => { if (active) setLoading(false); });
+        return () => { active = false; };
+    }, [user?.id, user?.fullName, getToken, loadAttempt]);
 
     async function handleSave() {
         if (!user) return;
@@ -134,28 +120,21 @@ export default function EditProfileScreen() {
             const cgpaValue =
                 parsedCgpa != null && !Number.isNaN(parsedCgpa) ? parsedCgpa : null;
 
-            // Persist only self-service profile fields. The database owns
-            // protected account state (credits, role, Pro/subscription flags).
-            // On first insert credits receives its schema default of 0; on
-            // conflict this upsert cannot reset an existing balance because the
-            // protected column is absent from the payload. UPDATE(user_id) is
-            // grant-safe and RLS still pins the row to the current Clerk user.
-            const { error } = await supabase
-                .from('profiles')
-                .upsert(
-                    {
-                        user_id: user.id,
-                        full_name: toNullable(profile.full_name),
-                        country: toNullable(profile.country),
-                        school: toNullable(profile.school),
-                        major: toNullable(profile.major),
-                        cgpa: cgpaValue,
-                        updated_at: new Date().toISOString(),
-                    },
-                    { onConflict: 'user_id' },
-                );
-
-            if (error) throw error;
+            if (!initial) return;
+            const patch: ProfileUpdateInput = {};
+            if (profile.full_name !== initial.full_name) patch.fullName = toNullable(profile.full_name);
+            if (profile.major !== initial.major) patch.major = toNullable(profile.major);
+            if (profile.cgpa !== initial.cgpa) patch.cgpa = cgpaValue;
+            for (const field of ['country', 'school', 'degree', 'citizenship'] as const) {
+                if (profile[field] !== initial[field]) patch[field] = toNullable(profile[field]);
+            }
+            if (profile.interests !== initial.interests) {
+                patch.interests = Array.from(new Set((profile.interests ?? '').split(',').map(value => value.trim()).filter(Boolean)));
+            }
+            if (Object.keys(patch).length) {
+                if (!await updateProfile(getToken, patch)) throw new Error(t('edit.saveError'));
+                invalidateProfileRecommendations(user.id);
+            }
             cacheProfileName(user.id, profile.full_name);
 
             // Mirror saved fields into Clerk unsafeMetadata so screens that read
@@ -169,9 +148,14 @@ export default function EditProfileScreen() {
 
                 if (fullName) meta.fullName = fullName;
                 else delete meta.fullName;
-                if (toNullable(profile.country)) meta.country = profile.country!.trim();
-                if (toNullable(profile.school)) meta.schoolName = profile.school!.trim();
-                if (toNullable(profile.major)) meta.education = profile.major!.trim();
+                if ('country' in patch) {
+                    meta.country = patch.country;
+                    delete meta.countryCode;
+                }
+                if ('school' in patch) meta.schoolName = patch.school;
+                if ('major' in patch) meta.fieldOfStudy = patch.major;
+                if ('degree' in patch) meta.pursuit = patch.degree;
+                if ('interests' in patch) meta.interests = patch.interests;
                 await user.update({
                     firstName,
                     lastName,
@@ -205,12 +189,16 @@ export default function EditProfileScreen() {
     const textSecondary = isDark ? '#94A3B8' : '#64748B';
     const inputBorder = isDark ? 'rgba(255,255,255,0.08)' : '#E2E8F0';
 
-    if (loading) {
+    if (loading || !initial) {
         return (
             <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-                <ScreenHeader title={t('edit.title')} showBack />
+                <ScreenHeader flat title={t('edit.title')} showBack />
                 <View style={styles.loadingContainer}>
-                    <BrandedLoader label={t('edit.loadingProfile')} />
+                    {loading ? <BrandedLoader label={t('edit.loadingProfile')} /> : (
+                        <TouchableOpacity accessibilityRole="button" onPress={() => setLoadAttempt(value => value + 1)}>
+                            <Text style={{ color: colors.foreground }}>{t('edit.retryLoad')}</Text>
+                        </TouchableOpacity>
+                    )}
                 </View>
             </SafeAreaView>
         );
@@ -218,7 +206,7 @@ export default function EditProfileScreen() {
 
     return (
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-            <ScreenHeader
+            <ScreenHeader flat
                 title={t('edit.title')}
                 showBack
                 subtitle={t('edit.subtitle')}
@@ -235,13 +223,8 @@ export default function EditProfileScreen() {
                     contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}
                 >
                     {/* Avatar Section */}
-                    <Animated.View entering={FadeInDown.duration(400)} style={styles.avatarSection}>
-                        <LinearGradient
-                            colors={['#6366F1', '#3b82f6', '#3b82f6']}
-                            start={{ x: 0, y: 0 }}
-                            end={{ x: 1, y: 1 }}
-                            style={styles.avatarGradient}
-                        >
+                    <Animated.View entering={FadeInDown.duration(200)} style={styles.avatarSection}>
+                        <View style={[styles.avatarGradient, { backgroundColor: colors.accent }]}>
                             <View style={styles.avatarContent}>
                                 <Avatar
                                     name={user?.fullName || t('edit.userFallback')}
@@ -264,11 +247,11 @@ export default function EditProfileScreen() {
                                     {t('edit.avatarManagedByClerk')}
                                 </Text>
                             </View>
-                        </LinearGradient>
+                        </View>
                     </Animated.View>
 
                     {/* Personal Information */}
-                    <Animated.View entering={FadeInDown.duration(400).delay(100)} style={styles.formSection}>
+                    <Animated.View entering={FadeInDown.duration(200)} style={styles.formSection}>
                         <View style={styles.sectionHeader}>
                             <View style={[styles.sectionIconBox, { backgroundColor: `${colors.primary}15` }]}>
                                 <User size={18} color={colors.primary} />
@@ -305,7 +288,7 @@ export default function EditProfileScreen() {
                             {/* Country — tap to pick from a searchable list */}
                             <TouchableOpacity
                                 activeOpacity={0.7}
-                                onPress={() => setCountryPickerOpen(true)}
+                                onPress={() => setCountryPicker('country')}
                                 style={styles.inputWrapper}
                                 accessibilityRole="button"
                                 accessibilityLabel={t('edit.countryLabel')}
@@ -330,7 +313,7 @@ export default function EditProfileScreen() {
                     </Animated.View>
 
                     {/* Academic Background */}
-                    <Animated.View entering={FadeInDown.duration(400).delay(200)} style={styles.formSection}>
+                    <Animated.View entering={FadeInDown.duration(200)} style={styles.formSection}>
                         <View style={styles.sectionHeader}>
                             <View style={[styles.sectionIconBox, { backgroundColor: '#10B98115' }]}>
                                 <GraduationCap size={18} color="#10B981" />
@@ -411,41 +394,36 @@ export default function EditProfileScreen() {
                         </Card>
                     </Animated.View>
 
-                    {/* Why this matters */}
-                    <Animated.View entering={FadeInUp.duration(400).delay(300)} style={styles.formSection}>
-                        <Card variant="solid" style={[styles.infoCard, { borderColor: `${colors.primary}20` }]}>
-                            <LinearGradient
-                                colors={[`${colors.primary}08`, `${colors.primary}02`]}
-                                style={StyleSheet.absoluteFill}
-                            />
-                            <View style={styles.infoContent}>
-                                <View style={[styles.infoIconBox, { backgroundColor: `${colors.primary}15` }]}>
-                                    <GraduationCap size={20} color={colors.primary} />
-                                </View>
-                                <View style={styles.infoTextContainer}>
-                                    <Text style={[styles.infoTitle, { color: colors.primary }]}>{t('edit.whyTitle')}</Text>
-                                    <Text style={[styles.infoDesc, { color: textSecondary }]}>
-                                        {t('edit.whyDesc')}
-                                    </Text>
-                                </View>
+                    <View style={styles.formSection}>
+                        <Text style={{ fontSize: 18, fontWeight: '500', color: colors.foreground }}>{t('edit.matchingTitle')}</Text>
+                        <Text style={{ color: colors.mutedForeground, marginVertical: 8 }}>{t('edit.matchingHelp')}</Text>
+                        <TouchableOpacity accessibilityRole="button" onPress={() => setCountryPicker('citizenship')} style={{ paddingVertical: 10 }}>
+                            <Text style={{ color: colors.foreground }}>{t('edit.citizenship')}</Text>
+                            <Text style={{ color: colors.primary }}>{profile.citizenship || t('edit.unspecified')}</Text>
+                        </TouchableOpacity>
+                        {profile.citizenship ? <TouchableOpacity accessibilityRole="button" onPress={() => updateField('citizenship', '')}>
+                            <Text style={{ color: colors.primary, paddingVertical: 8 }}>{t('edit.clearCitizenship')}</Text>
+                        </TouchableOpacity> : null}
+                        {(['degree', 'interests'] as const).map(field => (
+                            <View key={field} style={{ marginTop: 12 }}>
+                                <Text style={{ color: colors.foreground }}>{t(`edit.${field}`)}</Text>
+                                <TextInput accessibilityLabel={t(`edit.${field}`)} value={profile[field]}
+                                    onChangeText={value => updateField(field, value)}
+                                    placeholder={t(`edit.${field}Hint`)} placeholderTextColor={colors.mutedForeground}
+                                    style={{ color: colors.foreground, paddingVertical: 10, borderBottomWidth: 1, borderColor: colors.border }} />
                             </View>
-                        </Card>
-                    </Animated.View>
+                        ))}
+                    </View>
 
                     {/* Save Button */}
-                    <Animated.View entering={FadeInUp.duration(400).delay(400)} style={styles.saveSection}>
+                    <Animated.View entering={FadeInUp.duration(200)} style={styles.saveSection}>
                         <AnimatedPressable
                             onPress={handleSave}
                             disabled={saving}
                             style={styles.saveButtonWrapper}
                             hapticFeedback="medium"
                         >
-                            <LinearGradient
-                                colors={['#6366F1', '#3b82f6']}
-                                start={{ x: 0, y: 0 }}
-                                end={{ x: 1, y: 0 }}
-                                style={styles.saveButtonGradient}
-                            >
+                            <View style={[styles.saveButtonGradient, { backgroundColor: colors.accent }]}>
                                 {saving ? (
                                     <ActivityIndicator color="#FFFFFF" size="small" />
                                 ) : (
@@ -454,17 +432,17 @@ export default function EditProfileScreen() {
                                         <Text style={styles.saveButtonText}>{t('edit.saveChanges')}</Text>
                                     </>
                                 )}
-                            </LinearGradient>
+                            </View>
                         </AnimatedPressable>
                     </Animated.View>
                 </ScrollView>
             </KeyboardAvoidingView>
 
             <CountrySelectModal
-                visible={countryPickerOpen}
-                value={profile.country}
-                onSelect={(name) => updateField('country', name)}
-                onClose={() => setCountryPickerOpen(false)}
+                visible={countryPicker !== null}
+                value={countryPicker ? profile[countryPicker] : undefined}
+                onSelect={(name) => countryPicker && updateField(countryPicker, name)}
+                onClose={() => setCountryPicker(null)}
             />
 
             <SuccessDialog
@@ -537,7 +515,7 @@ const styles = StyleSheet.create({
     },
     sectionTitle: {
         fontSize: 16,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     sectionSubtitle: {
         fontSize: 12,
@@ -575,8 +553,7 @@ const styles = StyleSheet.create({
     },
     inputLabelText: {
         fontSize: 10,
-        fontWeight: '600',
-        textTransform: 'uppercase',
+        fontWeight: '500',
         letterSpacing: 0.5,
         marginBottom: 4,
     },
@@ -622,7 +599,7 @@ const styles = StyleSheet.create({
     },
     infoTitle: {
         fontSize: 14,
-        fontWeight: '700',
+        fontWeight: '500',
         marginBottom: 4,
     },
     infoDesc: {
@@ -638,11 +615,6 @@ const styles = StyleSheet.create({
     saveButtonWrapper: {
         borderRadius: 18,
         overflow: 'hidden',
-        shadowColor: '#6366F1',
-        shadowOffset: { width: 0, height: 6 },
-        shadowOpacity: 0.3,
-        shadowRadius: 12,
-        elevation: 8,
     },
     saveButtonGradient: {
         flexDirection: 'row',
@@ -655,6 +627,6 @@ const styles = StyleSheet.create({
     saveButtonText: {
         color: '#FFFFFF',
         fontSize: 16,
-        fontWeight: '700',
+        fontWeight: '500',
     },
 });

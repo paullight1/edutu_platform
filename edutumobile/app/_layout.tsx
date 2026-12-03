@@ -1,16 +1,19 @@
+import { setProductApiTokenGetter } from "../packages/core/src/services/productApi";
 import { Slot } from "expo-router";
 import { StatusBar, setStatusBarStyle } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import { ClerkProvider, ClerkLoaded , useAuth } from "@clerk/clerk-expo";
+import { ClerkProvider, ClerkLoaded, ClerkLoading, useAuth } from "@clerk/clerk-expo";
 import { tokenCache } from "../cache";
+import { AuthStartupScreen } from "../components/auth/AuthStartupScreen";
 import { ThemeProvider, useTheme } from "../components/context/ThemeContext";
 import { OfflineProvider } from "../components/context/OfflineContext";
 import { OfflineBanner } from "../components/ui/OfflineBanner";
 import { ErrorBoundary } from "../components/ui/ErrorBoundary";
 import { useDeepLink } from "../hooks/useDeepLink";
-import { useEffect, useRef } from "react";
-import { AppState, type AppStateStatus, View, Text } from "react-native";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { AppState, type AppStateStatus, View, Text, InteractionManager } from "react-native";
+import { NavigationBar } from "expo-navigation-bar";
 import { setSupabaseAccessTokenGetter } from "../packages/core/src/services/supabase";
 import { flushSignalQueue, setSignalQueueSession } from "../packages/core/src/services/signalQueue";
 import { useInAppUpdatePrompt } from "../lib/updatePrompt";
@@ -22,6 +25,7 @@ import { AppControlProvider } from "../components/context/AppControlContext";
 import { AuthWallProvider } from "../components/context/AuthWallContext";
 import { exitGuestMode } from "../lib/guestModeStore";
 import { syncWidgetSuite } from "../lib/widgetSuiteSync";
+import { syncAutoApplyActivityOwner } from "../lib/autoApplyActivity";
 import { registerWidgetBackgroundRefresh } from "../lib/widgetBackgroundTask";
 import { getConfig } from "../lib/config";
 import { setCrashReportingUser } from "../lib/crashReporting";
@@ -98,7 +102,16 @@ function ConfigErrorScreen({ message }: { message: string }) {
 
 function RootLayoutContent() {
     const { colors, isDark } = useTheme();
-    const { getToken, userId, isSignedIn } = useAuth();
+    const { getToken, userId, isSignedIn, isLoaded } = useAuth();
+    const widgetTokenRef = useRef(getToken);
+    useEffect(() => { widgetTokenRef.current = getToken; }, [getToken]);
+    useLayoutEffect(() => {
+        setProductApiTokenGetter(() => getToken().catch(() => null));
+        return () => setProductApiTokenGetter(undefined);
+    }, [getToken, userId]);
+    useLayoutEffect(() => {
+        if (isLoaded) void syncAutoApplyActivityOwner(userId ?? null);
+    }, [isLoaded, userId]);
     useDeepLink();
     useInAppUpdatePrompt();
 
@@ -129,20 +142,42 @@ function RootLayoutContent() {
     }, [userId]);
 
     useEffect(() => {
-        void syncWidgetSuite({ userId: userId || undefined, getToken });
-    }, [userId, getToken]);
+        if (!isLoaded) return;
+        let task: ReturnType<typeof InteractionManager.runAfterInteractions> | null = null;
+        const timer = setTimeout(() => {
+            task = InteractionManager.runAfterInteractions(() => {
+                void syncWidgetSuite({ userId: userId || undefined, getToken: () => widgetTokenRef.current() });
+            });
+        }, 3500);
+        return () => {
+            clearTimeout(timer);
+            task?.cancel();
+        };
+    }, [userId, isLoaded]);
 
     // Deliver any behavioral signals that queued while offline / unauthed.
     useEffect(() => {
         setSignalQueueSession(userId ?? null, () => getToken().catch(() => null));
-        if (userId) void flushSignalQueue();
-        return () => setSignalQueueSession(null);
+        let task: ReturnType<typeof InteractionManager.runAfterInteractions> | null = null;
+        const timer = setTimeout(() => {
+            task = InteractionManager.runAfterInteractions(() => {
+                if (userId) void flushSignalQueue();
+            });
+        }, 2500);
+        return () => {
+            clearTimeout(timer);
+            task?.cancel();
+            setSignalQueueSession(null);
+        };
     }, [userId, getToken]);
 
     // Register the background task once so iOS keeps the widget fresh even when
     // the app isn't opened. No-op in Expo Go / until the next native rebuild.
     useEffect(() => {
-        void registerWidgetBackgroundRefresh();
+        const task = InteractionManager.runAfterInteractions(() => {
+            void registerWidgetBackgroundRefresh();
+        });
+        return () => task.cancel();
     }, []);
 
     // Keep the latest theme readable inside the AppState listener below without
@@ -186,10 +221,12 @@ function RootLayoutContent() {
                     // Returning to the foreground re-runs iOS's appearance pass,
                     // which can revert the bar to the static default — re-assert.
                     setStatusBarStyle(isDarkRef.current ? "light" : "dark");
-                    void syncWidgetSuite({
-                        userId: userId || undefined,
-                        getToken,
-                    });
+                    if (isLoaded) {
+                        void syncWidgetSuite({
+                            userId: userId || undefined,
+                            getToken: () => widgetTokenRef.current(),
+                        });
+                    }
                     if (userId) {
                         void flushSignalQueue();
                     }
@@ -198,7 +235,7 @@ function RootLayoutContent() {
             },
         );
         return () => subscription.remove();
-    }, [userId, getToken]);
+    }, [userId, isLoaded]);
 
     return (
         <ErrorBoundary message="Something went wrong with the app">
@@ -207,6 +244,9 @@ function RootLayoutContent() {
                     <AppControlProvider>
                         <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.background }}>
                             <StatusBar style={isDark ? "light" : "dark"} />
+                            {/* NavigationBar style names describe the button
+                                color (status-bar semantics), not the app theme. */}
+                            <NavigationBar style={isDark ? "light" : "dark"} />
                             {/* AuthWallProvider is mounted at the root so guest
                                 gating can be raised from anywhere — the home
                                 screen, opportunity detail, and the tab chrome. */}
@@ -255,6 +295,9 @@ export default function RootLayout() {
                     tokenCache={tokenCache}
                     publishableKey={config.clerkPublishableKey}
                 >
+                    <ClerkLoading>
+                        <AuthStartupScreen />
+                    </ClerkLoading>
                     <ClerkLoaded>
                         <ThemeProvider>
                             <RootLayoutContent />

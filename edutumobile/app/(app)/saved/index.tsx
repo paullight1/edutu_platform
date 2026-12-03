@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { Bookmark, Clock, Trash2, ExternalLink, Target, AlertCircle } from "lucide-react-native";
 import { useTheme } from "../../../components/context/ThemeContext";
 import { supabase } from "../../../lib/supabase";
-import { fetchSavedOpportunities, unsaveOpportunity } from "../../../packages/core/src/services/bookmarks";
+import { fetchSavedOpportunities, getCachedSavedOpportunities, unsaveOpportunity } from "../../../packages/core/src/services/bookmarks";
 import { getDeadlineBadge, urgencyColor } from "../../../packages/core/src/utils/deadline";
 import Animated, { FadeInDown } from "react-native-reanimated";
 import { ScreenHeader } from "../../../components/ui/ScreenHeader";
@@ -52,6 +52,29 @@ export default function SavedScreen() {
     });
     const userId = user?.id;
 
+    const mapSaved = useCallback((saved: Awaited<ReturnType<typeof fetchSavedOpportunities>>): SavedOpportunity[] => (
+        saved.map((bookmark) => {
+            const deadline = bookmark.deadline;
+            const daysRemaining = deadline
+                ? Math.ceil((new Date(deadline).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
+                : 999;
+
+            return {
+                id: bookmark.opportunity_id,
+                bookmark_id: bookmark.id,
+                title: bookmark.title || t('shared.opportunity'),
+                organization: bookmark.organization || t('shared.unknown'),
+                deadline: deadline || '',
+                category: bookmark.category || '',
+                location: bookmark.location || '',
+                image: bookmark.image || '',
+                match: bookmark.match_score || 0,
+                created_at: bookmark.created_at || '',
+                daysRemaining,
+            };
+        })
+    ), [t]);
+
     // Loading starts true and is only ever cleared by the fetch below (no
     // synchronous setLoading(true) inside the effect-invoked fetch — the
     // signed-out bail-out is derived at render instead).
@@ -59,39 +82,27 @@ export default function SavedScreen() {
         if (!userId) return;
         try {
             const saved = await fetchSavedOpportunities(supabase, userId, getTokenRef.current);
-            const mapped: SavedOpportunity[] = saved.map((bookmark) => {
-                const deadline = bookmark.deadline;
-                const daysRemaining = deadline
-                    ? Math.ceil((new Date(deadline).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
-                    : 999;
-
-                return {
-                    id: bookmark.opportunity_id,
-                    bookmark_id: bookmark.id,
-                    title: bookmark.title || t('shared.opportunity'),
-                    organization: bookmark.organization || t('shared.unknown'),
-                    deadline: deadline || '',
-                    category: bookmark.category || '',
-                    location: bookmark.location || '',
-                    image: bookmark.image || '',
-                    match: bookmark.match_score || 0,
-                    created_at: bookmark.created_at || '',
-                    daysRemaining,
-                };
-            });
-
-            setSavedOpps(mapped);
+            setSavedOpps(mapSaved(saved));
         } catch (error) {
             console.error('Error fetching saved opportunities:', error);
         } finally {
             setLoading(false);
             setRefreshing(false);
         }
-    }, [userId, t]);
+    }, [mapSaved, userId]);
 
     useEffect(() => {
-        fetchSaved();
-    }, [fetchSaved]);
+        let active = true;
+        if (userId) {
+            void getCachedSavedOpportunities(userId).then((cached) => {
+                if (!active || cached.length === 0) return;
+                setSavedOpps(mapSaved(cached));
+                setLoading(false);
+            });
+        }
+        void fetchSaved();
+        return () => { active = false; };
+    }, [fetchSaved, mapSaved, userId]);
 
     const removeBookmark = async (bookmarkId: string) => {
         if (!user) return;
@@ -138,7 +149,7 @@ export default function SavedScreen() {
     if (effectiveLoading) {
         return (
             <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'left', 'right']}>
-                <ScreenHeader title={t('saved.title')} showBack />
+                <ScreenHeader flat title={t('saved.title')} showBack />
                 <ScrollView
                     style={{ flex: 1 }}
                     contentContainerStyle={styles.loadingContainer}
@@ -155,7 +166,7 @@ export default function SavedScreen() {
     return (
         <ErrorBoundary message={t('saved.errorBoundary')}>
         <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'left', 'right']}>
-            <ScreenHeader
+            <ScreenHeader flat
                 title={t('saved.title')}
                 showBack
                 subtitle={t('shared.savedCount', { count: savedOpps.length })}
@@ -182,7 +193,7 @@ export default function SavedScreen() {
                 ) : (
                     <>
                         {/* Filter Tabs */}
-                        <Animated.View entering={FadeInDown} style={styles.filterContainer}>
+                        <Animated.View entering={FadeInDown.duration(200)} style={styles.filterContainer}>
                             <TouchableOpacity
                                 style={[styles.filterTab, filter === 'all' && { backgroundColor: colors.accent }]}
                                 onPress={() => setFilter('all')}
@@ -232,10 +243,10 @@ export default function SavedScreen() {
                                 body=""
                             />
                         ) : (
-                            filteredOpps.map((opp, index) => (
+                            filteredOpps.map(opp => (
                                 <Animated.View
                                     key={opp.id}
-                                    entering={FadeInDown.delay(index * 50)}
+                                    entering={FadeInDown.duration(200)}
                                 >
                                     <TouchableOpacity
                                         style={[styles.oppCard, { backgroundColor: colors.card, borderColor: colors.border }]}
@@ -348,18 +359,13 @@ const styles = StyleSheet.create({
     },
     filterTabText: {
         fontSize: 13,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     oppCard: {
         borderRadius: 16,
         marginBottom: 16,
         borderWidth: 1,
         overflow: 'hidden',
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.08,
-        shadowRadius: 8,
-        elevation: 3,
     },
     oppImage: {
         width: '100%',
@@ -379,7 +385,7 @@ const styles = StyleSheet.create({
     },
     oppTitle: {
         fontSize: 16,
-        fontWeight: '700',
+        fontWeight: '500',
         flex: 1,
         marginRight: 8,
     },
@@ -395,7 +401,7 @@ const styles = StyleSheet.create({
     matchText: {
         color: '#FFFFFF',
         fontSize: 11,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     oppOrg: {
         fontSize: 14,
@@ -416,11 +422,11 @@ const styles = StyleSheet.create({
     },
     detailText: {
         fontSize: 13,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     categoryTag: {
         fontSize: 12,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     oppActions: {
         flexDirection: 'row',
@@ -434,7 +440,7 @@ const styles = StyleSheet.create({
     },
     viewBtnText: {
         fontSize: 14,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     removeBtn: {
         padding: 8,
@@ -456,7 +462,7 @@ const styles = StyleSheet.create({
     },
     emptyTitle: {
         fontSize: 20,
-        fontWeight: 'bold',
+        fontWeight: '500',
         marginBottom: 8,
         textAlign: 'center',
     },
@@ -477,7 +483,7 @@ const styles = StyleSheet.create({
     emptyBtnText: {
         color: '#FFFFFF',
         fontSize: 14,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     profileStatusBar: {
         flexDirection: 'row',
@@ -492,6 +498,6 @@ const styles = StyleSheet.create({
     profileStatusText: {
         flex: 1,
         fontSize: 12,
-        fontWeight: '600',
+        fontWeight: '500',
     },
 });

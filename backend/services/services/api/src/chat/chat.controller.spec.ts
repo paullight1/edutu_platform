@@ -29,7 +29,7 @@ describe("ChatController.sendMessageStream", () => {
         }),
     );
     const controller = new ChatController({
-      sendMessage,
+      httpTurn: sendMessage,
     } as unknown as ChatService);
     const response = responseStub();
 
@@ -56,7 +56,7 @@ describe("ChatController.sendMessageStream", () => {
     });
     const sendMessage = jest.fn().mockRejectedValue(abortError);
     const controller = new ChatController({
-      sendMessage,
+      httpTurn: sendMessage,
     } as unknown as ChatService);
     const response = responseStub();
 
@@ -69,6 +69,6 @@ describe("ChatController.sendMessageStream", () => {
     response.emit("close");
 
     await expect(pending).resolves.toBeUndefined();
-    expect(response.write).toHaveBeenCalledTimes(1); // turn.start only
+    expect(response.write).not.toHaveBeenCalled(); // disconnected before metering completed
   });
 });

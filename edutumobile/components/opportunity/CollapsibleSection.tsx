@@ -1,6 +1,5 @@
 import React, { useCallback, useMemo, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { LinearGradient } from "expo-linear-gradient";
 import { ChevronDown } from "lucide-react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 import { useTheme } from "../context/ThemeContext";
@@ -67,10 +66,10 @@ export function CollapsibleSection({
   showLessLabel = "Show less",
   children,
 }: CollapsibleSectionProps) {
-  const { colors, isDark, reducedMotion } = useTheme();
+  const { colors, reducedMotion } = useTheme();
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [fullContentVisible, setFullContentVisible] = useState(false);
-  const textSecondary = isDark ? "#94A3B8" : "#64748B";
+  const textSecondary = colors.textSecondary;
   const wantsProgressiveDisclosure = progressiveDisclosure ?? defaultExpanded;
   const narrativeText = useMemo(
     () => extractNarrativeText(children),
@@ -101,6 +100,7 @@ export function CollapsibleSection({
     <View style={[styles.wrap, { borderTopColor: colors.border }]}>
       <AnimatedPressable
         onPress={toggle}
+        focusColor={colors.accent}
         scaleTo={0.99}
         hapticFeedback="selection"
         style={styles.headerHit}
@@ -138,11 +138,6 @@ export function CollapsibleSection({
           <View
             style={[
               styles.chevron,
-              {
-                backgroundColor: isDark
-                  ? "rgba(255,255,255,0.06)"
-                  : "rgba(15,23,42,0.05)",
-              },
               expanded && { transform: [{ rotate: "180deg" }] },
             ]}
           >
@@ -167,14 +162,6 @@ export function CollapsibleSection({
             ]}
           >
             {displayChildren}
-            {contentIsClipped ? (
-              <LinearGradient
-                testID="collapsible-content-fade"
-                pointerEvents="none"
-                colors={["transparent", colors.background]}
-                style={styles.contentFade}
-              />
-            ) : null}
           </View>
 
           {useProgressiveDisclosure ? (
@@ -230,26 +217,17 @@ const styles = StyleSheet.create({
   },
   headerText: { flex: 1, gap: 4 },
   titleRow: { flexDirection: "row", alignItems: "baseline", gap: 8 },
-  title: { fontSize: 17, fontWeight: "700", flexShrink: 1 },
-  meta: { fontSize: 13, fontWeight: "600" },
+  title: { fontSize: 17, fontWeight: "500", flexShrink: 1 },
+  meta: { fontSize: 13, fontWeight: "500" },
   preview: { fontSize: 13, lineHeight: 19 },
   chevron: {
     width: 28,
     height: 28,
-    borderRadius: 999,
     alignItems: "center",
     justifyContent: "center",
-    borderCurve: "continuous",
   },
   body: { paddingBottom: 18, gap: 10 },
   contentClip: { gap: 10, position: "relative" },
-  contentFade: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: 78,
-  },
   viewMoreButton: {
     alignSelf: "stretch",
     minHeight: 42,
@@ -267,6 +245,6 @@ const styles = StyleSheet.create({
   },
   viewMoreText: {
     fontSize: 14,
-    fontWeight: "700",
+    fontWeight: "500",
   },
 });

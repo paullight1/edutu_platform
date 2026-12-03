@@ -21,10 +21,15 @@ export interface ServerMatch {
   score: number;
   reasons: MatchReason[];
   risks: string[];
+  eligibilityStatus: "matched" | "unknown" | "ineligible";
+  eligibilityPolicy: string | null;
 }
 
-export interface ServerMatchEntry extends ServerMatch {
+export interface ServerMatchEntry
+  extends Omit<ServerMatch, "eligibilityStatus" | "eligibilityPolicy"> {
   id: string;
+  eligibilityStatus?: ServerMatch["eligibilityStatus"];
+  eligibilityPolicy?: string | null;
 }
 
 interface StoredMatch extends ServerMatch {
@@ -188,6 +193,8 @@ export function primeServerMatches(
       score: entry.score,
       reasons: entry.reasons ?? [],
       risks: entry.risks ?? [],
+      eligibilityStatus: entry.eligibilityStatus ?? "unknown",
+      eligibilityPolicy: entry.eligibilityPolicy ?? null,
       savedAt: now,
     };
   });
@@ -213,7 +220,13 @@ export function getServerMatch(
   if (!entry) return null;
   if (Date.now() - entry.savedAt > MATCH_FRESH_MS) return null;
 
-  return { score: entry.score, reasons: entry.reasons, risks: entry.risks };
+  return {
+    score: entry.score,
+    reasons: entry.reasons,
+    risks: entry.risks,
+    eligibilityStatus: entry.eligibilityStatus ?? "unknown",
+    eligibilityPolicy: entry.eligibilityPolicy ?? null,
+  };
 }
 
 /** Subscribe to store updates (prime/clear). Returns an unsubscribe fn. */

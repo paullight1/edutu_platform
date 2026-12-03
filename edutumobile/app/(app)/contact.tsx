@@ -22,7 +22,7 @@ import { useToast } from '../../components/context/ToastContext';
 import { useTranslation } from 'react-i18next';
 
 const API_URL = (
-    process.env.EXPO_PUBLIC_API_URL || 'https://edutu-platform.onrender.com'
+    process.env.EXPO_PUBLIC_API_URL || 'https://backend.edutu.org'
 ).replace(/\/$/, '');
 
 const SUPPORT_EMAIL = 'my.edutu@gmail.com';
@@ -158,7 +158,7 @@ export default function ContactScreen() {
             style={[styles.container, { backgroundColor: colors.background }]}
             edges={['top', 'left', 'right']}
         >
-            <ScreenHeader
+            <ScreenHeader flat
                 title={
                     isBug
                         ? t('contact.bugTitle', { defaultValue: 'Report a bug' })
@@ -169,7 +169,7 @@ export default function ContactScreen() {
 
             <KeyboardAvoidingView
                 style={styles.flex}
-                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
             >
                 <ScrollView
                     style={styles.flex}
@@ -360,7 +360,7 @@ export default function ContactScreen() {
                             {t('contact.orEmail', {
                                 defaultValue: 'Or email us at',
                             })}{' '}
-                            <Text style={{ color: colors.accent, fontWeight: '700' }}>
+                            <Text style={{ color: colors.accent, fontWeight: '500' }}>
                                 {SUPPORT_EMAIL}
                             </Text>
                         </Text>
@@ -402,11 +402,11 @@ const styles = StyleSheet.create({
     },
     toggleText: {
         fontSize: 13,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     label: {
         fontSize: 13,
-        fontWeight: '700',
+        fontWeight: '500',
         marginBottom: 8,
     },
     input: {
@@ -433,7 +433,7 @@ const styles = StyleSheet.create({
     submitText: {
         color: '#ffffff',
         fontSize: 16,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     emailFallback: {
         alignItems: 'center',

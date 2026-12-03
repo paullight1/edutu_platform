@@ -9,13 +9,16 @@ export async function fetchWithTimeout(
   init: RequestInit = {},
   timeoutMs = 9000,
 ): Promise<Response> {
-  if (init.signal) return fetch(url, init);
   const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (init.signal?.aborted) abort();
+  else init.signal?.addEventListener('abort', abort, { once: true });
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } finally {
     clearTimeout(timer);
+    init.signal?.removeEventListener('abort', abort);
   }
 }
 
@@ -37,9 +40,13 @@ export async function getJson<T>(
   init: RequestInit = {},
   timeoutMs = 9000,
 ): Promise<T> {
-  return dedupe(`GET:${url}`, async () => {
+  const run = async () => {
     const res = await fetchWithTimeout(url, init, timeoutMs);
     if (!res.ok) throw new Error(`Request failed: ${res.status}`);
     return (await res.json()) as T;
-  });
+  };
+  // Independent cancellation must not cancel another consumer. Headers may
+  // include account credentials, so never coalesce across different headers.
+  if (init.signal || init.headers) return run();
+  return dedupe(`GET:${url}:${timeoutMs}`, run);
 }

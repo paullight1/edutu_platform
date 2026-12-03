@@ -11,8 +11,10 @@ import ApplicationsPage from "../ApplicationsPage";
 import {
   getApplicationPage,
   getApplicationHistory,
+  removeApplication,
   updateApplicationStatus,
 } from "../../services/applications";
+import { ProductApiError } from "../../services/productApi";
 
 const { getToken, user } = vi.hoisted(() => ({
   getToken: vi.fn(),
@@ -38,6 +40,7 @@ vi.mock("../../services/applications", async (original) => ({
   ...(await original<typeof import("../../services/applications")>()),
   getApplicationPage: vi.fn(),
   getApplicationHistory: vi.fn(),
+  removeApplication: vi.fn(),
   updateApplicationStatus: vi.fn(),
   getApplicationOpportunityIds: vi.fn().mockResolvedValue([]),
   fetchAnswerBankCount: vi.fn().mockResolvedValue(0),
@@ -79,6 +82,24 @@ describe("ApplicationsPage recovery and loading", () => {
     renderPage();
     expect(await screen.findByText(row.opportunity_title)).toBeVisible();
     expect(getApplicationHistory).not.toHaveBeenCalled();
+  });
+
+  it("requires a separate confirmation to remove an application with an unconfirmed submission", async () => {
+    vi.mocked(getApplicationPage).mockResolvedValue(page());
+    vi.mocked(removeApplication).mockRejectedValueOnce(new ProductApiError(
+      "Check the provider first.", 409, "auto_apply_unconfirmed",
+    )).mockResolvedValueOnce(undefined);
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+    const removeAnyway = await screen.findByRole("button", { name: "Remove anyway" });
+    expect(screen.getByText(/The provider may have received your application/)).toBeVisible();
+    expect(screen.getByText(row.opportunity_title)).toBeVisible();
+    expect(removeApplication).toHaveBeenCalledExactlyOnceWith(row.id, "token", false);
+    fireEvent.click(removeAnyway);
+    await waitFor(() => expect(screen.queryByText(row.opportunity_title)).not.toBeInTheDocument());
+    expect(removeApplication).toHaveBeenLastCalledWith(row.id, "token", true);
   });
 
   it("keeps the current list visible throughout refresh", async () => {

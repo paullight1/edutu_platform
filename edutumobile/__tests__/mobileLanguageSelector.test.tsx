@@ -40,7 +40,7 @@ describe('LanguageSelector', () => {
     const { getByLabelText, queryByLabelText } = render(<LanguageSelector />);
 
     // The trigger reports the current choice without expanding anything...
-    expect(getByLabelText('App Language').props.accessibilityValue).toEqual({ text: 'English' });
+    expect(getByLabelText('App language').props.accessibilityValue).toEqual({ text: 'English' });
     // ...and none of the other languages are on screen.
     for (const lang of SUPPORTED_LANGUAGES.filter((l) => l.code !== 'en')) {
       expect(queryByLabelText(lang.name)).toBeNull();
@@ -49,7 +49,7 @@ describe('LanguageSelector', () => {
 
   it('opens a sheet listing every supported language', async () => {
     const { getByLabelText, getAllByLabelText } = render(<LanguageSelector />);
-    fireEvent.press(getByLabelText('App Language'));
+    fireEvent.press(getByLabelText('App language'));
 
     await waitFor(() => expect(getAllByLabelText('French')).toHaveLength(1));
     for (const lang of SUPPORTED_LANGUAGES) {
@@ -60,7 +60,7 @@ describe('LanguageSelector', () => {
   it('marks only the active language as selected', async () => {
     mockCurrent = 'fr';
     const { getByLabelText } = render(<LanguageSelector />);
-    fireEvent.press(getByLabelText('App Language'));
+    fireEvent.press(getByLabelText('App language'));
 
     await waitFor(() => expect(getByLabelText('French').props.accessibilityState.selected).toBe(true));
     expect(getByLabelText('English').props.accessibilityState.selected).toBe(false);
@@ -68,7 +68,7 @@ describe('LanguageSelector', () => {
 
   it('applies a chosen language and collapses again', async () => {
     const { getByLabelText, queryByLabelText } = render(<LanguageSelector />);
-    fireEvent.press(getByLabelText('App Language'));
+    fireEvent.press(getByLabelText('App language'));
 
     await waitFor(() => expect(getByLabelText('Swahili')).toBeTruthy());
     fireEvent.press(getByLabelText('Swahili'));
@@ -76,12 +76,12 @@ describe('LanguageSelector', () => {
     await waitFor(() => expect(mockSetAppLanguage).toHaveBeenCalledWith('sw'));
     // Sheet closed, and the trigger now reflects the new choice.
     await waitFor(() => expect(queryByLabelText('French')).toBeNull());
-    expect(getByLabelText('App Language').props.accessibilityValue).toEqual({ text: 'Kiswahili' });
+    expect(getByLabelText('App language').props.accessibilityValue).toEqual({ text: 'Kiswahili' });
   });
 
   it('does not re-apply the language already in use', async () => {
     const { getByLabelText, queryByLabelText } = render(<LanguageSelector />);
-    fireEvent.press(getByLabelText('App Language'));
+    fireEvent.press(getByLabelText('App language'));
 
     await waitFor(() => expect(getByLabelText('English')).toBeTruthy());
     fireEvent.press(getByLabelText('English'));

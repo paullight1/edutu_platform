@@ -16,7 +16,7 @@ export default function LanguageSwitcher() {
       value={active}
       onChange={(event) => changeLanguage(event.target.value as SupportedLanguage)}
       aria-label={t("settings.language.title")}
-      className="h-11 w-full rounded-xl border border-subtle bg-white px-3 text-sm font-semibold text-text-secondary outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/20"
+      className="h-11 w-full rounded-[6px] border border-subtle bg-surface-layer px-3 text-sm font-medium text-text-secondary outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/20"
     >
       {supportedLanguages.map((lang) => (
         <option key={lang.code} value={lang.code}>

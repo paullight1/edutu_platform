@@ -1,5 +1,9 @@
 # Edutu Platform - Agent Guidelines
 
+## Design rules
+
+Every agent working on an Edutu interface must read and follow [design_rules.md](./design_rules.md) before designing, implementing, or reviewing UI changes.
+
 ## Project Structure
 
 ```

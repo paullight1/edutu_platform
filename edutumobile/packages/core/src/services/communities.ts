@@ -1,4 +1,4 @@
-import { getApiBaseUrl, throwIfBillingResponse, type GetAuthToken } from './productApi';
+import { AiBillingError, getApiBaseUrl, throwIfBillingResponse, type GetAuthToken } from './productApi';
 
 // Mirrors backend src/communities — Group Discussions: a group is a small,
 // opt-in room, optionally pinned to one opportunity, that members chat in.
@@ -280,6 +280,7 @@ export interface CommunityMessage {
   createdAt: string;
   deletedAt: string | null;
   deletedBy: string | null;
+  commentCount?: number;
   /**
    * OPTIONAL, and the reason is worth reading: every message from the REST API
    * carries one, but a message delivered over Supabase Realtime is the raw
@@ -608,10 +609,11 @@ async function requestCommunityApi<T>(
 
   // Clerk's getToken can stall indefinitely on a flaky connection (it may
   // refresh the session over the network) — cap it so callers never hang.
+  let tokenTimeout: ReturnType<typeof setTimeout> | undefined;
   const token = await Promise.race([
-    getAuthToken(),
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
-  ]);
+    Promise.resolve().then(() => getAuthToken()),
+    new Promise<null>((resolve) => { tokenTimeout = setTimeout(() => resolve(null), Math.min(timeoutMs, 3500)); }),
+  ]).finally(() => clearTimeout(tokenTimeout));
   if (!token) {
     // Thrown, not returned as null: an anonymous request would come back 401
     // and the caller would show a generic failure for a fixable state.
@@ -619,7 +621,10 @@ async function requestCommunityApi<T>(
   }
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const abort = () => controller.abort();
+  if (options.signal?.aborted) abort();
+  else options.signal?.addEventListener('abort', abort, { once: true });
+  const timeout = setTimeout(abort, timeoutMs);
 
   const hasBody = options.body !== undefined && options.body !== null;
   const headers = {
@@ -629,33 +634,50 @@ async function requestCommunityApi<T>(
     Authorization: `Bearer ${token}`,
   };
 
-  let response: Response;
   try {
-    response = await fetch(`${apiBaseUrl}${path.startsWith('/') ? path : `/${path}`}`, {
+    const response = await fetch(`${apiBaseUrl}${path.startsWith('/') ? path : `/${path}`}`, {
       ...options,
       headers,
-      signal: options.signal || controller.signal,
+      signal: controller.signal,
     });
-  } catch {
+    if (!response.ok) {
+      await throwIfBillingResponse(response);
+      const body = await response.json().catch(() => null);
+      throw new CommunityApiError(extractMessage(body, response.status), response.status);
+    }
+    if (response.status === 204) return {} as T;
+    return await response.json().catch(() => {
+      if (controller.signal.aborted) throw new CommunityApiError("We couldn't reach Edutu. Check your connection and try again.", 0);
+      return {} as T;
+    }) as T;
+  } catch (error) {
+    if (error instanceof CommunityApiError || error instanceof AiBillingError) throw error;
     throw new CommunityApiError("We couldn't reach Edutu. Check your connection and try again.", 0);
   } finally {
     clearTimeout(timeout);
+    options.signal?.removeEventListener('abort', abort);
   }
+}
 
-  if (!response.ok) {
-    // Billing refusals keep the shared AiBillingError shape so the existing
-    // paywall handling still recognises them.
-    await throwIfBillingResponse(response);
-    const body = await response.json().catch(() => null);
-    throw new CommunityApiError(extractMessage(body, response.status), response.status);
-  }
+const COMMUNITY_THREAD_PAGE_SIZE = 20;
 
-  if (response.status === 204) return {} as T;
-  try {
-    return (await response.json()) as T;
-  } catch {
-    return {} as T;
-  }
+function postPath(groupId: string, postId: string) {
+  return `/communities/groups/${encodeURIComponent(groupId)}/posts/${encodeURIComponent(postId)}`;
+}
+
+export function fetchPostThread(groupId: string, postId: string, offset: number, getToken: GetAuthToken, signal?: AbortSignal) {
+  return requestCommunityApi<{
+    post: CommunityMessage;
+    comments: CommunityMessage[];
+    nextOffset?: number | null;
+    canComment?: boolean;
+  }>(`${postPath(groupId, postId)}?limit=${COMMUNITY_THREAD_PAGE_SIZE}&offset=${offset}`, { signal }, getToken, 12_000);
+}
+
+export function sendPostComment(groupId: string, postId: string, body: string, getToken: GetAuthToken, signal?: AbortSignal) {
+  return requestCommunityApi<CommunityMessage>(`${postPath(groupId, postId)}/comments`, {
+    method: 'POST', signal, body: JSON.stringify({ body: body.trim() }),
+  }, getToken, 12_000);
 }
 
 /** Strips undefined keys so an optional field is absent, not `null`. */

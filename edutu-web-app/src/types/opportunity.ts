@@ -41,6 +41,8 @@ export interface Opportunity {
   difficulty?: OpportunityDifficulty | null;
   applicants?: string;
   successRate?: string;
+  status?: string;
+  verifiedProviderUrl?: string;
   applyUrl?: string;
   /** Canonical public source article URL, used to identify duplicate imports. */
   sourceUrl?: string;

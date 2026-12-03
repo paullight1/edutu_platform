@@ -15,7 +15,6 @@ import { BookOpen, Users, Plus,
     ArrowRight, Info, AlertCircle, Gift, Target,
     Map, Eye, PenLine, Trash2
 } from 'lucide-react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useTheme } from '../../components/context/ThemeContext';
 import { ScreenHeader } from '../../components/ui/ScreenHeader';
 import { LoadState } from '../../components/ui/LoadState';
@@ -27,7 +26,7 @@ import { toSafeUUID } from '@edutu/core/src/utils/auth';
 import { useCreatorAccess } from '@edutu/core/src/hooks/useCreatorAccess';
 
 const { width } = Dimensions.get('window');
-const API_URL = (process.env.EXPO_PUBLIC_API_URL || 'https://edutu-platform.onrender.com').replace(/\/$/, '');
+const API_URL = (process.env.EXPO_PUBLIC_API_URL || 'https://backend.edutu.org').replace(/\/$/, '');
 
 /** fetch() that aborts after `ms` so a cold Render backend can't hang the UI forever. */
 async function fetchWithTimeout(url: string, init: RequestInit = {}, ms = 15000): Promise<Response> {
@@ -536,7 +535,7 @@ export default function CreatorDashboard() {
     if (accessLoading || (!!user && loading)) {
         return (
             <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-                <ScreenHeader title={t('creatorDashboard.title')} showBack />
+                <ScreenHeader flat title={t('creatorDashboard.title')} showBack />
                 <LoadState
                     label={t('creatorDashboard.loading')}
                     onRetry={retryLoading}
@@ -549,7 +548,7 @@ export default function CreatorDashboard() {
     if (dashError) {
         return (
             <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-                <ScreenHeader title={t('creatorDashboard.title')} showBack />
+                <ScreenHeader flat title={t('creatorDashboard.title')} showBack />
                 <LoadState
                     error
                     label={t('creatorDashboard.loading')}
@@ -563,7 +562,7 @@ export default function CreatorDashboard() {
     // ─── DASHBOARD (open to everyone — personal roadmaps for all) ────────────
     return (
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-            <ScreenHeader title={t('creatorDashboard.title')} showBack subtitle={t('creatorDashboard.subtitle')} />
+            <ScreenHeader flat title={t('creatorDashboard.title')} showBack subtitle={t('creatorDashboard.subtitle')} />
 
             <ScrollView
                 showsVerticalScrollIndicator={false}
@@ -614,18 +613,13 @@ export default function CreatorDashboard() {
                     not approved + reapply (rejected) / publish upsell (never applied) */}
                 {isPending ? (
                     <View style={styles.rewardBanner}>
-                        <LinearGradient
-                            colors={isDark ? ['#1E1B4B', '#312E81'] : ['#E0E7FF', '#C7D2FE']}
-                            start={{ x: 0, y: 0 }}
-                            end={{ x: 1, y: 1 }}
-                            style={styles.rewardGradient}
-                        >
+                        <View style={[styles.rewardGradient, { backgroundColor: colors.card }]}>
                             <Clock color={isDark ? "#818CF8" : "#4F46E5"} size={28} />
                             <View style={styles.rewardTextGroup}>
                                 <Text style={[styles.rewardTitle, { color: isDark ? "white" : "#1E1B4B" }]}>{t('creatorDashboard.access.pendingBadge')}</Text>
                                 <Text style={[styles.rewardText, { color: isDark ? "#A5B4FC" : "#4338CA" }]}>{t('creatorDashboard.access.pendingDesc')}</Text>
                             </View>
-                        </LinearGradient>
+                        </View>
                     </View>
                 ) : isRejected ? (
                     <TouchableOpacity
@@ -633,36 +627,26 @@ export default function CreatorDashboard() {
                         activeOpacity={0.85}
                         onPress={() => router.push('/creator-apply')}
                     >
-                        <LinearGradient
-                            colors={isDark ? ['#1E1B4B', '#312E81'] : ['#E0E7FF', '#C7D2FE']}
-                            start={{ x: 0, y: 0 }}
-                            end={{ x: 1, y: 1 }}
-                            style={styles.rewardGradient}
-                        >
+                        <View style={[styles.rewardGradient, { backgroundColor: colors.card }]}>
                             <AlertCircle color={isDark ? "#818CF8" : "#4F46E5"} size={28} />
                             <View style={styles.rewardTextGroup}>
                                 <Text style={[styles.rewardTitle, { color: isDark ? "white" : "#1E1B4B" }]}>{t('creatorDashboard.access.rejectedBadge')}</Text>
                                 <Text style={[styles.rewardText, { color: isDark ? "#A5B4FC" : "#4338CA" }]}>{t('creatorDashboard.access.rejectedDesc')}</Text>
                             </View>
                             <ChevronRight color={isDark ? "#A5B4FC" : "#4338CA"} size={20} />
-                        </LinearGradient>
+                        </View>
                     </TouchableOpacity>
                 ) : isApproved ? (
                     <View style={styles.rewardBanner}>
-                        <LinearGradient
-                            colors={isDark ? ['#1E1B4B', '#312E81'] : ['#E0E7FF', '#C7D2FE']}
-                            start={{ x: 0, y: 0 }}
-                            end={{ x: 1, y: 1 }}
-                            style={styles.rewardGradient}
-                        >
+                        <View style={[styles.rewardGradient, { backgroundColor: colors.card }]}>
                             <Award color={isDark ? "#818CF8" : "#4F46E5"} size={28} />
                             <View style={styles.rewardTextGroup}>
                                 <Text style={[styles.rewardTitle, { color: isDark ? "white" : "#1E1B4B" }]}>{t('creatorDashboard.rewards.title')}</Text>
                                 <Text style={[styles.rewardText, { color: isDark ? "#A5B4FC" : "#4338CA" }]}>
-                                    <Trans t={t} i18nKey="creatorDashboard.rewards.text" components={{ bold: <Text style={{ fontWeight: '800' }} /> }} />
+                                    <Trans t={t} i18nKey="creatorDashboard.rewards.text" components={{ bold: <Text style={{ fontWeight: '500' }} /> }} />
                                 </Text>
                             </View>
-                        </LinearGradient>
+                        </View>
                     </View>
                 ) : (
                     <TouchableOpacity
@@ -670,19 +654,14 @@ export default function CreatorDashboard() {
                         activeOpacity={0.85}
                         onPress={() => router.push('/creator-apply')}
                     >
-                        <LinearGradient
-                            colors={isDark ? ['#1E1B4B', '#312E81'] : ['#E0E7FF', '#C7D2FE']}
-                            start={{ x: 0, y: 0 }}
-                            end={{ x: 1, y: 1 }}
-                            style={styles.rewardGradient}
-                        >
+                        <View style={[styles.rewardGradient, { backgroundColor: colors.card }]}>
                             <Gift color={isDark ? "#818CF8" : "#4F46E5"} size={28} />
                             <View style={styles.rewardTextGroup}>
                                 <Text style={[styles.rewardTitle, { color: isDark ? "white" : "#1E1B4B" }]}>{t('creatorDashboard.upsell.title')}</Text>
                                 <Text style={[styles.rewardText, { color: isDark ? "#A5B4FC" : "#4338CA" }]}>{t('creatorDashboard.upsell.text')}</Text>
                             </View>
                             <ChevronRight color={isDark ? "#A5B4FC" : "#4338CA"} size={20} />
-                        </LinearGradient>
+                        </View>
                     </TouchableOpacity>
                 )}
 
@@ -704,7 +683,7 @@ export default function CreatorDashboard() {
                             <AlertCircle size={16} color="#F59E0B" />
                             <Text style={[styles.infoCalloutText, { color: textSecondary }]}>
                                 {t('creatorDashboard.listDegraded')}{' '}
-                                <Text style={{ color: colors.accent, fontWeight: '700' }}>{t('creatorDashboard.listDegradedRetry')}</Text>
+                                <Text style={{ color: colors.accent, fontWeight: '500' }}>{t('creatorDashboard.listDegradedRetry')}</Text>
                             </Text>
                         </TouchableOpacity>
                     )}
@@ -855,7 +834,7 @@ export default function CreatorDashboard() {
                                     <View style={[styles.infoCallout, { backgroundColor: `${colors.accent}08`, borderColor: `${colors.accent}20` }]}>
                                         <Info size={16} color={colors.accent} />
                                         <Text style={[styles.infoCalloutText, { color: textSecondary }]}>
-                                            <Trans t={t} i18nKey="creatorDashboard.wizard.basicsCallout" components={{ bold: <Text style={{ fontWeight: '700', color: colors.accent }} /> }} />
+                                            <Trans t={t} i18nKey="creatorDashboard.wizard.basicsCallout" components={{ bold: <Text style={{ fontWeight: '500', color: colors.accent }} /> }} />
                                         </Text>
                                     </View>
 
@@ -973,7 +952,7 @@ export default function CreatorDashboard() {
                                     <View style={[styles.infoCallout, { backgroundColor: 'rgba(59, 130, 246, 0.08)', borderColor: 'rgba(59, 130, 246, 0.2)' }]}>
                                         <Target size={16} color="#3b82f6" />
                                         <Text style={[styles.infoCalloutText, { color: textSecondary }]}>
-                                            <Trans t={t} i18nKey="creatorDashboard.wizard.curriculumCallout" components={{ bold: <Text style={{ fontWeight: '700', color: '#3b82f6' }} /> }} />
+                                            <Trans t={t} i18nKey="creatorDashboard.wizard.curriculumCallout" components={{ bold: <Text style={{ fontWeight: '500', color: '#3b82f6' }} /> }} />
                                         </Text>
                                     </View>
 
@@ -1260,7 +1239,7 @@ const styles = StyleSheet.create({
     },
     longLoadTitle: {
         fontSize: 13,
-        fontWeight: '700',
+        fontWeight: '500',
         marginBottom: 4,
     },
     longLoadText: {
@@ -1282,87 +1261,87 @@ const styles = StyleSheet.create({
     },
     longLoadBtnText: {
         fontSize: 11,
-        fontWeight: '700',
+        fontWeight: '500',
     },
 
     // Access Guard
     accessGuardContent: { paddingHorizontal: 28, paddingVertical: 34, flexGrow: 1, justifyContent: 'center' },
     accessGuardCard: { alignItems: 'center' },
     accessIconBox: { width: 80, height: 80, borderRadius: 40, alignItems: 'center', justifyContent: 'center', marginBottom: 24 },
-    accessTitle: { fontSize: 24, fontWeight: '800', marginBottom: 16, textAlign: 'center' },
+    accessTitle: { fontSize: 24, fontWeight: '500', marginBottom: 16, textAlign: 'center' },
     accessStatusBadge: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, marginBottom: 20 },
-    accessStatusText: { fontSize: 14, fontWeight: '700' },
+    accessStatusText: { fontSize: 14, fontWeight: '500' },
     accessDesc: { fontSize: 15, textAlign: 'center', lineHeight: 24, marginBottom: 24 },
     accessInfoBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 16, borderRadius: 16, marginBottom: 24 },
     accessInfoText: { fontSize: 13, flex: 1, lineHeight: 20 },
     accessBtn: { width: '100%', paddingVertical: 16, borderRadius: 16, alignItems: 'center' },
-    accessBtnText: { color: 'white', fontWeight: '700', fontSize: 16 },
+    accessBtnText: { color: 'white', fontWeight: '500', fontSize: 16 },
     accessPerks: { width: '100%', gap: 12, marginBottom: 24 },
     perkItem: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 14 },
-    perkText: { fontSize: 14, fontWeight: '600' },
+    perkText: { fontSize: 14, fontWeight: '500' },
 
     // Header
     headerSection: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingTop: 20, marginBottom: 20 },
     welcomeTextGroup: { flex: 1 },
-    welcomeGreeting: { fontSize: 13, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 1 },
-    welcomeName: { fontSize: 26, fontWeight: 'bold', marginTop: 4 },
+    welcomeGreeting: { fontSize: 13, fontWeight: '500', letterSpacing: 1 },
+    welcomeName: { fontSize: 26, fontWeight: '500', marginTop: 4 },
     createBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12 },
-    createBtnText: { color: 'white', fontWeight: 'bold', fontSize: 13 },
+    createBtnText: { color: 'white', fontWeight: '500', fontSize: 13 },
 
     // Stats
-    sectionLabel: { fontSize: 13, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 1, paddingHorizontal: 20, marginBottom: 12 },
+    sectionLabel: { fontSize: 13, fontWeight: '500', letterSpacing: 1, paddingHorizontal: 20, marginBottom: 12 },
     statsPanel: { flexDirection: 'row', marginHorizontal: 20, marginBottom: 28, borderRadius: 20, borderWidth: 1, overflow: 'hidden' },
     statCol: { flex: 1, alignItems: 'center', gap: 8, paddingVertical: 18, paddingHorizontal: 8 },
     statColDivider: { width: 1, alignSelf: 'stretch', marginVertical: 14 },
     statIconChip: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-    statValue: { fontSize: 22, fontWeight: '800' },
-    statLabel: { fontSize: 11.5, fontWeight: '600', textAlign: 'center' },
+    statValue: { fontSize: 22, fontWeight: '500' },
+    statLabel: { fontSize: 11.5, fontWeight: '500', textAlign: 'center' },
 
     // Reward Banner
     rewardBanner: { paddingHorizontal: 20, marginBottom: 28 },
     rewardGradient: { borderRadius: 20, padding: 20, flexDirection: 'row', alignItems: 'center' },
     rewardTextGroup: { flex: 1, marginLeft: 16 },
-    rewardTitle: { fontSize: 16, fontWeight: 'bold' },
+    rewardTitle: { fontSize: 16, fontWeight: '500' },
     rewardText: { fontSize: 13, marginTop: 4 },
 
     // Section
     section: { paddingHorizontal: 20, marginBottom: 28 },
     sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
     sectionTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    sectionTitle: { fontSize: 18, fontWeight: 'bold' },
+    sectionTitle: { fontSize: 18, fontWeight: '500' },
 
     // Empty State
     emptyState: { padding: 32, alignItems: 'center', borderRadius: 24, borderWidth: 1 },
     emptyIconBox: { width: 72, height: 72, borderRadius: 36, alignItems: 'center', justifyContent: 'center', marginBottom: 20 },
-    emptyTitle: { fontSize: 18, fontWeight: 'bold', marginBottom: 8 },
+    emptyTitle: { fontSize: 18, fontWeight: '500', marginBottom: 8 },
     emptySubtext: { fontSize: 14, textAlign: 'center', marginBottom: 24, lineHeight: 22 },
     emptyBtn: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 20, paddingVertical: 14, borderRadius: 16 },
-    emptyBtnText: { color: 'white', fontWeight: '700', fontSize: 14 },
+    emptyBtnText: { color: 'white', fontWeight: '500', fontSize: 14 },
 
     // Listing Card
     listingCard: { flexDirection: 'row', alignItems: 'center', padding: 16, marginBottom: 12, borderRadius: 20, borderWidth: 1 },
     listingIcon: { width: 48, height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
     listingInfo: { flex: 1, marginLeft: 14 },
-    listingTitle: { fontSize: 15, fontWeight: 'bold', marginBottom: 8 },
+    listingTitle: { fontSize: 15, fontWeight: '500', marginBottom: 8 },
     listingMeta: { flexDirection: 'row', gap: 8 },
     listingBadge: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, gap: 4 },
-    listingBadgeText: { fontSize: 11, fontWeight: '700' },
+    listingBadgeText: { fontSize: 11, fontWeight: '500' },
     statusDot: { width: 6, height: 6, borderRadius: 3 },
     listingRight: { alignItems: 'flex-end' },
-    listingPrice: { fontSize: 15, fontWeight: 'bold', marginBottom: 4 },
+    listingPrice: { fontSize: 15, fontWeight: '500', marginBottom: 4 },
     enrollBox: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-    enrollText: { fontSize: 11, fontWeight: '600' },
+    enrollText: { fontSize: 11, fontWeight: '500' },
     listingCardColumn: { flexDirection: 'column', alignItems: 'stretch', padding: 0, overflow: 'hidden' },
     listingTopRow: { flexDirection: 'row', alignItems: 'center', padding: 16 },
     rowActions: { flexDirection: 'row', alignItems: 'center', borderTopWidth: 1 },
     rowActionBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 12 },
-    rowActionText: { fontSize: 12.5, fontWeight: '700' },
+    rowActionText: { fontSize: 12.5, fontWeight: '500' },
     rowActionDivider: { width: 1, height: 20 },
     visibilityRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 16, borderWidth: 1, marginBottom: 16 },
     visibilityIcon: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-    visibilityTitle: { fontSize: 14, fontWeight: '700', marginBottom: 2 },
+    visibilityTitle: { fontSize: 14, fontWeight: '500', marginBottom: 2 },
     visibilityText: { fontSize: 12, lineHeight: 16 },
-    visibilityUnlock: { fontSize: 12, fontWeight: '800' },
+    visibilityUnlock: { fontSize: 12, fontWeight: '500' },
     toggle: { width: 44, height: 26, borderRadius: 13, padding: 3, justifyContent: 'center' },
     toggleKnob: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#FFFFFF' },
 
@@ -1376,7 +1355,7 @@ const styles = StyleSheet.create({
     wizardStepLine: { width: 20, height: 2, borderRadius: 1 },
     wizardNextBtn: { padding: 4 },
     wizardTitleBar: { paddingHorizontal: 20, paddingVertical: 16 },
-    wizardStepTitle: { fontSize: 20, fontWeight: '800' },
+    wizardStepTitle: { fontSize: 20, fontWeight: '500' },
     wizardStepDesc: { fontSize: 13, marginTop: 4 },
     wizardContent: { flex: 1 },
 
@@ -1385,7 +1364,7 @@ const styles = StyleSheet.create({
     infoCallout: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 14, borderRadius: 14, borderWidth: 1, marginBottom: 20 },
     infoCalloutText: { fontSize: 13, flex: 1, lineHeight: 20 },
     formGroup: { marginBottom: 20 },
-    formLabel: { fontSize: 14, fontWeight: '700', marginBottom: 10 },
+    formLabel: { fontSize: 14, fontWeight: '500', marginBottom: 10 },
     wizardInput: { borderWidth: 1, borderRadius: 14, padding: 14, fontSize: 15 },
     wizardTextArea: { minHeight: 100 },
     charCount: { fontSize: 12, textAlign: 'right', marginTop: 4 },
@@ -1394,52 +1373,52 @@ const styles = StyleSheet.create({
     categoryGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
     categoryChip: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, borderWidth: 1, gap: 8 },
     categoryDot: { width: 8, height: 8, borderRadius: 4 },
-    categoryChipText: { fontSize: 13, fontWeight: '700' },
+    categoryChipText: { fontSize: 13, fontWeight: '500' },
 
     // Thumbnail Upload
     thumbUpload: { borderRadius: 16, borderWidth: 2, borderStyle: 'dashed', padding: 20, alignItems: 'center', overflow: 'hidden' },
     thumbUploadIcon: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', marginBottom: 10 },
-    thumbUploadText: { fontSize: 14, fontWeight: '700', marginBottom: 4 },
+    thumbUploadText: { fontSize: 14, fontWeight: '500', marginBottom: 4 },
     thumbUploadSubtext: { fontSize: 12 },
     thumbPreview: { width: '100%', height: 120, borderRadius: 12, marginBottom: 8 },
     thumbUploadedBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#10B981', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16 },
-    thumbBadgeText: { color: 'white', fontSize: 12, fontWeight: '600' },
+    thumbBadgeText: { color: 'white', fontSize: 12, fontWeight: '500' },
 
     // Stage Cards
     stageCard: { borderRadius: 16, padding: 16, borderWidth: 1, marginBottom: 14 },
     stageHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 },
     stageNumber: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10 },
-    stageNumberText: { fontSize: 12, fontWeight: '800' },
+    stageNumberText: { fontSize: 12, fontWeight: '500' },
 
     // Resource Cards
     resourceCard: { borderRadius: 16, padding: 16, borderWidth: 1, marginBottom: 14 },
     resourceHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 },
     resourceInput: { flex: 1, fontSize: 15, padding: 0 },
     resourceUploadBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 12, borderRadius: 12, borderWidth: 1, borderStyle: 'dashed' },
-    resourceUploadText: { fontSize: 13, fontWeight: '600' },
+    resourceUploadText: { fontSize: 13, fontWeight: '500' },
 
     // Add Button
     addStageBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 16, borderRadius: 16, borderWidth: 1, borderStyle: 'dashed', marginBottom: 20 },
-    addStageText: { fontSize: 14, fontWeight: '700' },
+    addStageText: { fontSize: 14, fontWeight: '500' },
 
     // Review Cards
     reviewCard: { borderRadius: 16, padding: 18, borderWidth: 1, marginBottom: 16 },
-    reviewSectionTitle: { fontSize: 15, fontWeight: '800', marginBottom: 14 },
+    reviewSectionTitle: { fontSize: 15, fontWeight: '500', marginBottom: 14 },
     reviewRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.05)' },
-    reviewLabel: { fontSize: 13, fontWeight: '600' },
+    reviewLabel: { fontSize: 13, fontWeight: '500' },
     reviewValue: { fontSize: 13, fontWeight: '500', textAlign: 'right', flex: 1, marginLeft: 12 },
     reviewStage: { marginBottom: 12, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.05)' },
     reviewStageHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 4 },
-    reviewStageTitle: { fontSize: 14, fontWeight: '600' },
+    reviewStageTitle: { fontSize: 14, fontWeight: '500' },
     reviewStageDuration: { fontSize: 12, marginLeft: 44 },
     reviewResource: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6 },
     reviewResourceText: { fontSize: 13, fontWeight: '500', flex: 1 },
-    reviewResourceFile: { fontSize: 11, fontWeight: '600' },
+    reviewResourceFile: { fontSize: 11, fontWeight: '500' },
 
     // Wizard Footer
     wizardFooter: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingVertical: 16, borderTopWidth: 1 },
     wizardFooterBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 16, paddingVertical: 14, borderRadius: 14 },
-    wizardFooterBtnText: { fontSize: 15, fontWeight: '600' },
+    wizardFooterBtnText: { fontSize: 15, fontWeight: '500' },
     wizardSubmitBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 16, borderRadius: 16 },
-    wizardSubmitText: { color: 'white', fontWeight: '800', fontSize: 16 },
+    wizardSubmitText: { color: 'white', fontWeight: '500', fontSize: 16 },
 });

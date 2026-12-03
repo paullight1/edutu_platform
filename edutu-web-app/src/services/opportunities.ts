@@ -24,6 +24,7 @@ import { deduplicateOpportunities } from "./opportunityDeduplication";
 
 let cachedOpportunities: Opportunity[] | null = null;
 let cachedOpportunitiesAt = 0;
+let pendingPublicFeed: Promise<Opportunity[]> | null = null;
 let revalidatePromise: Promise<void> | null = null;
 
 // v4 drops cached descriptions that predate the stricter public deadline
@@ -101,7 +102,6 @@ function setOpportunityCache(rows: Opportunity[], persistedAt = Date.now()) {
  */
 export function getCachedOpportunitiesSync(): Opportunity[] | null {
   if (cachedOpportunities) {
-    cachedOpportunities = deduplicateOpportunities(cachedOpportunities);
     return cachedOpportunities;
   }
 
@@ -168,9 +168,10 @@ export function getOpportunityDaysLeft(
 }
 
 export function isOpportunityExpired(
-  opportunity: Pick<Opportunity, "deadline">,
+  opportunity: Pick<Opportunity, "deadline" | "status">,
   now: Date = new Date(),
 ): boolean {
+  if (opportunity.status?.toLowerCase() === "closed") return true;
   const { deadline } = opportunity;
   if (!deadline) {
     return false;
@@ -201,6 +202,11 @@ export interface FetchOpportunityRecommendationsOptions {
   message?: string;
 }
 
+export type RecommendationEligibilityStatus =
+  | "matched"
+  | "unknown"
+  | "ineligible";
+
 export interface PersonalizedOpportunity {
   opportunity: Opportunity;
   matchScore: number;
@@ -210,6 +216,10 @@ export interface PersonalizedOpportunity {
   matchRisks: string[];
   aiSummary: string | null;
   aiTags: string[];
+  /** The server's hard eligibility result for this recommendation. */
+  eligibilityStatus: RecommendationEligibilityStatus;
+  /** Versioned policy that produced the eligibility result. */
+  eligibilityPolicy: string | null;
 }
 
 type BackendOpportunityRow = Record<string, unknown>;
@@ -550,13 +560,41 @@ function extractOpportunityRows(payload: unknown): BackendOpportunityRow[] {
 
   const source = payload as Record<string, unknown>;
   const data =
-    source.data ?? source.opportunities ?? source.items ?? source.results;
+    source.data ??
+    source.opportunities ??
+    source.recommendations ??
+    source.rows ??
+    source.items ??
+    source.results;
 
   if (Array.isArray(data)) {
     return data as BackendOpportunityRow[];
   }
 
   return [];
+}
+
+function extractRecommendationEnvelope(payload: unknown): {
+  rows: BackendOpportunityRow[];
+  eligibilityPolicy: string | null;
+} {
+  const source =
+    payload && typeof payload === "object" && !Array.isArray(payload)
+      ? (payload as Record<string, unknown>)
+      : null;
+  const policy = source?.eligibility_policy ?? source?.eligibilityPolicy;
+
+  return {
+    rows: extractOpportunityRows(payload),
+    eligibilityPolicy: typeof policy === "string" ? policy : null,
+  };
+}
+
+function normalizeRecommendationEligibilityStatus(
+  value: unknown,
+): RecommendationEligibilityStatus {
+  if (value === "matched" || value === "ineligible") return value;
+  return "unknown";
 }
 
 function normaliseOpportunity(row: BackendOpportunityRow): Opportunity {
@@ -663,6 +701,8 @@ function normaliseOpportunity(row: BackendOpportunityRow): Opportunity {
     difficulty: normaliseDifficulty(rawDifficulty),
     applicants: pickOptionalString(row.applicants, metadata.applicants),
     successRate: pickOptionalString(row.success_rate, metadata.success_rate),
+    status: pickOptionalString(row.status),
+    verifiedProviderUrl: pickOpportunityUrl(row.verified_provider_url, row.verifiedProviderUrl),
     applyUrl: pickOpportunityUrl(
       row.application_url,
       row.applicationUrl,
@@ -757,7 +797,7 @@ async function requestStaticOpportunitySnapshot(
   const payload = await response.json().catch(() => null);
   const rows = extractOpportunityRows(payload);
 
-  return normaliseOpportunityRows(rows);
+  return deduplicateOpportunities(normaliseOpportunityRows(rows));
 }
 
 async function assertOpportunityServiceReady(signal?: AbortSignal): Promise<void> {
@@ -828,6 +868,21 @@ async function requestOpportunityPage(
   return normaliseOpportunityRows(rows);
 }
 
+export async function fetchPublicArchive(page: number, category: string, query: string) {
+  const params = new URLSearchParams({ page: String(page) });
+  if (category) params.set("category", category);
+  if (query) params.set("q", query);
+  const response = await fetch(buildBackendUrl("/opportunities/catalog/archive", params), {
+    credentials: "omit", signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) throw new Error("Opportunity catalogue unavailable");
+  const result = await response.json();
+  if (!Array.isArray(result.items) || !Number.isSafeInteger(result.total) || result.total < 0) {
+    throw new Error("Invalid opportunity catalogue page");
+  }
+  return { data: normaliseOpportunityRows(result.items), total: Number(result.total) };
+}
+
 async function requestOpportunityList(
   options: FetchOptions = {},
 ): Promise<Opportunity[]> {
@@ -838,7 +893,7 @@ async function requestOpportunityList(
     (typeof options.limit === "number" && options.limit > 0) ||
     (typeof options.offset === "number" && options.offset > 0)
   ) {
-    return requestOpportunityPage(options);
+    return deduplicateOpportunities(await requestOpportunityPage(options));
   }
 
   const aggregated: Opportunity[] = [];
@@ -933,6 +988,22 @@ export async function fetchOpportunities(
     }
   }
 
+  // A public catalog walk may span multiple pages. Share that work across
+  // mounted screens, but keep filters, abort signals and user side effects isolated.
+  if (options.signal || options.userId || options.limit !== undefined ||
+      options.offset !== undefined || options.status || options.category) {
+    return loadOpportunityFeed(options);
+  }
+  if (!pendingPublicFeed) {
+    const pending = loadOpportunityFeed(options).finally(() => {
+      if (pendingPublicFeed === pending) pendingPublicFeed = null;
+    });
+    pendingPublicFeed = pending;
+  }
+  return pendingPublicFeed;
+}
+
+async function loadOpportunityFeed(options: FetchOptions): Promise<Opportunity[]> {
   try {
     const normalised = await requestOpportunityList(options);
     const resolvedOpportunities =
@@ -1062,16 +1133,27 @@ export async function fetchOpportunityRecommendations(
   }
 
   const payload = await productApiRequest<unknown>(
-    paidToolPath("/opportunities/recommendations"),
-    token,
-    {
-      method: "POST",
-      body: JSON.stringify(body),
-    },
+    paidToolPath("/opportunities/recommendations"), token,
+    { method: "POST", body: JSON.stringify(body) },
   );
-  const rows = extractOpportunityRows(payload);
+  return readVerifiedRecommendations(payload);
+}
 
-  return rows
+export async function fetchDashboardPicks(token: string) {
+  const payload = await productApiRequest<{ reviewed_candidates: number; opportunities: unknown[] }>(
+    "/opportunities/home-picks", token, { timeoutMs: 30_000, maxAttempts: 1 },
+  );
+  if (!Array.isArray(payload?.opportunities)) throw new Error("Dashboard picks could not be loaded.");
+  return {
+    recommendations: readVerifiedRecommendations(payload),
+    awaitingCatalogReview: payload.reviewed_candidates === 0,
+  };
+}
+
+function readVerifiedRecommendations(payload: unknown): PersonalizedOpportunity[] {
+  const envelope = extractRecommendationEnvelope(payload);
+
+  return envelope.rows
     .filter(hasCanonicalOpportunityId)
     .map((row) => {
       const rowMetadata = pickRecord(row.metadata) ?? {};
@@ -1089,6 +1171,17 @@ export async function fetchOpportunityRecommendations(
         ...row,
         match: matchScore,
       });
+      const eligibilityStatus = normalizeRecommendationEligibilityStatus(
+        row.eligibility_status ?? row.eligibilityStatus,
+      );
+      const eligibilityPolicyValue =
+        row.eligibility_policy ??
+        row.eligibilityPolicy ??
+        envelope.eligibilityPolicy;
+      const eligibilityPolicy =
+        typeof eligibilityPolicyValue === "string"
+          ? eligibilityPolicyValue
+          : null;
 
       return {
         opportunity,
@@ -1103,8 +1196,18 @@ export async function fetchOpportunityRecommendations(
               ? row.aiSummary
               : null,
         aiTags: cleanPublicTags(row.ai_tags, row.aiTags),
+        eligibilityStatus,
+        eligibilityPolicy,
       };
-    });
+    })
+    // Personalized results are safe to render only when the versioned server
+    // policy explicitly confirmed the profile match. Older or degraded API
+    // responses must never silently become recommendations.
+    .filter(
+      (item) =>
+        item.eligibilityStatus === "matched" &&
+        item.eligibilityPolicy === "profile_checked_v1",
+    );
 }
 
 export interface OpportunityMatchScore {
@@ -1113,6 +1216,8 @@ export interface OpportunityMatchScore {
   matchReasons: string[];
   matchReasonDetails: MatchReason[];
   matchRisks: string[];
+  eligibilityStatus: RecommendationEligibilityStatus;
+  eligibilityPolicy: string | null;
 }
 
 const MATCH_SCORES_CHUNK_SIZE = 50;
@@ -1155,6 +1260,16 @@ export async function fetchOpportunityMatchScores(
       throw error;
     }
 
+    const source =
+      payload && typeof payload === "object" && !Array.isArray(payload)
+        ? (payload as BackendOpportunityRow)
+        : {};
+    const topLevelEligibilityPolicy =
+      typeof source.eligibility_policy === "string"
+        ? source.eligibility_policy
+        : typeof source.eligibilityPolicy === "string"
+          ? source.eligibilityPolicy
+          : null;
     const rawScores =
       payload && typeof payload === "object"
         ? (payload as Record<string, unknown>).scores
@@ -1166,12 +1281,21 @@ export async function fetchOpportunityMatchScores(
     for (const row of scores) {
       if (!row || row.id === undefined || row.id === null) continue;
       const rawScore = row.match_score ?? row.matchScore ?? row.match ?? 0;
+      const eligibilityStatus = normalizeRecommendationEligibilityStatus(
+        row.eligibility_status ?? row.eligibilityStatus,
+      );
+      const policyValue =
+        row.eligibility_policy ??
+        row.eligibilityPolicy ??
+        topLevelEligibilityPolicy;
       results.push({
         id: String(row.id),
         matchScore: Number.isFinite(Number(rawScore)) ? Number(rawScore) : 0,
         matchReasons: coerceReasonLabels(row.match_reasons ?? row.matchReasons),
         matchReasonDetails: toMatchReasons(row),
         matchRisks: normaliseStringArray(row.match_risks ?? row.matchRisks),
+        eligibilityStatus,
+        eligibilityPolicy: typeof policyValue === "string" ? policyValue : null,
       });
     }
   }
@@ -1188,9 +1312,9 @@ export function getCachedOpportunitySync(id: string): Opportunity | null {
   return cached?.find((opportunity) => opportunity.id === id) ?? null;
 }
 
-export async function getOpportunity(id: string): Promise<Opportunity | null> {
+export async function getOpportunity(id: string, options: { revalidate?: boolean } = {}): Promise<Opportunity | null> {
   const cached = getCachedOpportunitySync(id);
-  if (cached) {
+  if (cached && !options.revalidate) {
     return cached;
   }
 
@@ -1241,14 +1365,15 @@ export async function getOpportunity(id: string): Promise<Opportunity | null> {
       : [opportunity, ...existing]
     : [opportunity];
   // Merge without refreshing the list timestamp — one row isn't a full sync.
-  cachedOpportunities = merged;
-  persistSnapshot(merged, cachedOpportunitiesAt || Date.now());
-  notifyOpportunityListeners(merged);
+  cachedOpportunities = deduplicateOpportunities(merged);
+  persistSnapshot(cachedOpportunities, cachedOpportunitiesAt || Date.now());
+  notifyOpportunityListeners(cachedOpportunities);
 
   return opportunity;
 }
 
 export function clearOpportunitiesCache() {
+  pendingPublicFeed = null;
   cachedOpportunities = null;
   cachedOpportunitiesAt = 0;
   try {

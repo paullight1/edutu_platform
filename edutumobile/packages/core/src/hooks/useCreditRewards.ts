@@ -20,6 +20,7 @@ const REASON_LABELS: Record<EngagementReason, string> = {
 };
 
 interface UseCreditRewardsOptions {
+  getAuthToken?: () => Promise<string | null>;
   /**
    * Fired only when the server actually granted credits (earned > 0). The UI
    * layer wires this to a toast. `label` is a short human descriptor of the
@@ -44,32 +45,32 @@ export function useCreditRewards(
   userId: string | null,
   options: UseCreditRewardsOptions = {},
 ): UseCreditRewardsReturn {
-  const { onEarned } = options;
-  const { refreshCredits } = useCredits(supabase, userId);
+  const { onEarned, getAuthToken } = options;
+  const { refreshCredits } = useCredits(supabase, userId, getAuthToken);
 
   const claimDaily = useCallback(async () => {
     if (!userId) return { earned: 0, streak: 0 };
 
-    const result = await claimDailyLoginCredit(supabase);
+    const result = await claimDailyLoginCredit(supabase, getAuthToken);
     if (result.earned > 0) {
       onEarned?.(result.earned, `${result.streak}-day streak`);
       await refreshCredits();
     }
     return result;
-  }, [supabase, userId, onEarned, refreshCredits]);
+  }, [supabase, userId, onEarned, refreshCredits, getAuthToken]);
 
   const award = useCallback(
     async (reason: EngagementReason) => {
       if (!userId) return 0;
 
-      const earned = await awardCredits(supabase, reason);
+      const earned = await awardCredits(supabase, reason, getAuthToken);
       if (earned > 0) {
         onEarned?.(earned, REASON_LABELS[reason]);
         await refreshCredits();
       }
       return earned;
     },
-    [supabase, userId, onEarned, refreshCredits],
+    [supabase, userId, onEarned, refreshCredits, getAuthToken],
   );
 
   return { claimDaily, award };

@@ -253,7 +253,7 @@ export type StreamChatMessageOptions = SendChatMessageOptions & {
 };
 
 function getApiBaseUrl() {
-  return (process.env.EXPO_PUBLIC_API_URL || 'https://edutu-platform.onrender.com').replace(/\/$/, '');
+  return (process.env.EXPO_PUBLIC_API_URL || 'https://backend.edutu.org').replace(/\/$/, '');
 }
 
 /**

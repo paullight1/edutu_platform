@@ -1,136 +1,81 @@
 import { checkEligibility } from "./eligibility.util";
 
-const NG = { country: "Nigeria", age: 24, degree: "Bachelor's" };
+const profile = {
+  country: "GH",
+  citizenship: "NG",
+  age: 24,
+  degree: "BSc",
+  fieldOfStudy: "Computer Science",
+};
 
-describe("checkEligibility — country", () => {
-  test("country mismatch blocks", () =>
-    expect(
-      checkEligibility({ countries: ["United States"] }, NG).eligible,
-    ).toBe(false));
+describe("recommendation eligibility evidence", () => {
+  it.each([
+    [null, "unknown"],
+    ["US only", "unknown"],
+    [{}, "unknown"],
+    [{ countries: [], age_min: null, age_max: null, gender: null }, "unknown"],
+    [{ unrestricted: true }, "matched"],
+    [{ countries: ["Nigeria"], country_basis: "citizenship" }, "matched"],
+    [{ countries: ["Nigeria"], country_basis: "residence" }, "ineligible"],
+    [{ countries: ["Nigeria"] }, "unknown"],
+    [{ countries: ["Ghana", "Nigeria"] }, "matched"],
+    [{ countries: ["Canada"] }, "ineligible"],
+    [{ countries: ["African countries"] }, "unknown"],
+    [{ countries: ["EU"] }, "unknown"],
+    [{ countries: ["worldwide", "Canada"] }, "unknown"],
+    [{ age_min: 24, age_max: 24 }, "matched"],
+    [{ age_min: null, age_max: 23 }, "ineligible"],
+    [{ age_min: "25", age_max: null }, "ineligible"],
+    [{ age_min: 18, age_max: null }, "matched"],
+    [{ age_min: 35, age_max: 30 }, "unknown"],
+    [{ age_max: "", unrestricted: true }, "unknown"],
+    [{ degree_levels: ["Undergraduate", "Doctoral"] }, "matched"],
+    [{ fields_of_study: ["Computer science", "Physics"] }, "matched"],
+    [{ fields_of_study: ["Finance"] }, "unknown"],
+    [{ degree_levels: ["Graduate"] }, "ineligible"],
+    [{ degree_levels: ["not undergraduate"] }, "unknown"],
+    [{ degree_levels: "undergraduate" }, "unknown"],
+    [{ unrestricted: true, gender: "women" }, "unknown"],
+    [{ age_min: 18, min_gpa: 3.5 }, "unknown"],
+    [{ age_min: 18, rules_complete: false }, "unknown"],
+  ])("checks %j as %s", (rules, expected) => {
+    const reviewed =
+      typeof rules === "object" && rules !== null
+        ? { rules_complete: true, ...rules }
+        : rules;
+    expect(checkEligibility(reviewed, profile).status).toBe(expected);
+  });
 
-  test("country match passes (case/space-insensitive)", () =>
-    expect(
-      checkEligibility({ countries: ["nigeria", "Ghana"] }, NG).eligible,
-    ).toBe(true));
+  it("withholds restricted listings when the necessary profile facts are missing", () => {
+    for (const rules of [
+      { age_max: 25 },
+      { countries: ["Kenya"] },
+      { degree_levels: ["graduate"] },
+    ]) {
+      expect(checkEligibility(rules, {}).status).toBe("unknown");
+    }
+  });
 
-  test("null countries fail-open", () =>
-    expect(checkEligibility({ countries: null }, NG).eligible).toBe(true));
-
-  test("empty countries array fail-open", () =>
-    expect(checkEligibility({ countries: [] }, NG).eligible).toBe(true));
-
-  test("legacy free-form fail-open", () =>
-    expect(
-      checkEligibility({ nationality: "US citizens only" }, NG).eligible,
-    ).toBe(true));
-
-  test("missing profile country fail-open", () =>
-    expect(
-      checkEligibility({ countries: ["United States"] }, { country: null })
-        .eligible,
-    ).toBe(true));
-
-  test("unrestricted tokens fail-open", () =>
-    expect(
-      checkEligibility({ countries: ["International", "Worldwide"] }, NG)
-        .eligible,
-    ).toBe(true));
-
-  test("blockers name the reason", () =>
-    expect(
-      checkEligibility({ countries: ["United States"] }, NG).blockers[0],
-    ).toMatch(/United States/));
-});
-
-describe("checkEligibility — age", () => {
-  test("age ceiling blocks", () =>
-    expect(checkEligibility({ age_max: 22 }, NG).eligible).toBe(false));
-
-  test("age within ceiling passes", () =>
-    expect(checkEligibility({ age_max: 30 }, NG).eligible).toBe(true));
-
-  test("age below minimum blocks", () =>
-    expect(
-      checkEligibility({ age_min: 30 }, { country: null, age: 24 }).eligible,
-    ).toBe(false));
-
-  test("age derived from dob when age missing", () =>
-    expect(
-      checkEligibility(
-        { age_max: 22 },
-        { country: null, dateOfBirth: "1990-01-01" },
-      ).eligible,
-    ).toBe(false));
-
-  test("missing age and dob fail-open", () =>
-    expect(checkEligibility({ age_max: 22 }, { country: null }).eligible).toBe(
-      true,
-    ));
-
-  test("age blocker names the ceiling", () =>
-    expect(checkEligibility({ age_max: 22 }, NG).blockers[0]).toMatch(
-      /up to 22/,
-    ));
-});
-
-describe("checkEligibility — degree", () => {
-  test("graduate-only opportunity blocks an undergraduate", () =>
-    expect(checkEligibility({ degree_levels: ["graduate"] }, NG).eligible).toBe(
-      false,
-    ));
-
-  test("graduate opportunity passes a masters holder", () =>
-    expect(
-      checkEligibility(
-        { degree_levels: ["graduate"] },
-        { country: null, degree: "MSc Economics" },
-      ).eligible,
-    ).toBe(true));
-
-  test("undergraduate opportunity passes a bachelor's holder", () =>
-    expect(
-      checkEligibility({ degree_levels: ["undergraduate"] }, NG).eligible,
-    ).toBe(true));
-
-  test("missing profile degree fail-open", () =>
-    expect(
-      checkEligibility({ degree_levels: ["graduate"] }, { country: null })
-        .eligible,
-    ).toBe(true));
-
-  test("unbucketable degree_levels fail-open", () =>
-    expect(
-      checkEligibility({ degree_levels: ["astrophysics"] }, NG).eligible,
-    ).toBe(true));
-
-  test("degree blocker names the required level", () =>
-    expect(
-      checkEligibility({ degree_levels: ["graduate"] }, NG).blockers[0],
-    ).toMatch(/graduate/));
-});
-
-describe("checkEligibility — defensive / malformed", () => {
-  test("null eligibility fail-open", () =>
-    expect(checkEligibility(null, NG).eligible).toBe(true));
-
-  test("non-object eligibility fail-open", () =>
-    expect(checkEligibility("US only", NG).eligible).toBe(true));
-
-  test("array eligibility fail-open", () =>
-    expect(checkEligibility(["US"], NG).eligible).toBe(true));
-
-  test("garbage field types never throw and fail-open", () =>
-    expect(
-      checkEligibility({ countries: 42, age_max: "old", degree_levels: {} }, NG)
-        .eligible,
-    ).toBe(true));
-
-  test("multiple blockers accumulate", () => {
-    const verdict = checkEligibility(
-      { countries: ["United States"], age_max: 22 },
-      NG,
+  it("withholds a legacy age-only extraction even when the applicant is old enough", () => {
+    const listing = {
+      title: "Entrepreneurship competition",
+      description: "Open to early-stage technology startups.",
+    };
+    expect(checkEligibility({ age_min: 18 }, profile, listing).status).toBe(
+      "unknown",
     );
-    expect(verdict.eligible).toBe(false);
-    expect(verdict.blockers.length).toBe(2);
+  });
+
+  it("requires coverage of separate written requirements", () => {
+    expect(
+      checkEligibility({ age_min: 18 }, profile, {
+        eligibilityCriteria: "Minimum age 18",
+      }).status,
+    ).toBe("unknown");
+    expect(
+      checkEligibility({ age_min: 18, rules_complete: true }, profile, {
+        eligibilityCriteria: "Minimum age 18",
+      }).status,
+    ).toBe("matched");
   });
 });

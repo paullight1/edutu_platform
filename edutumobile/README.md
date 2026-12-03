@@ -78,7 +78,7 @@ Create `.env` in this repository:
 EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_...
 EXPO_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
 EXPO_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
-EXPO_PUBLIC_API_URL=https://edutu-platform.onrender.com
+EXPO_PUBLIC_API_URL=https://backend.edutu.org
 ```
 
 ## Runtime Architecture
@@ -129,3 +129,7 @@ Current mobile access paths include:
 - Coordinate backend API contract changes with `edutu-platform`.
 - Document any mobile-specific Supabase migration or edge function before release.
 - Test both iOS and Android for native feature changes.
+
+## Opportunity references
+
+Use `OpportunityCardBackdrop` and `opportunityCardColors` for compact opportunity references, including plan summaries, lists, and shared previews. Keep the title, organization, and relevant status readable over the dark gradient in either theme. Reserve profile avatars and initials for people.

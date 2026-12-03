@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { fireEvent, render, waitFor, within } from '@testing-library/react-native';
 
 // Drives the real home screen (app/(app)/index) through the two Best Matches
 // states and the Best-Matches/Recommended allocation, observing exactly what a
@@ -11,6 +11,7 @@ import { fireEvent, render, waitFor } from '@testing-library/react-native';
 const mockPush = jest.fn();
 const mockReplace = jest.fn();
 const mockRefresh = jest.fn();
+const mockSaveOpportunity = jest.fn();
 
 let mockAuthState: {
   isLoaded: boolean;
@@ -24,6 +25,13 @@ let mockOpportunitiesLoading = false;
 let mockProfileComplete = false;
 let mockRecentlyOpenedOpportunity: Record<string, unknown> | null = null;
 
+jest.mock('@edutu/core/src/services/bookmarks', () => ({
+  getCachedSavedOpportunities: jest.fn().mockResolvedValue([]),
+  fetchSavedOpportunities: jest.fn().mockResolvedValue([]),
+  saveOpportunity: (...args: unknown[]) => mockSaveOpportunity(...args),
+  unsaveOpportunity: jest.fn().mockResolvedValue(true),
+}));
+
 jest.mock('expo-router', () => {
   const React = require('react');
   const { Text, View } = require('react-native');
@@ -34,6 +42,7 @@ jest.mock('expo-router', () => {
     Stack,
     Redirect: ({ href }: { href: string }) => <Text>{`Redirect:${href}`}</Text>,
     useRouter: () => ({ push: mockPush, replace: mockReplace }),
+    useFocusEffect: (effect: () => void | (() => void)) => React.useEffect(effect, [effect]),
     useSegments: () => ['(app)', 'index'],
     usePathname: () => '/',
     useGlobalSearchParams: () => ({}),
@@ -44,6 +53,7 @@ jest.mock('expo-router', () => {
 jest.mock('@clerk/clerk-expo', () => ({
   ClerkProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   ClerkLoaded: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  ClerkLoading: () => null,
   useAuth: () => mockAuthState,
   useUser: () => mockUserState,
 }));
@@ -221,6 +231,8 @@ function makeOpp(overrides: Record<string, any>) {
     benefits: [],
     applicationProcess: [],
     matchReasons: [],
+    eligibilityPolicy: 'profile_checked_v1',
+    eligibilityStatus: 'matched',
     match: 40,
     createdAt: '2026-06-22T00:00:00.000Z',
     updatedAt: '2026-06-22T00:00:00.000Z',
@@ -233,6 +245,7 @@ describe('home Best Shots — empty states and dedupe', () => {
     mockPush.mockClear();
     mockReplace.mockClear();
     mockRefresh.mockClear();
+    mockSaveOpportunity.mockReset();
     mockAuthState = {
       isLoaded: true,
       isSignedIn: true,
@@ -244,6 +257,23 @@ describe('home Best Shots — empty states and dedupe', () => {
     mockOpportunitiesData = [];
     mockProfileComplete = false;
     mockRecentlyOpenedOpportunity = null;
+  });
+
+  it('only marks a featured opportunity as saved after the server confirms the write', async () => {
+    let confirm!: (saved: boolean) => void;
+    mockSaveOpportunity.mockReturnValue(new Promise<boolean>((resolve) => { confirm = resolve; }));
+    mockProfileComplete = true;
+    mockOpportunitiesData = [makeOpp({ id: 'featured', title: 'Featured fellowship', match: 88 })];
+
+    const { getByRole, queryByRole } = render(<Dashboard />);
+    const save = getByRole('button', { name: 'Save opportunity' });
+    fireEvent.press(save);
+    fireEvent.press(save);
+    expect(mockSaveOpportunity).toHaveBeenCalledTimes(1);
+    expect(queryByRole('button', { name: 'Remove from saved opportunities' })).toBeNull();
+
+    confirm(true);
+    await waitFor(() => expect(getByRole('button', { name: 'Remove from saved opportunities' })).toBeTruthy());
   });
 
   it('shows the compact next-move card only after an opportunity has been opened', async () => {
@@ -287,9 +317,9 @@ describe('home Best Shots — empty states and dedupe', () => {
 
     await waitFor(() => expect(getByText('Best matches for you')).toBeTruthy());
     expect(getByText('Complete your profile')).toBeTruthy();
-    expect(getByText(/Get more accurate opportunity matches/)).toBeTruthy();
+    expect(getByText(/Add your interests and study details/)).toBeTruthy();
     // The "profile already complete" copy must NOT appear here.
-    expect(queryByText(/We'll notify you when a better fit appears/)).toBeNull();
+    expect(queryByText(/Browse all opportunities while you wait for a match/)).toBeNull();
     expect(queryByText('No strong match yet')).toBeNull();
 
     // The whole card is tappable and routes to the profile screen.
@@ -311,7 +341,7 @@ describe('home Best Shots — empty states and dedupe', () => {
     await waitFor(() => expect(getByText('Best matches for you')).toBeTruthy());
     expect(getByText('DataCamp Scholarship')).toBeTruthy();
     expect(getByText('Graduate Trainee')).toBeTruthy();
-    expect(getByText('Ranked from your profile')).toBeTruthy();
+    expect(queryByText('Ranked from your profile')).toBeNull();
     expect(queryByText('No strong match yet')).toBeNull();
     expect(queryByText('Complete your profile')).toBeNull();
   });
@@ -351,8 +381,8 @@ describe('home Best Shots — empty states and dedupe', () => {
     await waitFor(() => expect(getByText('Best matches for you')).toBeTruthy());
     expect(getAllByText('Mandela Fellowship')).toHaveLength(1);
     // And it reports the fit it was chosen on, not the fatigued feed score.
-    expect(getByText('72% match')).toBeTruthy();
-    expect(queryByText('52% match')).toBeNull();
+    expect(getByText(/Strong fit/)).toBeTruthy();
+    expect(queryByText(/% match/)).toBeNull();
   });
 
   it('prefers unopened profile matches over items supported only by browsing history', async () => {
@@ -363,12 +393,12 @@ describe('home Best Shots — empty states and dedupe', () => {
       makeOpp({ id: 'unopened', title: 'New robotics internship', match: 55, matchFit: 70,
         matchReasonDetails: [{ kind: 'interest', label: 'Aligned with interests: robotics.', points: 1 }] }),
     ];
-    const { getByText, queryByText } = render(<Dashboard />);
+    const { getByText, getByTestId } = render(<Dashboard />);
     await waitFor(() => expect(getByText('Best matches for you')).toBeTruthy());
     // Only the Best Matches rail shows a profile-fit badge; the other item
     // remains available in Recommended rather than being hidden entirely.
-    expect(getByText('70% match')).toBeTruthy();
-    expect(queryByText('90% match')).toBeNull();
+    expect(getByText(/Strong fit/)).toBeTruthy();
+    expect(within(getByTestId("best-matches-section")).queryByText(/Excellent fit/)).toBeNull();
   });
 
   // A complete profile should never produce an empty Best Matches rail merely
@@ -385,7 +415,7 @@ describe('home Best Shots — empty states and dedupe', () => {
     // A completed profile still gets its strongest available candidate. The
     // fit badge remains honest even when behavior lifted the feed score.
     expect(queryByText('No strong match yet')).toBeNull();
-    expect(getByText('35% match')).toBeTruthy();
+    expect(getByText(/Worth a look/)).toBeTruthy();
     expect(getAllByText('Clicked A Lot')).toHaveLength(1);
   });
 });

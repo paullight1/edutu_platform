@@ -1,3 +1,4 @@
+import { bindAndroidAutoApplyPush, clearAutoApplyAndroidProgress, receiveAutoApplyAndroidProgress } from './autoApplyAndroidProgress';
 import * as Haptics from 'expo-haptics';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
@@ -6,6 +7,7 @@ import { getConfig } from './config';
 import { registerNotificationCategoriesAsync } from './notificationCategories';
 import { registerNotificationActionTask } from './notificationActionTask';
 import i18n from './i18n';
+import { isMobileCommunityNotification, MOBILE_COMMUNITY_ENABLED } from '@edutu/core/src/utils/communityVisibility';
 
 const PUSH_SYNC_COOLDOWN_MS = 5 * 60 * 1000;
 const PUSH_TOKEN_KEY = '@edutu_expo_push_token';
@@ -39,6 +41,7 @@ export async function resetPushTokenSync(): Promise<void> {
     pushSyncDisabledUntil = 0;
     try {
         await AsyncStorage.removeItem(PUSH_TOKEN_KEY);
+        if (Platform.OS === 'android') await clearAutoApplyAndroidProgress();
     } catch {
         // Best-effort: a stale key only costs one redundant POST.
     }
@@ -65,8 +68,7 @@ async function syncPushToken(userId: string, getAuthToken: AuthTokenGetter, toke
     }
 
     const promise = (async () => {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 12000);
+        let timeout: ReturnType<typeof setTimeout> | undefined;
         try {
             // Fetch the Clerk token FRESH here, immediately before the request.
             // Clerk default session tokens live ~60s, and the permission prompt
@@ -76,6 +78,10 @@ async function syncPushToken(userId: string, getAuthToken: AuthTokenGetter, toke
             const authToken = await getAuthToken();
             if (!authToken) return false;
 
+            // Authentication can take longer than the HTTP budget on a slow
+            // connection. Do not abort a request before it has even started.
+            const controller = new AbortController();
+            timeout = setTimeout(() => controller.abort(), 12000);
             const response = await fetch(`${apiUrl}/notifications/push-token`, {
                 method: 'POST',
                 headers: {
@@ -116,7 +122,7 @@ async function syncPushToken(userId: string, getAuthToken: AuthTokenGetter, toke
             }
             return false;
         } finally {
-            clearTimeout(timeout);
+            if (timeout) clearTimeout(timeout);
             pushSyncInFlight = null;
         }
     })();
@@ -141,7 +147,8 @@ export interface RegisterPushOptions {
 async function ensureAndroidNotificationChannels(): Promise<void> {
     if (Platform.OS !== 'android') return;
     await Notifications.setNotificationChannelAsync('default', {
-        name: 'default',
+        name: 'Edutu updates',
+        description: 'Account, security and important Edutu updates',
         importance: Notifications.AndroidImportance.MAX,
         vibrationPattern: [0, 250, 250, 250],
         lightColor: '#171a4f',
@@ -163,12 +170,34 @@ async function ensureAndroidNotificationChannels(): Promise<void> {
         vibrationPattern: [0, 250, 250, 250],
         lightColor: '#171a4f',
     });
-    await Notifications.setNotificationChannelAsync('community', {
-        name: 'Community messages',
-        description: 'Direct messages, group activity and invitations',
+    if (MOBILE_COMMUNITY_ENABLED) {
+        await Notifications.setNotificationChannelAsync('community', {
+            name: 'Community messages',
+            description: 'Direct messages, group activity and invitations',
+            importance: Notifications.AndroidImportance.HIGH,
+            vibrationPattern: [0, 180, 120, 180],
+            lightColor: '#146EF5',
+        });
+    }
+    await Notifications.setNotificationChannelAsync('goals', {
+        name: 'Goals and plans',
+        description: 'Goal check-ins, weekly plans and roadmap progress',
         importance: Notifications.AndroidImportance.HIGH,
         vibrationPattern: [0, 180, 120, 180],
-        lightColor: '#146EF5',
+        lightColor: '#6366F1',
+    });
+    await Notifications.setNotificationChannelAsync('applications', {
+        name: 'Application updates',
+        description: 'Status changes and next steps for your applications',
+        importance: Notifications.AndroidImportance.HIGH,
+        vibrationPattern: [0, 220, 120, 220],
+        lightColor: '#10B981',
+    });
+    await Notifications.setNotificationChannelAsync('achievements', {
+        name: 'Achievements and streaks',
+        description: 'Milestones, streaks and progress celebrations',
+        importance: Notifications.AndroidImportance.DEFAULT,
+        lightColor: '#F59E0B',
     });
 }
 
@@ -209,17 +238,23 @@ export async function registerForPushNotificationsAsync(
     const synced = userId && getAuthToken && token?.data
         ? await syncPushToken(userId, getAuthToken, token.data, requireServerSync)
         : false;
+    if (synced && Platform.OS === 'android') void bindAndroidAutoApplyPush(token.data, getAuthToken);
     if (requireServerSync && !synced) {
         throw new Error('Could not register this device for notifications. Please check your connection and try again.');
     }
 
-    return token.data;
+    return userId && getAuthToken && !synced ? null : token.data;
 }
 
 // Notification settings interface
 export interface NotificationSettings {
     pushEnabled: boolean;
     emailEnabled: boolean;
+    opportunityAlerts: boolean;
+    deadlineReminders: boolean;
+    goalReminders: boolean;
+    achievementCelebrations: boolean;
+    weeklyDigest: boolean;
     hapticsEnabled: boolean;
     quietHoursEnabled: boolean;
     quietHoursStart: string;
@@ -233,6 +268,11 @@ export interface NotificationSettings {
 const DEFAULT_SETTINGS: NotificationSettings = {
     pushEnabled: true,
     emailEnabled: false,
+    opportunityAlerts: true,
+    deadlineReminders: true,
+    goalReminders: true,
+    achievementCelebrations: true,
+    weeklyDigest: false,
     hapticsEnabled: true,
     quietHoursEnabled: true,
     quietHoursStart: "22:00",
@@ -243,13 +283,24 @@ const SETTINGS_KEY = '@edutu_notification_settings';
 
 // Configure how notifications are handled when the app is foregrounded
 Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-        shouldShowAlert: true,
-        shouldPlaySound: true,
-        shouldSetBadge: true,
-        shouldShowBanner: true,
-        shouldShowList: true,
-    }),
+    handleNotification: async notification => {
+        const data = notification.request.content.data;
+        const progress = data?.source === 'auto-apply-progress';
+        const progressUpdate = progress && Object.hasOwn(data, 'state');
+        if (Platform.OS === 'android' && progressUpdate) {
+            // The foreground event can arrive even when the background task has not registered.
+            // The progress version prevents the two paths from posting the card twice.
+            void receiveAutoApplyAndroidProgress(data)?.catch(() => {});
+        }
+        const show = !progressUpdate && (MOBILE_COMMUNITY_ENABLED || !isMobileCommunityNotification(data));
+        return {
+            shouldShowAlert: show,
+            shouldPlaySound: show && !progress,
+            shouldSetBadge: show && !progress,
+            shouldShowBanner: show && !progress,
+            shouldShowList: show,
+        };
+    },
 });
 
 class NotificationService {

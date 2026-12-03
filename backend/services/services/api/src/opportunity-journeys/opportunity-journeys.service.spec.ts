@@ -266,7 +266,9 @@ describe("OpportunityJourneysService", () => {
     ).rejects.toMatchObject({ code: "OPPORTUNITY_EXPIRED" });
 
     const ineligible = createHarness({
-      foundOpportunity: opportunity({ eligibility: { countries: ["Kenya"] } }),
+      foundOpportunity: opportunity({
+        eligibility: { country_basis: "residence", countries: ["Kenya"] },
+      }),
     });
     await expect(
       ineligible.service.createJourney(USER_ID, {

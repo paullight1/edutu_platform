@@ -6,6 +6,7 @@ import {
   type OpportunityWidgetSnapshot,
   type OpportunityWidgetItem,
 } from './mobileControl';
+import { getWidgetImageUri } from './widgetImageCache';
 import { getWidgetLogoUri } from './widgetLogo';
 import {
   updateOpportunityWidgetTimeline,
@@ -17,7 +18,10 @@ import {
 // The native Android widget reads this file (from the app's documents dir) as
 // its personalised, already-ranked source of truth. iOS uses expo-widgets'
 // timeline channel instead, so this is Android-only.
-const ANDROID_WIDGET_ITEMS_FILE = 'edutu_widget_items.json';
+// Versioned boundary: older app builds wrote unsigned/public rows to
+// `edutu_widget_items.json`. A new filename prevents native providers from
+// treating those legacy rows as current profile-checked matches.
+const ANDROID_WIDGET_ITEMS_FILE = 'edutu_widget_top_matches_v2.json';
 
 // How many upcoming midnights get their own iOS timeline entry. Each entry
 // re-renders the widget with countdown text recomputed for that day, so
@@ -63,10 +67,11 @@ function renderableItems(snapshot: OpportunityWidgetSnapshot, now?: Date): Oppor
   return snapshot.items.filter((item) => Boolean(item.title) && !isExpired(item, now));
 }
 
-function mapWidgetItem(item: OpportunityWidgetItem, now?: Date) {
+function mapWidgetItem(item: OpportunityWidgetItem, now?: Date, imageUri?: string) {
   const badge = getDeadlineBadge(item.deadline, now);
   return {
     title: item.title,
+    imageUri,
     provider: item.organization || 'Edutu',
     deadline: formatWidgetDeadline(item.deadline, now),
     category: item.category || 'Opportunity',
@@ -83,6 +88,7 @@ function mapWidgetItem(item: OpportunityWidgetItem, now?: Date) {
 export interface WidgetPropsExtras {
   /** file:// URI of the shared logo mark (lib/widgetLogo.ts). */
   logoUri?: string;
+  artwork?: ReadonlyMap<string, string | undefined>;
 }
 
 export function getOpportunityWidgetProps(
@@ -92,7 +98,7 @@ export function getOpportunityWidgetProps(
 ): OpportunityWidgetProps {
   const renderable = renderableItems(snapshot, now);
   const item = renderable[0] ?? null;
-  const items = renderable.map((renderableItem) => mapWidgetItem(renderableItem, now));
+  const items = renderable.map((renderableItem) => mapWidgetItem(renderableItem, now, extras.artwork?.get(renderableItem.id)));
   const heroBadge = getDeadlineBadge(item?.deadline, now);
 
   return {
@@ -108,6 +114,7 @@ export function getOpportunityWidgetProps(
     deepLink: item?.deepLink || 'edutu://opportunities',
     saveLink: item?.id ? `edutu://widget-save?id=${encodeURIComponent(item.id)}` : undefined,
     logoUri: extras.logoUri,
+    imageUri: item ? extras.artwork?.get(item.id) : undefined,
     items,
   };
 }
@@ -187,8 +194,13 @@ export async function updateOpportunityWidgetFromSnapshot(
     writeAndroidWidgetItems(snapshot);
     // Default the logo so every caller (home screen, opportunities screen,
     // background task) brands the widget identically.
-    const logoUri = extras.logoUri ?? (await getWidgetLogoUri());
-    updateOpportunityWidgetTimeline(getOpportunityWidgetTimeline(snapshot, new Date(), { logoUri }));
+    const now = new Date();
+    const [logoUri, images] = await Promise.all([
+      extras.logoUri ?? getWidgetLogoUri(),
+      Promise.all(renderableItems(snapshot, now).slice(0, 4).map(async (item) =>
+        [item.id, await getWidgetImageUri(item.image)] as const)),
+    ]);
+    updateOpportunityWidgetTimeline(getOpportunityWidgetTimeline(snapshot, now, { logoUri, artwork: new Map(images) }));
   } catch {
     // Native widget updates are best-effort and must never block app startup or data loading.
   }

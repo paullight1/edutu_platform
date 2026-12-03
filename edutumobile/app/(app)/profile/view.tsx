@@ -22,7 +22,6 @@ import {
 } from 'lucide-react-native';
 import { useUser, useAuth } from '@clerk/clerk-expo';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { LinearGradient } from 'expo-linear-gradient';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useTranslation } from 'react-i18next';
 import { ScreenHeader } from '../../../components/ui/ScreenHeader';
@@ -89,13 +88,13 @@ function ProfileStatCard({
 }) {
     return (
         <TouchableOpacity activeOpacity={0.82} onPress={onPress} style={styles.statCard}>
-            <LinearGradient colors={colors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.statGradient}>
+            <View style={[styles.statGradient, { backgroundColor: colors[0] }]}>
                 <View style={styles.statGhostIcon}>
                     <Icon size={42} color="rgba(255,255,255,0.16)" strokeWidth={1.5} />
                 </View>
                 <Text style={styles.statTitle} numberOfLines={1}>{title}</Text>
                 <Text style={styles.statValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{value}</Text>
-            </LinearGradient>
+            </View>
         </TouchableOpacity>
     );
 }
@@ -239,7 +238,7 @@ export default function ProfileViewScreen() {
 
     return (
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-            <ScreenHeader title={t('view.myProfile', { defaultValue: 'My Profile' })} showBack />
+            <ScreenHeader flat title={t('view.myProfile', { defaultValue: 'My Profile' })} showBack />
             <ScrollView
                 style={styles.scrollView}
                 showsVerticalScrollIndicator={false}
@@ -344,7 +343,7 @@ export default function ProfileViewScreen() {
                 </View>
 
                 {/* Applied opportunities */}
-                <Animated.View entering={FadeInDown.duration(320)} style={styles.appliedSection}>
+                <Animated.View entering={FadeInDown.duration(200)} style={styles.appliedSection}>
                     <View style={styles.appliedHeader}>
                         <Text style={[styles.groupTitle, { color: textSecondary }]}>
                             {t('view.applied.title', { defaultValue: 'Applied opportunities' })}
@@ -454,7 +453,7 @@ const styles = StyleSheet.create({
         gap: 6,
         marginBottom: 4,
     },
-    userName: { fontSize: 22, fontWeight: '600' },
+    userName: { fontSize: 22, fontWeight: '500' },
     userEmail: { fontSize: 14 },
     infoRow: {
         flexDirection: 'row',
@@ -488,7 +487,7 @@ const styles = StyleSheet.create({
     editProfileText: {
         color: '#fff',
         fontSize: 15,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     statsSection: { marginBottom: 24 },
     statsGrid: {
@@ -501,11 +500,6 @@ const styles = StyleSheet.create({
         height: 96,
         borderRadius: 20,
         overflow: 'hidden',
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.08,
-        shadowRadius: 8,
-        elevation: 3,
     },
     statGradient: {
         flex: 1,
@@ -522,14 +516,13 @@ const styles = StyleSheet.create({
     statTitle: {
         color: 'rgba(255,255,255,0.82)',
         fontSize: 9,
-        fontWeight: '900',
-        textTransform: 'uppercase',
+        fontWeight: '500',
         letterSpacing: 0.4,
     },
     statValue: {
         color: '#FFFFFF',
         fontSize: 25,
-        fontWeight: '900',
+        fontWeight: '500',
     },
     appliedSection: { marginBottom: 24 },
     appliedHeader: {
@@ -540,12 +533,11 @@ const styles = StyleSheet.create({
     },
     appliedViewAll: {
         fontSize: 12,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     groupTitle: {
         fontSize: 11,
-        fontWeight: '700',
-        textTransform: 'uppercase',
+        fontWeight: '500',
         letterSpacing: 1,
     },
     menuCard: {
@@ -568,11 +560,11 @@ const styles = StyleSheet.create({
     appliedTitle: {
         flex: 1,
         fontSize: 14,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     appliedStatus: {
         fontSize: 11,
-        fontWeight: '700',
+        fontWeight: '500',
         textTransform: 'capitalize',
     },
     appliedEmpty: {

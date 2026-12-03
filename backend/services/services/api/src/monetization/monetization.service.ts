@@ -21,6 +21,7 @@ import type { AiMeteredAction } from "./ai-metered.decorator";
 import type { SubscriptionTier } from "../billing/plan-tiers";
 
 export interface MeterCharge {
+  freeChat?: boolean;
   userId: string;
   action: AiMeteredAction;
   // Credits actually debited (0 for Pro users and free-tier allowance).
@@ -497,6 +498,7 @@ export class MonetizationService {
           charged: 0,
           ledgerId: null,
           chatCounted,
+          freeChat: true,
           remaining: Math.max(
             0,
             pricing.freeTier.dailyChatMessages - usage.chatMessages,
@@ -511,6 +513,7 @@ export class MonetizationService {
           charged: 0,
           ledgerId: null,
           chatCounted,
+          freeChat: true,
           remaining: Math.max(
             0,
             pricing.freeTier.dailyChatMessages - usage.chatMessages,
@@ -528,6 +531,7 @@ export class MonetizationService {
         charged: 0,
         ledgerId: null,
         chatCounted,
+        ...(isChat ? { freeChat: true } : {}),
         remaining: chatCounted ? 0 : null,
         day: chatDay,
       };
@@ -553,6 +557,7 @@ export class MonetizationService {
       charged: cost,
       ledgerId,
       chatCounted,
+      ...(isChat ? { freeChat: true } : {}),
       remaining: chatCounted ? 0 : null,
       day: chatDay,
     };

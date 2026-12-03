@@ -14,6 +14,7 @@ export type OpportunityWidgetItem = {
   tone?: WidgetUrgencyTone;
   /** Whole days until the deadline (for lock-screen countdowns); null when undated. */
   daysLeft?: number | null;
+  imageUri?: string;
   deepLink?: string;
   /** Opens the authenticated save receipt; never implies an inline save. */
   saveLink?: string;
@@ -29,6 +30,7 @@ export type OpportunityWidgetProps = {
   urgent?: boolean;
   tone?: WidgetUrgencyTone;
   daysLeft?: number | null;
+  imageUri?: string;
   deepLink?: string;
   /** Opens the authenticated save receipt; never implies an inline save. */
   saveLink?: string;

@@ -59,14 +59,21 @@ const NAMED_ENTITIES: Record<string, string> = {
   ldquo: "“",
 };
 
+function decodeNumericEntity(value: string, radix: number, fallback: string): string {
+  const codePoint = Number.parseInt(value, radix);
+  return codePoint > 0 && codePoint <= 0x10ffff && (codePoint < 0xd800 || codePoint > 0xdfff)
+    ? String.fromCodePoint(codePoint)
+    : fallback;
+}
+
 export function decodeHtmlEntities(text: string): string {
   if (!text) return "";
   return text
-    .replace(/&#x([0-9a-fA-F]+);/g, (_match, hex: string) =>
-      String.fromCodePoint(Number.parseInt(hex, 16)),
+    .replace(/&#x([0-9a-fA-F]+);/g, (match, hex: string) =>
+      decodeNumericEntity(hex, 16, match),
     )
-    .replace(/&#(\d+);/g, (_match, decimal: string) =>
-      String.fromCodePoint(Number.parseInt(decimal, 10)),
+    .replace(/&#(\d+);/g, (match, decimal: string) =>
+      decodeNumericEntity(decimal, 10, match),
     )
     .replace(
       /&([a-zA-Z]+);/g,
@@ -76,6 +83,13 @@ export function decodeHtmlEntities(text: string): string {
 
 export function decodeMaybe(text?: string | null): string {
   return typeof text === "string" ? decodeHtmlEntities(text) : "";
+}
+
+export function cleanOpportunityTitle(title: string): string {
+  return decodeHtmlEntities(title)
+    .replace(/\s+(?:opportunity\s*)?view\s*[↗→]\s*$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 const TRAILING_LABEL_RE =

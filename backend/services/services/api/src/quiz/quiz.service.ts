@@ -1,7 +1,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { db } from "../db";
 import { quizzes, quizQuestions, quizAttempts } from "../db/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, asc } from "drizzle-orm";
 import { z } from "zod";
 import { GenerateQuizDto, SubmitQuizDto } from "./dto/generate-quiz.dto";
 import { AiService } from "../ai";
@@ -13,7 +13,13 @@ const QuizQuestionSchema = z.object({
   explanation: z.string().optional(),
 });
 
-const QuizResponseSchema = z.array(QuizQuestionSchema);
+const QuizResponseSchema = z
+  .array(
+    QuizQuestionSchema.refine(
+      (question) => question.correctIndex < question.options.length,
+    ),
+  )
+  .min(1);
 
 @Injectable()
 export class QuizService {
@@ -69,32 +75,34 @@ ${dto.description ? `- Additional context: ${dto.description}` : ""}
         throw new Error("Failed to generate valid quiz questions");
       }
 
-      const [newQuiz] = await db
-        .insert(quizzes)
-        .values({
-          userId,
-          title: `Quiz: ${dto.topic}`,
-          description: dto.description,
-          topic: dto.topic,
-          difficulty,
-          questionCount: result.data.length,
-          status: "generated",
-        })
-        .returning();
+      const quizId = await db.transaction(async (tx) => {
+        const [newQuiz] = await tx
+          .insert(quizzes)
+          .values({
+            userId,
+            title: `Quiz: ${dto.topic}`,
+            description: dto.description,
+            topic: dto.topic,
+            difficulty,
+            questionCount: result.data.length,
+            status: "generated",
+          })
+          .returning({ id: quizzes.id });
 
-      for (let i = 0; i < result.data.length; i++) {
-        const q = result.data[i];
-        await db.insert(quizQuestions).values({
-          quizId: newQuiz.id,
-          questionText: q.questionText,
-          options: q.options,
-          correctIndex: q.correctIndex,
-          explanation: q.explanation || null,
-          order: i,
-        });
-      }
+        await tx.insert(quizQuestions).values(
+          result.data.map((q, index) => ({
+            quizId: newQuiz.id,
+            questionText: q.questionText,
+            options: q.options,
+            correctIndex: q.correctIndex,
+            explanation: q.explanation || null,
+            order: index,
+          })),
+        );
+        return newQuiz.id;
+      });
 
-      return this.findOne(userId, newQuiz.id);
+      return this.findOne(userId, quizId);
     } catch (err) {
       this.logger.error("Quiz generation failed", err);
       throw err;
@@ -115,7 +123,8 @@ ${dto.description ? `- Additional context: ${dto.description}` : ""}
     const questions = await db
       .select()
       .from(quizQuestions)
-      .where(eq(quizQuestions.quizId, id));
+      .where(eq(quizQuestions.quizId, id))
+      .orderBy(asc(quizQuestions.order), asc(quizQuestions.id));
 
     return {
       ...quizResult[0],
@@ -138,7 +147,8 @@ ${dto.description ? `- Additional context: ${dto.description}` : ""}
     const questions = await db
       .select()
       .from(quizQuestions)
-      .where(eq(quizQuestions.quizId, id));
+      .where(eq(quizQuestions.quizId, id))
+      .orderBy(asc(quizQuestions.order), asc(quizQuestions.id));
 
     return {
       ...quizResult[0],
@@ -166,22 +176,25 @@ ${dto.description ? `- Additional context: ${dto.description}` : ""}
       }
     }
 
-    const [attempt] = await db
-      .insert(quizAttempts)
-      .values({
-        quizId,
-        userId,
-        answers: dto.answers.map(String),
-        score,
-        totalQuestions: quiz.questions.length,
-        completedAt: new Date(),
-      })
-      .returning();
+    const attempt = await db.transaction(async (tx) => {
+      const [savedAttempt] = await tx
+        .insert(quizAttempts)
+        .values({
+          quizId,
+          userId,
+          answers: dto.answers.map(String),
+          score,
+          totalQuestions: quiz.questions.length,
+          completedAt: new Date(),
+        })
+        .returning();
 
-    await db
-      .update(quizzes)
-      .set({ status: "completed", updatedAt: new Date() })
-      .where(eq(quizzes.id, quizId));
+      await tx
+        .update(quizzes)
+        .set({ status: "completed", updatedAt: new Date() })
+        .where(and(eq(quizzes.id, quizId), eq(quizzes.userId, userId)));
+      return savedAttempt;
+    });
 
     return {
       attempt,

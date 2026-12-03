@@ -3,14 +3,11 @@ package com.edutu.com.widgets
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
-import android.os.Handler
-import android.os.Looper
 import android.view.View
 import android.widget.RemoteViews
 import com.edutu.com.R
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.Executors
 
 /**
  * "Top Matches" home-screen widget: the user's top live opportunities (match
@@ -18,10 +15,9 @@ import java.util.concurrent.Executors
  * logo as its only branding. Mirrors the iOS OpportunityWidget.
  *
  * Data path (self-contained, no extra Gradle deps, no JS bridge):
- *   1. Render instantly from the personalised list the app wrote (or the
- *      widget's own SharedPreferences cache).
- *   2. When that list is missing or stale, fetch fresh opportunities from the
- *      product API on a background thread, cache, re-render.
+ *   Render only the current user's profile-checked list written by the app.
+ *   Public opportunity feeds belong to the separate Trending widgets and must
+ *   never be used as a Top Matches fallback.
  *
  * Sizes: compact poster, expanded hero, and a ranked-list layout for large
  * placements, mapped responsively from the widget's cell size.
@@ -29,16 +25,14 @@ import java.util.concurrent.Executors
 class EdutuWidgetProvider : AppWidgetProvider() {
 
   companion object {
-    private const val PREFS = "edutu_widget_prefs"
-    private const val KEY_ITEMS = "items_json"
     // The JS app writes its personalised, ranked list here (in the app's
     // documents dir, i.e. filesDir — the same path expo-file-system's
     // `Paths.document` maps to).
-    private const val APP_ITEMS_FILE = "edutu_widget_items.json"
+    // Versioned boundary: older builds wrote unsigned/public rows to the
+    // legacy filename. Never upgrade those rows into Top Matches.
+    private const val APP_ITEMS_FILE = "edutu_widget_top_matches_v2.json"
 
 
-    private val executor = Executors.newSingleThreadExecutor()
-    private val mainHandler = Handler(Looper.getMainLooper())
   }
 
   override fun onUpdate(
@@ -46,10 +40,9 @@ class EdutuWidgetProvider : AppWidgetProvider() {
     appWidgetManager: AppWidgetManager,
     appWidgetIds: IntArray
   ) {
-    // Paint immediately from cache so the widget never shows a blank frame.
+    // Paint only the app-provided, profile-checked snapshot. A missing or
+    // empty snapshot is authoritative: it means no current-user matches.
     render(context, appWidgetManager, appWidgetIds)
-    // Then refresh from the network and repaint.
-    refresh(context)
   }
 
   // Re-render a single widget when the user resizes it, so it can swap between
@@ -63,48 +56,19 @@ class EdutuWidgetProvider : AppWidgetProvider() {
     render(context, appWidgetManager, intArrayOf(appWidgetId))
   }
 
-  private fun refresh(context: Context) {
-    val appContext = context.applicationContext
-    // The app writes a personalised, already-ranked list when it runs. While
-    // that list is fresh we show it and skip the widget's own generic fetch;
-    // once it goes stale we refresh the fallback cache so render() has
-    // current data to fall back to.
-    val appItems = readAppItems(appContext)
-    if (appItems != null && !appItems.isOlderThan(WidgetSupport.APP_ITEMS_REFRESH_AFTER_MS)) return
-    WidgetSupport.runRefresh(this, executor) {
-      val items = WidgetSupport.fetchOpportunities(appContext) ?: return@runRefresh
-      appContext
-        .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        .edit()
-        .putString(KEY_ITEMS, items.toString())
-        .apply()
-
-      mainHandler.post {
-        val manager = AppWidgetManager.getInstance(appContext)
-        val ids = manager.getAppWidgetIds(
-          android.content.ComponentName(appContext, EdutuWidgetProvider::class.java)
-        )
-        render(appContext, manager, ids)
-      }
-    }
-  }
-
   private fun render(
     context: Context,
     appWidgetManager: AppWidgetManager,
     appWidgetIds: IntArray
   ) {
-    // The personalised app-provided list wins while it's reasonably recent
-    // (its deadlines are re-formatted and expiry-checked every render, so it
-    // stays *accurate* — it just stops reflecting new opportunities). Once
-    // it's over a week old, prefer the widget's own fresher generic fetch,
-    // keeping the stale personalised list only as a last resort.
+    // Never fall back to a generic/public cache here. A stale or missing
+    // profile-scoped snapshot is safer as an empty widget than as a misleading
+    // “Top Matches” list for the wrong account.
     val appItems = readAppItems(context)
-    val cached = readCachedItems(context)
-    val items = when {
-      appItems != null && !appItems.isOlderThan(WidgetSupport.APP_ITEMS_TRUST_FOR_MS) -> appItems.items
-      cached.length() > 0 -> cached
-      else -> appItems?.items ?: JSONArray()
+    val items = if (appItems != null && !appItems.isOlderThan(WidgetSupport.APP_ITEMS_TRUST_FOR_MS)) {
+      appItems.items
+    } else {
+      JSONArray()
     }
     appWidgetIds.forEach { appWidgetId ->
       WidgetSupport.updateSafely(context, appWidgetManager, appWidgetId) { width, height ->
@@ -249,20 +213,10 @@ class EdutuWidgetProvider : AppWidgetProvider() {
     return views
   }
 
-  private fun readCachedItems(context: Context): JSONArray {
-    return try {
-      val raw = context
-        .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        .getString(KEY_ITEMS, null)
-      if (raw.isNullOrEmpty()) JSONArray() else TrendingWidgetData.filterActive(JSONArray(raw))
-    } catch (e: Exception) {
-      JSONArray()
-    }
-  }
-
   /**
    * The personalised, ranked list the JS app wrote (via expo-file-system),
-   * with expired items dropped. Returns null when there's no usable data.
+   * with expired items dropped. An empty, fresh file is returned as an
+   * authoritative empty list so old rows can never reappear.
    */
   private fun readAppItems(context: Context): WidgetSupport.AppItems? {
     val parsed = WidgetSupport.readAppItemsFile(context, APP_ITEMS_FILE) ?: return null
@@ -272,6 +226,6 @@ class EdutuWidgetProvider : AppWidgetProvider() {
       if (WidgetSupport.isExpired(item.optString("deadline"))) continue
       fresh.put(item)
     }
-    return if (fresh.length() > 0) WidgetSupport.AppItems(fresh, parsed.syncedAt) else null
+    return WidgetSupport.AppItems(fresh, parsed.syncedAt)
   }
 }

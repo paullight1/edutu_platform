@@ -1,3 +1,4 @@
+import { WorkspaceIllustration } from "../workspace/WorkspaceIllustration";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, Check, Map } from "lucide-react";
@@ -100,7 +101,7 @@ export default function PreparationPlans({ onImported }: { onImported?: () => vo
   return <section>
     <ToolError error={error} onRetry={() => void load()} />
     {loading ? <p role="status" className="feature-muted">Loading plans…</p> : plans.length === 0 ? <div className="tool-empty">
-      <span className="tool-icon"><Map size={25}/></span>
+      <WorkspaceIllustration scene="plans" />
       <h2>No preparation plans yet</h2>
       <p>Open an opportunity and build a plan for it.</p>
       <Link to="/app/opportunities" className="feature-button">Explore opportunities <ArrowRight size={16}/></Link>

@@ -12,6 +12,8 @@ export const UpdateProfileSchema = z
     fullName: nullableTrimmedString,
     email: z.string().trim().email().nullable().optional(),
     country: nullableTrimmedString,
+    citizenship: z.string().trim().min(1).max(100).nullable().optional(),
+    ambitions: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
     school: nullableTrimmedString,
     courseOfStudy: nullableTrimmedString,
     major: nullableTrimmedString,

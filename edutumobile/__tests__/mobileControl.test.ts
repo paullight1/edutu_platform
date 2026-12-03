@@ -111,40 +111,52 @@ describe('opportunity widget snapshot', () => {
     jest.clearAllMocks();
   });
 
-  it('prefers active opportunity widget feed items from mobile control config', async () => {
+  it('ignores public mobile-control opportunity feeds for Top Matches', async () => {
+    const fetchConfig = jest.fn().mockResolvedValue({
+      campaigns: [],
+      featureFlags: [],
+      serverTime: '2026-05-19T10:00:00.000Z',
+      widgetFeeds: [
+        {
+          id: 'feed-1',
+          key: 'today',
+          title: 'Today for you',
+          feed_type: 'opportunities',
+          placement: 'android_home',
+          status: 'active',
+          priority: 10,
+          items: [{ id: 'public-opp', title: 'Public editorial pick', match: 99 }],
+        },
+      ],
+    });
     const snapshot = await syncOpportunityWidgetSnapshot({
-      fetchConfig: jest.fn().mockResolvedValue({
-        campaigns: [],
-        featureFlags: [],
-        serverTime: '2026-05-19T10:00:00.000Z',
-        widgetFeeds: [
-          {
-            id: 'feed-1',
-            key: 'today',
-            title: 'Today for you',
-            feed_type: 'opportunities',
-            placement: 'android_home',
-            status: 'active',
-            priority: 10,
-            items: [
-              {
-                id: 'opp-1',
-                title: 'Global Scholarship',
-                organization: 'Edutu',
-                deadline: '2026-06-30',
-                location: 'Remote',
-                match: 91,
-              },
-            ],
-          },
-        ],
-      }),
+      fetchConfig,
+      userId: 'user-1',
+      opportunities: [
+        {
+          id: 'opp-1',
+          title: 'Global Scholarship',
+          organization: 'Edutu',
+          deadline: '2026-06-30',
+          location: 'Remote',
+          match: 91,
+          eligibilityPolicy: 'profile_checked_v1',
+          eligibilityStatus: 'matched',
+        },
+        {
+          id: 'legacy-opp',
+          title: 'Legacy row',
+          organization: 'Edutu',
+          match: 100,
+        },
+      ],
       readCachedOpportunities: jest.fn(),
       now: () => 1770000000000,
     });
 
-    expect(snapshot.source).toBe('mobile-control');
-    expect(snapshot.title).toBe('Today for you');
+    expect(fetchConfig).not.toHaveBeenCalled();
+    expect(snapshot.source).toBe('opportunities');
+    expect(snapshot.title).toBe('Opportunities for you');
     expect(snapshot.items).toEqual([
       expect.objectContaining({
         id: 'opp-1',
@@ -175,6 +187,8 @@ describe('opportunity widget snapshot', () => {
           benefits: [],
           applicationProcess: [],
           match: 88,
+          eligibilityPolicy: 'profile_checked_v1',
+          eligibilityStatus: 'matched',
           applyUrl: 'https://example.com/apply',
         },
         {
@@ -189,8 +203,11 @@ describe('opportunity widget snapshot', () => {
           benefits: [],
           applicationProcess: [],
           match: 70,
+          eligibilityPolicy: 'profile_checked_v1',
+          eligibilityStatus: 'matched',
         },
       ]),
+      userId: 'user-1',
       now: () => 1770000000000,
     });
 
@@ -224,6 +241,8 @@ describe('opportunity widget snapshot', () => {
           benefits: [],
           applicationProcess: [],
           match: 95,
+          eligibilityPolicy: 'profile_checked_v1',
+          eligibilityStatus: 'matched',
         },
       ],
       now: () => 1770000000000,
@@ -253,6 +272,8 @@ describe('opportunity widget snapshot', () => {
           benefits: [],
           applicationProcess: [],
           match: 45,
+          eligibilityPolicy: 'profile_checked_v1',
+          eligibilityStatus: 'matched',
         },
         {
           id: 'urgent',
@@ -266,11 +287,55 @@ describe('opportunity widget snapshot', () => {
           benefits: [],
           applicationProcess: [],
           match: 80,
+          eligibilityPolicy: 'profile_checked_v1',
+          eligibilityStatus: 'matched',
         },
       ],
       now: () => Date.parse('2026-02-02T00:00:00.000Z'),
     });
 
     expect(snapshot.items[0].id).toBe('urgent');
+  });
+
+  it('does not let unknown or legacy cached rows populate Top Matches', async () => {
+    const snapshot = await syncOpportunityWidgetSnapshot({
+      userId: 'user-1',
+      readCachedOpportunities: jest.fn().mockResolvedValue([
+        {
+          id: 'unknown',
+          title: 'Needs review',
+          organization: 'Provider',
+          match: 100,
+          eligibilityStatus: 'unknown',
+        },
+        {
+          id: 'legacy',
+          title: 'Legacy row',
+          organization: 'Provider',
+          match: 100,
+        },
+      ]),
+      now: () => 1770000000000,
+    });
+
+    expect(snapshot.items).toEqual([]);
+    expect(snapshot.itemCount).toBe(0);
+  });
+
+  it('clears Top Matches on signed-out sync even when rows are supplied', async () => {
+    const snapshot = await syncOpportunityWidgetSnapshot({
+      opportunities: [{
+        id: 'old-user-row',
+        title: 'Old account match',
+        organization: 'Provider',
+        match: 100,
+        eligibilityPolicy: 'profile_checked_v1',
+        eligibilityStatus: 'matched',
+      }],
+      now: () => 1770000000000,
+    });
+
+    expect(snapshot.items).toEqual([]);
+    expect(snapshot.itemCount).toBe(0);
   });
 });

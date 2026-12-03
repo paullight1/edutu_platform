@@ -1,3 +1,4 @@
+import { authorizeProviderAttempt, currentFreeBudget } from "../free-chat-budget";
 // Shared HTTP client for AI provider adapters.
 //
 // Node's global fetch has NO default timeout, so a hung provider socket would
@@ -65,7 +66,7 @@ export async function aiFetch(
   options: AiFetchOptions = {},
 ): Promise<Response> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const retries = options.retries ?? DEFAULT_RETRIES;
+  const retries = currentFreeBudget() ? 0 : options.retries ?? DEFAULT_RETRIES;
   const label = options.label ?? "AI";
 
   let lastError: unknown;
@@ -76,6 +77,7 @@ export async function aiFetch(
         ? options.signal.reason
         : abortError();
     }
+    const settleAttempt = authorizeProviderAttempt(init.body);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const abortCaller = () => controller.abort(options.signal?.reason);
@@ -84,6 +86,10 @@ export async function aiFetch(
     try {
       const response = await fetch(url, { ...init, signal: controller.signal });
 
+      if (settleAttempt && response.ok && response.headers.get("content-type")?.includes("application/json")) {
+        const data = await response.clone().json().catch(() => null);
+        settleAttempt(data?.usage?.total_tokens ?? data?.usageMetadata?.totalTokenCount);
+      }
       if (response.ok || !RETRYABLE_STATUS.has(response.status)) {
         return response;
       }

@@ -11,13 +11,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
     ChevronRight,
-    HelpCircle,
-    Mail,
-    Globe,
     ChevronDown,
     ChevronUp,
-    MessageSquare,
-    Bug
 } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { Card } from '../../components/ui/Card';
@@ -45,7 +40,7 @@ const FAQS = [
     }
 ];
 
-function FAQItem({ item, isDark, colors }: { item: typeof FAQS[0], isDark: boolean, colors: any }) {
+function FAQItem({ item, colors }: { item: typeof FAQS[0], colors: ReturnType<typeof useTheme>['colors'] }) {
     const { t } = useTranslation('home');
     const [expanded, setExpanded] = useState(false);
 
@@ -55,7 +50,7 @@ function FAQItem({ item, isDark, colors }: { item: typeof FAQS[0], isDark: boole
             onPress={() => setExpanded(!expanded)}
             style={styles.faqItem}
         >
-            <Card variant={isDark ? "glass" : "elevated"} style={[styles.faqCard, { borderColor: isDark ? 'rgba(51,65,85,0.3)' : '#e2e8f0' }]}>
+            <Card variant="solid" style={[styles.faqCard, { borderColor: colors.border, backgroundColor: colors.card }]}>
                 <View style={styles.faqHeader}>
                     <Text style={[styles.faqQuestion, { color: colors.foreground }]}>
                         {t(item.question)}
@@ -63,11 +58,11 @@ function FAQItem({ item, isDark, colors }: { item: typeof FAQS[0], isDark: boole
                     {expanded ? (
                         <ChevronUp size={18} color={colors.accent} />
                     ) : (
-                        <ChevronDown size={18} color={isDark ? "#475569" : "#94a3b8"} />
+                        <ChevronDown size={18} color={colors.textSecondary} />
                     )}
                 </View>
                 {expanded && (
-                    <Text style={[styles.faqAnswer, { color: isDark ? "#94A3B8" : "#64748B" }]}>
+                    <Text style={[styles.faqAnswer, { color: colors.textSecondary }]}>
                         {t(item.answer)}
                     </Text>
                 )}
@@ -78,7 +73,7 @@ function FAQItem({ item, isDark, colors }: { item: typeof FAQS[0], isDark: boole
 
 export default function HelpScreen() {
     const { t } = useTranslation('home');
-    const { isDark, colors } = useTheme();
+    const { colors } = useTheme();
     const router = useRouter();
 
     const handleContactEmail = () => {
@@ -87,7 +82,7 @@ export default function HelpScreen() {
 
     return (
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-            <ScreenHeader title={t('help.title')} showBack={true} />
+            <ScreenHeader flat title={t('help.title')} showBack={true} />
 
             <ScrollView
                 style={styles.scrollView}
@@ -96,28 +91,25 @@ export default function HelpScreen() {
             >
                 {/* Header Section */}
                 <View style={styles.header}>
-                    <View style={[styles.iconBg, { backgroundColor: 'rgba(99, 102, 241, 0.15)' }]}>
-                        <HelpCircle size={32} color={colors.accent} />
-                    </View>
                     <Text style={[styles.headerTitle, { color: colors.foreground }]}>
                         {t('help.headerTitle')}
                     </Text>
-                    <Text style={[styles.headerSubtitle, { color: isDark ? "#94A3B8" : "#64748B" }]}>
+                    <Text style={[styles.headerSubtitle, { color: colors.textSecondary }]}>
                         {t('help.headerSubtitle')}
                     </Text>
                 </View>
 
                 {/* FAQ Section */}
-                <Text style={[styles.sectionTitle, { color: isDark ? "#475569" : "#94A3B8" }]}>
+                <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
                     {t('help.faqSectionTitle')}
                 </Text>
 
                 {FAQS.map((faq, index) => (
-                    <FAQItem key={index} item={faq} isDark={isDark} colors={colors} />
+                    <FAQItem key={index} item={faq} colors={colors} />
                 ))}
 
                 {/* Contact Section */}
-                <Text style={[styles.sectionTitle, { color: isDark ? "#475569" : "#94A3B8", marginTop: 32 }]}>
+                <Text style={[styles.sectionTitle, { color: colors.textSecondary, marginTop: 32 }]}>
                     {t('help.directSupport')}
                 </Text>
 
@@ -126,16 +118,13 @@ export default function HelpScreen() {
                     onPress={handleContactEmail}
                     style={styles.contactItem}
                 >
-                    <Card variant="glass" style={[styles.contactCard, { borderColor: 'rgba(99,102,241,0.2)' }]}>
+                    <Card variant="solid" style={[styles.contactCard, { borderColor: colors.border, backgroundColor: colors.card }]}>
                         <View style={styles.contactRow}>
-                            <View style={[styles.contactIcon, { backgroundColor: 'rgba(16, 185, 129, 0.15)' }]}>
-                                <Mail size={22} color="#10b981" />
-                            </View>
                             <View style={styles.contactText}>
                                 <Text style={[styles.contactTitle, { color: colors.foreground }]}>{t('help.emailSupport')}</Text>
-                                <Text style={styles.contactSubtitle}>my.edutu@gmail.com</Text>
+                                <Text style={[styles.contactSubtitle, { color: colors.textSecondary }]}>my.edutu@gmail.com</Text>
                             </View>
-                            <ChevronRight size={18} color={isDark ? "#475569" : "#94a3b8"} />
+                            <ChevronRight size={18} color={colors.textSecondary} />
                         </View>
                     </Card>
                 </TouchableOpacity>
@@ -145,22 +134,19 @@ export default function HelpScreen() {
                     onPress={() => Linking.openURL('https://edutu.org')}
                     style={styles.contactItem}
                 >
-                    <Card variant="glass" style={[styles.contactCard, { borderColor: 'rgba(99,102,241,0.2)' }]}>
+                    <Card variant="solid" style={[styles.contactCard, { borderColor: colors.border, backgroundColor: colors.card }]}>
                         <View style={styles.contactRow}>
-                            <View style={[styles.contactIcon, { backgroundColor: 'rgba(59, 130, 246, 0.15)' }]}>
-                                <Globe size={22} color="#3b82f6" />
-                            </View>
                             <View style={styles.contactText}>
                                 <Text style={[styles.contactTitle, { color: colors.foreground }]}>{t('help.visitWebsite')}</Text>
-                                <Text style={[styles.contactSubtitle, { color: '#3b82f6' }]}>www.edutu.org</Text>
+                                <Text style={[styles.contactSubtitle, { color: colors.textSecondary }]}>www.edutu.org</Text>
                             </View>
-                            <ChevronRight size={18} color={isDark ? "#475569" : "#94a3b8"} />
+                            <ChevronRight size={18} color={colors.textSecondary} />
                         </View>
                     </Card>
                 </TouchableOpacity>
 
                 {/* Contact form entry points */}
-                <Text style={[styles.sectionTitle, { color: isDark ? "#475569" : "#94A3B8", marginTop: 32 }]}>
+                <Text style={[styles.sectionTitle, { color: colors.textSecondary, marginTop: 32 }]}>
                     {t('help.contactUs', { defaultValue: 'Get in touch' })}
                 </Text>
 
@@ -169,20 +155,17 @@ export default function HelpScreen() {
                     onPress={() => router.push('/contact')}
                     style={styles.contactItem}
                 >
-                    <Card variant="glass" style={[styles.contactCard, { borderColor: 'rgba(99,102,241,0.2)' }]}>
+                    <Card variant="solid" style={[styles.contactCard, { borderColor: colors.border, backgroundColor: colors.card }]}>
                         <View style={styles.contactRow}>
-                            <View style={[styles.contactIcon, { backgroundColor: 'rgba(99, 102, 241, 0.15)' }]}>
-                                <MessageSquare size={22} color={colors.accent} />
-                            </View>
                             <View style={styles.contactText}>
                                 <Text style={[styles.contactTitle, { color: colors.foreground }]}>
                                     {t('help.sendMessage', { defaultValue: 'Send us a message' })}
                                 </Text>
-                                <Text style={[styles.contactSubtitle, { color: isDark ? "#94A3B8" : "#64748B" }]}>
+                                <Text style={[styles.contactSubtitle, { color: colors.textSecondary }]}>
                                     {t('help.sendMessageSub', { defaultValue: 'Ask a question and get a reply by email' })}
                                 </Text>
                             </View>
-                            <ChevronRight size={18} color={isDark ? "#475569" : "#94a3b8"} />
+                            <ChevronRight size={18} color={colors.textSecondary} />
                         </View>
                     </Card>
                 </TouchableOpacity>
@@ -192,20 +175,17 @@ export default function HelpScreen() {
                     onPress={() => router.push('/contact?type=bug')}
                     style={styles.contactItem}
                 >
-                    <Card variant="glass" style={[styles.contactCard, { borderColor: 'rgba(99,102,241,0.2)' }]}>
+                    <Card variant="solid" style={[styles.contactCard, { borderColor: colors.border, backgroundColor: colors.card }]}>
                         <View style={styles.contactRow}>
-                            <View style={[styles.contactIcon, { backgroundColor: 'rgba(239, 68, 68, 0.15)' }]}>
-                                <Bug size={22} color="#ef4444" />
-                            </View>
                             <View style={styles.contactText}>
                                 <Text style={[styles.contactTitle, { color: colors.foreground }]}>
                                     {t('help.reportBug', { defaultValue: 'Report a bug' })}
                                 </Text>
-                                <Text style={[styles.contactSubtitle, { color: isDark ? "#94A3B8" : "#64748B" }]}>
+                                <Text style={[styles.contactSubtitle, { color: colors.textSecondary }]}>
                                     {t('help.reportBugSub', { defaultValue: 'Tell us what went wrong' })}
                                 </Text>
                             </View>
-                            <ChevronRight size={18} color={isDark ? "#475569" : "#94a3b8"} />
+                            <ChevronRight size={18} color={colors.textSecondary} />
                         </View>
                     </Card>
                 </TouchableOpacity>
@@ -217,7 +197,7 @@ export default function HelpScreen() {
                         style={styles.footerLogo}
                         resizeMode="contain"
                     />
-                    <Text style={[styles.footerText, { color: isDark ? "#475569" : "#94A3B8" }]}>{t('help.footer')}</Text>
+                    <Text style={[styles.footerText, { color: colors.textSecondary }]}>{t('help.footer')}</Text>
                 </View>
             </ScrollView>
         </SafeAreaView>
@@ -240,17 +220,9 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         marginBottom: 32,
     },
-    iconBg: {
-        width: 64,
-        height: 64,
-        borderRadius: 20,
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginBottom: 16,
-    },
     headerTitle: {
         fontSize: 20,
-        fontWeight: 'bold',
+        fontWeight: '500',
         textAlign: 'center',
     },
     headerSubtitle: {
@@ -259,10 +231,8 @@ const styles = StyleSheet.create({
         marginTop: 6,
     },
     sectionTitle: {
-        fontSize: 11,
-        fontWeight: '900',
-        textTransform: 'uppercase',
-        letterSpacing: 2,
+        fontSize: 15,
+        fontWeight: '500',
         marginLeft: 4,
         marginBottom: 16,
     },
@@ -280,7 +250,7 @@ const styles = StyleSheet.create({
     },
     faqQuestion: {
         fontSize: 14,
-        fontWeight: '700',
+        fontWeight: '500',
         flex: 1,
         marginRight: 16,
     },
@@ -300,24 +270,15 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
     },
-    contactIcon: {
-        width: 48,
-        height: 48,
-        borderRadius: 14,
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginRight: 16,
-    },
     contactText: {
         flex: 1,
     },
     contactTitle: {
         fontSize: 16,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     contactSubtitle: {
         fontSize: 13,
-        color: '#10b981',
         marginTop: 2,
     },
     footer: {
@@ -333,8 +294,7 @@ const styles = StyleSheet.create({
     },
     footerText: {
         fontSize: 10,
-        fontWeight: '700',
-        textTransform: 'uppercase',
+        fontWeight: '500',
         letterSpacing: 2,
     },
 });

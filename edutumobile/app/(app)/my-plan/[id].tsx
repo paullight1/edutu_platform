@@ -12,15 +12,15 @@ import { useTheme } from '../../../components/context/ThemeContext';
 import { createJourneyRequestKey, getOpportunityJourney, mutateOpportunityJourney } from '@edutu/core/src/services/opportunityJourney';
 import type { OpportunityJourneyView } from '@edutu/core/src/types/opportunityJourney';
 import { getDeadlineBadge } from '@edutu/core/src/utils/deadline';
+import { visualTokens } from '../../../lib/visualTokens';
 import { planPalette } from '../../../components/opportunity-path/planPresentation';
-import Svg, { Path, Rect } from 'react-native-svg';
 
 function PlanActionButton({ label, onPress, disabled, secondary = false }: { label: string; onPress: () => void; disabled: boolean; secondary?: boolean }) {
   const { colors } = useTheme();
   const motion = useMotion();
   return <AnimatedPressable scaleTo={motion.reduced ? 1 : 0.98} accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
     style={[styles.button, { backgroundColor: secondary ? colors.card : colors.accent, borderColor: colors.border, opacity: disabled ? 0.5 : 1 }]}>
-    <Text style={{ color: secondary ? colors.foreground : '#FFF', fontWeight: '700', textAlign: 'center' }}>{label}</Text>
+    <Text style={{ color: secondary ? colors.foreground : visualTokens.onImage, fontWeight: '500', textAlign: 'center' }}>{label}</Text>
   </AnimatedPressable>;
 }
 
@@ -40,6 +40,7 @@ export default function PlanJourneyScreen() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
+  const [pullRefreshing, setPullRefreshing] = useState(false);
   const [expandedTask, setExpandedTask] = useState<{ key: string; id: string } | null>(null);
   const [completedOpen, setCompletedOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -63,7 +64,12 @@ export default function PlanJourneyScreen() {
         setError(null);
       } catch (e) {
         if (active) setError(e instanceof Error ? e.message : 'Unable to load your plan.');
-      } finally { if (active) setLoading(false); }
+      } finally {
+        if (active) {
+          setLoading(false);
+          setPullRefreshing(false);
+        }
+      }
     });
     return () => { active = false; owner.current = ''; };
   // Refresh deliberately restarts the focused read.
@@ -165,7 +171,7 @@ export default function PlanJourneyScreen() {
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
-      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+      <View style={[styles.header, { paddingTop: insets.top + 4 }]}>
         <Pressable accessibilityRole="button" accessibilityLabel="Back to My Plan" onPress={() => router.canGoBack?.() === false ? router.replace('/my-plan') : router.back()} style={styles.backControl}>
           <ChevronLeft size={23} color={colors.foreground} />
         </Pressable>
@@ -173,8 +179,9 @@ export default function PlanJourneyScreen() {
         <Pressable accessibilityRole="button" accessibilityLabel="More options" accessibilityState={{ expanded: optionsOpen }}
           onPress={() => setOptionsOpen(value => !value)} style={styles.backControl}><MoreHorizontal size={22} color={colors.foreground} /></Pressable>
       </View>
-      <ScrollView ref={scroll} contentContainerStyle={[styles.content, { paddingBottom: showSubmission ? 20 : insets.bottom + 24 }]}
-        refreshControl={<RefreshControl refreshing={loading && Boolean(item)} onRefresh={() => setRefresh(n => n + 1)} tintColor={colors.accent} />}>
+      <ScrollView ref={scroll} style={styles.scroll} automaticallyAdjustContentInsets={false} contentInsetAdjustmentBehavior="never"
+        contentContainerStyle={[styles.content, { paddingBottom: showSubmission ? 20 : insets.bottom + 24 }]}
+        refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={() => { setPullRefreshing(true); setRefresh(n => n + 1); }} tintColor={colors.accent} />}>
         {error && item && <View style={styles.notice}>
           <Text accessibilityRole="alert" style={{ color: colors.error }}>{error}</Text>
           <Pressable accessibilityRole="button" onPress={() => setRefresh(n => n + 1)} style={styles.back}><Text style={{ color: colors.accent }}>Refresh plan</Text></Pressable>
@@ -187,43 +194,35 @@ export default function PlanJourneyScreen() {
           title="Let’s get your plan back" body={error} onRetry={() => setRefresh(n => n + 1)} />}
 
         {item && <>
-          <View style={[styles.summary, { backgroundColor: palette.blue.background, borderColor: palette.blue.border }]}>
-            <View style={styles.summaryRow}>
-              <View style={[styles.logo, { backgroundColor: colors.card }]}><Text style={{ color: colors.accent, fontWeight: '700' }}>{(organization || title).slice(0, 2).toUpperCase()}</Text></View>
-              <View style={styles.summaryBody}>
-                {organization ? <Text numberOfLines={1} style={[styles.meta, { color: palette.blue.ink }]}>{organization}</Text> : null}
-                <Text selectable numberOfLines={2} style={[styles.title, { color: palette.blue.ink }]}>{title}</Text>
-                <View style={styles.statusRow}>
-                  <Text style={[styles.status, { color: palette.blue.ink }]}>{status?.replaceAll('_', ' ')}</Text>
-                  <View style={styles.deadlineRow}><CalendarDays size={13} color={palette.blue.ink} />
-                    <Text style={[styles.meta, { color: palette.blue.ink }]}>{getDeadlineBadge(typeof item.opportunity.deadline === 'string' ? item.opportunity.deadline : null).label}</Text>
-                  </View>
+          <View style={[styles.summary, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <View style={styles.summaryBody}>
+              {organization ? <Text numberOfLines={1} style={[styles.meta, { color: colors.textSecondary }]}>{organization}</Text> : null}
+              <Text selectable numberOfLines={2} style={[styles.title, { color: colors.foreground }]}>{title}</Text>
+              <View style={styles.statusRow}>
+                <Text style={[styles.status, { color: colors.textSecondary }]}>{status?.replaceAll('_', ' ')}</Text>
+                <View style={styles.deadlineRow}><CalendarDays size={13} color={colors.textSecondary} />
+                  <Text style={[styles.meta, { color: colors.textSecondary }]}>{getDeadlineBadge(typeof item.opportunity.deadline === 'string' ? item.opportunity.deadline : null).label}</Text>
                 </View>
               </View>
             </View>
             <Pressable accessibilityRole="button" accessibilityLabel="View opportunity" onPress={() => router.push({ pathname: '/opportunities/[id]', params: { id: item.journey.opportunityId } })}
-              style={styles.detailsLink}><Text style={{ color: palette.blue.ink, fontWeight: '600' }}>View opportunity</Text><ArrowUpRight size={17} color={palette.blue.ink} /></Pressable>
+              style={styles.detailsLink}><Text style={{ color: colors.accent, fontWeight: '500' }}>View opportunity</Text><ArrowUpRight size={17} color={colors.accent} /></Pressable>
           </View>
 
           {item.progress.totalRequired > 0 && <View style={[styles.progressCard, { backgroundColor: palette.mint.background, borderColor: palette.mint.border }]}>
             <Check size={24} color={palette.mint.ink} />
             <View style={styles.progressBody}>
-              <Text style={{ color: palette.mint.ink, fontSize: 14, fontWeight: '700' }}>{item.progress.completedRequired} of {item.progress.totalRequired} steps ready</Text>
+              <Text style={{ color: palette.mint.ink, fontSize: 14, fontWeight: '500' }}>{item.progress.completedRequired} of {item.progress.totalRequired} steps ready</Text>
               <View accessibilityRole="progressbar" accessibilityLabel="Preparation progress" accessibilityValue={{ min: 0, max: 100, now: progress }}
                 style={[styles.progressTrack, { backgroundColor: palette.mint.border }]}>
                 <View style={{ height: '100%', width: `${progress}%`, backgroundColor: colors.success }} />
               </View>
             </View>
-            <Text style={{ color: palette.mint.ink, fontWeight: '600' }}>{Math.round(progress)}%</Text>
+            <Text style={{ color: palette.mint.ink, fontWeight: '500' }}>{Math.round(progress)}%</Text>
           </View>}
 
           {preparation && (!applicationReady || selectedTask) && <View style={[styles.nextPanel, { backgroundColor: palette.violet.background, borderColor: palette.violet.border }]}>
-            <Text style={[styles.eyebrow, { color: palette.violet.ink }]}>{selectedTask ? 'YOUR STEP' : 'UP NEXT'}</Text>
-            {!selectedTask && <Svg pointerEvents="none" width={72} height={80} viewBox="0 0 72 80" style={styles.documentArt} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-              <Rect x="16" y="13" width="42" height="55" rx="6" fill="none" stroke={palette.violet.ink} strokeWidth="2" />
-              <Path d="M26 28h22M26 38h22M26 48h14M11 11l-4-4M36 6V1M61 11l4-4" stroke={palette.violet.ink} strokeWidth="2" strokeLinecap="round" />
-            </Svg>}
-            <Text style={[styles.nextTitle, { color: palette.violet.ink, paddingRight: selectedTask ? 0 : 60 }]}>{focusTask?.title ?? item.nextAction.label}</Text>
+            <Text style={[styles.nextTitle, { color: palette.violet.ink }]}>{focusTask?.title ?? item.nextAction.label}</Text>
             {selectedTask ? <>
               {selectedTask.description && <Text style={{ color: palette.violet.ink, fontSize: 14, lineHeight: 21 }}>{selectedTask.description}</Text>}
               <Text style={[styles.meta, { color: palette.violet.ink }]}>
@@ -233,7 +232,7 @@ export default function PlanJourneyScreen() {
                 onPress={() => router.push({ pathname: '/opportunities/[id]', params: { id: item.journey.opportunityId } })} />
               <AnimatedPressable accessibilityRole="button" accessibilityLabel="Ask Edutu AI" onPress={() => router.push({ pathname: '/chat', params: { prefill: `Help me with the step "${selectedTask.title}" for "${title}".${selectedTask.description ? ` ${selectedTask.description}` : ''}` } })}
                 style={[styles.aiButton, { borderColor: palette.violet.border }]}>
-                <Sparkles size={17} color={palette.violet.ink} /><Text style={{ color: palette.violet.ink, fontWeight: '600' }}>Ask Edutu AI</Text>
+                <Sparkles size={17} color={palette.violet.ink} /><Text style={{ color: palette.violet.ink, fontWeight: '500' }}>Ask Edutu AI</Text>
               </AnimatedPressable>
               {status === 'shortlisted' ? <PlanActionButton label="Start pursuing" onPress={() => { void run(undefined, { opportunityId: item.journey.opportunityId, action: 'pursue' }, true); }} disabled={disabled} /> :
                 <PlanActionButton label={selectedTask.status === 'completed' ? 'Mark step incomplete' : 'Mark step complete'} disabled={!editable || disabled} onPress={() => toggleTask(selectedTask.id, selectedTask.status !== 'completed')} />}
@@ -241,7 +240,7 @@ export default function PlanJourneyScreen() {
               <PlanActionButton label="Start pursuing" onPress={() => { void run(undefined, { opportunityId: item.journey.opportunityId, action: 'pursue' }, true); }} disabled={disabled} />
             ) : focusTask ? <Pressable accessibilityRole="button" accessibilityLabel="Open next step" onPress={() => setExpandedTask({ key, id: focusTask.id })}
               style={[styles.openStep, { backgroundColor: colors.accent }]}>
-              <Text style={{ color: '#FFF', fontWeight: '700' }}>Open step</Text><ArrowRight size={17} color="#FFF" />
+              <Text style={{ color: visualTokens.onImage, fontWeight: '500' }}>Open step</Text><ArrowRight size={17} color={visualTokens.onImage} />
             </Pressable> : <Text style={{ color: palette.violet.ink }}>Review the opportunity requirements to prepare your application.</Text>}
           </View>}
 
@@ -310,38 +309,35 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   header: { paddingHorizontal: 14, paddingBottom: 8, gap: 6, flexDirection: 'row', alignItems: 'center' },
   backControl: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  heading: { fontSize: 20, fontWeight: '600', flex: 1 },
-  content: { paddingHorizontal: 18, paddingTop: 4, gap: 10 },
-  summary: { padding: 12, borderWidth: 1, borderRadius: 16, gap: 4 },
-  summaryRow: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
-  logo: { width: 42, height: 42, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-  summaryBody: { flex: 1, minWidth: 0, gap: 4 },
-  title: { fontSize: 18, lineHeight: 24, fontWeight: '700' },
+  heading: { fontSize: 20, fontWeight: '500', flex: 1 },
+  scroll: { flex: 1 },
+  content: { paddingHorizontal: 18, paddingTop: 2, gap: 10 },
+  summary: { paddingHorizontal: 14, paddingTop: 13, paddingBottom: 4, borderWidth: 1, borderRadius: 16, gap: 4, overflow: 'hidden' },
+  summaryBody: { gap: 4 },
+  title: { fontSize: 18, lineHeight: 24, fontWeight: '500' },
   statusRow: { flexDirection: 'row', gap: 10, flexWrap: 'wrap', alignItems: 'center' },
-  status: { textTransform: 'capitalize', fontWeight: '600', fontSize: 12 },
+  status: { textTransform: 'capitalize', fontWeight: '500', fontSize: 12 },
   deadlineRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  detailsLink: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start' },
+  detailsLink: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start' },
   progressCard: { padding: 12, flexDirection: 'row', gap: 10, alignItems: 'center', borderRadius: 14, borderWidth: 1 },
   progressBody: { flex: 1, gap: 7 },
   progressTrack: { height: 6, borderRadius: 4, overflow: 'hidden' },
   nextPanel: { borderWidth: 1, borderRadius: 16, padding: 14, gap: 9, overflow: 'hidden' },
-  documentArt: { position: 'absolute', right: 10, top: 14, opacity: 0.3 },
-  eyebrow: { fontSize: 11, fontWeight: '700', letterSpacing: 0.6 },
-  nextTitle: { fontSize: 20, lineHeight: 26, fontWeight: '700' },
+  nextTitle: { fontSize: 20, lineHeight: 26, fontWeight: '500' },
   openStep: { minHeight: 44, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, borderRadius: 11 },
   aiButton: { minHeight: 44, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderRadius: 12 },
   sectionRow: { flexDirection: 'row', gap: 8, justifyContent: 'space-between', alignItems: 'center', paddingTop: 4 },
-  section: { fontSize: 17, fontWeight: '700' },
+  section: { fontSize: 17, fontWeight: '500' },
   taskGroup: { borderRadius: 14, borderWidth: 1, overflow: 'hidden' },
   task: { paddingVertical: 7, paddingHorizontal: 10, borderTopWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', gap: 5 },
   checkboxTouch: { minWidth: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
   check: { width: 23, height: 23, borderRadius: 12, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   taskBody: { flex: 1, minHeight: 44, justifyContent: 'center', gap: 2, paddingVertical: 3 },
-  taskTitle: { fontSize: 14, lineHeight: 20, fontWeight: '600' },
+  taskTitle: { fontSize: 14, lineHeight: 20, fontWeight: '500' },
   meta: { fontSize: 12, lineHeight: 18 },
   disclosure: { borderRadius: 13, borderWidth: 1, overflow: 'hidden' },
   disclosureButton: { minHeight: 46, flexDirection: 'row', gap: 9, alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6 },
-  disclosureText: { flex: 1, fontSize: 14, fontWeight: '600' },
+  disclosureText: { flex: 1, fontSize: 14, fontWeight: '500' },
   detailsBody: { padding: 12, paddingTop: 2, gap: 8 },
   notice: { gap: 4 },
   back: { minHeight: 44, justifyContent: 'center' },

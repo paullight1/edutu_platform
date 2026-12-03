@@ -3,7 +3,8 @@ import { ActivityIndicator, Animated, Image, Linking, PanResponder, StyleSheet, 
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@clerk/clerk-expo';
 import { useRouter } from 'expo-router';
-import { Ban, EyeOff, FileText, Flag, GraduationCap, ImageOff, Pin, Reply, Trash2, UserMinus } from 'lucide-react-native';
+import { OpportunityCardBackdrop, opportunityCardColors as cover } from '../opportunity/OpportunityCardBackdrop';
+import { Ban, EyeOff, FileText, Flag, ImageOff, Pin, Reply, Trash2, UserMinus } from 'lucide-react-native';
 import * as communityApi from '@edutu/core/src/services/communities';
 import type { CommunityMessage } from '@edutu/core/src/services/communities';
 import { parseCommunityAttachment, resolveCommunityAttachmentUrl } from '@edutu/core/src/services/communities';
@@ -429,13 +430,13 @@ export function MessageBubble({
           </View>
         )}
         {message.kind === 'opportunity' && message.opportunity ? (
-          <View testID={`message-opportunity-${message.id}`} style={[styles.opportunityCard, { borderColor: colors.border, backgroundColor: colors.background }]}>
-            <View style={[styles.opportunityIcon, { backgroundColor: `${colors.accent}14` }]}><GraduationCap size={20} color={colors.accent} /></View>
+          <View testID={`message-opportunity-${message.id}`} style={[styles.opportunityCard, { borderColor: cover.borderColor, backgroundColor: cover.backgroundColor }]}>
+            <OpportunityCardBackdrop />
             <View style={styles.opportunityCopy}>
-              <Text style={[styles.opportunityEyebrow, { color: colors.accent }]}>OPPORTUNITY</Text>
-              <Text style={[styles.opportunityTitle, { color: colors.foreground }]} numberOfLines={3}>{message.opportunity.title}</Text>
-              {!!message.opportunity.organization && <Text style={[styles.opportunityMeta, { color: colors.textSecondary }]} numberOfLines={1}>{message.opportunity.organization}</Text>}
-              {!!(message.opportunity.location || message.opportunity.deadline) && <Text style={[styles.opportunityMeta, { color: colors.textSecondary }]} numberOfLines={2}>{[message.opportunity.location, message.opportunity.deadline].filter(Boolean).join(' · ')}</Text>}
+              <Text style={[styles.opportunityEyebrow, { color: cover.accent }]}>OPPORTUNITY</Text>
+              <Text style={[styles.opportunityTitle, { color: cover.foreground }]} numberOfLines={3}>{message.opportunity.title}</Text>
+              {!!message.opportunity.organization && <Text style={[styles.opportunityMeta, { color: cover.secondary }]} numberOfLines={1}>{message.opportunity.organization}</Text>}
+              {!!(message.opportunity.location || message.opportunity.deadline) && <Text style={[styles.opportunityMeta, { color: cover.secondary }]} numberOfLines={2}>{[message.opportunity.location, message.opportunity.deadline].filter(Boolean).join(' · ')}</Text>}
             </View>
           </View>
         ) : attachment ? (
@@ -742,9 +743,8 @@ const styles = StyleSheet.create({
     fontSize: 15,
     lineHeight: 21,
   },
-  opportunityCard: { width: 262, maxWidth: '100%', borderWidth: 1, borderRadius: 14, padding: 12, flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  opportunityIcon: { width: 40, height: 40, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-  opportunityCopy: { flex: 1, minWidth: 0, gap: 3 },
+  opportunityCard: { width: 262, maxWidth: '100%', borderWidth: 1, borderRadius: 14, padding: 12, overflow: 'hidden' },
+  opportunityCopy: { gap: 3 },
   opportunityEyebrow: { fontSize: 10, fontWeight: '900', letterSpacing: 1.1 },
   opportunityTitle: { fontSize: 14, lineHeight: 19, fontWeight: '800' },
   opportunityMeta: { fontSize: 11, lineHeight: 15 },

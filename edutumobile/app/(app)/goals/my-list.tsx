@@ -1,10 +1,11 @@
+import { visualTokens } from '../../../lib/visualTokens';
+import { SearchField } from '../../../components/ui/SearchField';
 import React, { useState, useMemo } from 'react';
 import {
     View,
     Text,
     ScrollView,
     TouchableOpacity,
-    TextInput,
     StyleSheet,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -17,11 +18,8 @@ import { supabase } from '../../../lib/supabase';
 import { useGoals } from '@edutu/core/src/hooks/useGoals';
 import { GoalCard, useFilteredGoals } from '../../../components/goals';
 import { AnimatedPressable } from '../../../components/ui/AnimatedPressable';
-import { LinearGradient } from 'expo-linear-gradient';
 import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
 import {
-    Search,
-    X,
     ArrowUpDown,
     CheckCircle2,
     Target,
@@ -142,7 +140,7 @@ export default function MyListScreen() {
 
     return (
         <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-            <ScreenHeader
+            <ScreenHeader flat
                 title={t('myList.title')}
                 subtitle={t('myList.goalsTracked', { count: finalGoals.length })}
                 showBack
@@ -161,15 +159,12 @@ export default function MyListScreen() {
             <ScrollView
                 contentContainerStyle={styles.scrollContent}
                 showsVerticalScrollIndicator={false}
+                keyboardDismissMode="on-drag"
+                keyboardShouldPersistTaps="handled"
             >
                 {/* Hero Banner */}
-                <Animated.View entering={FadeInDown.duration(400)} style={styles.heroBanner}>
-                    <LinearGradient
-                        colors={['#6366F1', '#3b82f6', '#3b82f6']}
-                        start={{ x: 0, y: 0 }}
-                        end={{ x: 1, y: 1 }}
-                        style={styles.heroGradient}
-                    >
+                <Animated.View entering={FadeInDown.duration(200)} style={styles.heroBanner}>
+                    <View style={[styles.heroGradient, { backgroundColor: colors.accent }]}>
                         <View style={styles.heroContent}>
                             <View style={styles.heroTextContainer}>
                                 <Text style={styles.heroTitle}>{t('myList.heroTitle')}</Text>
@@ -184,11 +179,11 @@ export default function MyListScreen() {
                                 <Target size={24} color="#FFFFFF" />
                             </View>
                         </View>
-                    </LinearGradient>
+                    </View>
                 </Animated.View>
 
                 {/* Stats Cards */}
-                <Animated.View entering={FadeInDown.duration(400).delay(100)} style={styles.statsRow}>
+                <Animated.View entering={FadeInDown.duration(200)} style={styles.statsRow}>
                     <View style={[styles.statCard, { backgroundColor: colors.card, borderColor }]}>
                         <View style={[styles.statIconBox, { backgroundColor: '#3B82F615' }]}>
                             <Target size={18} color="#3B82F6" />
@@ -224,15 +219,10 @@ export default function MyListScreen() {
                     <AnimatedPressable
                         onPress={() => router.push('/goals/add')}
                         style={[styles.ctaBanner, { borderColor }]}
-                        entering={FadeInDown.duration(400).delay(200)}
+                        entering={FadeInDown.duration(200)}
                         hapticFeedback="medium"
                     >
-                        <LinearGradient
-                            colors={['#F59E0B', '#EF4444']}
-                            start={{ x: 0, y: 0 }}
-                            end={{ x: 1, y: 1 }}
-                            style={StyleSheet.absoluteFill}
-                        />
+                        <View style={[StyleSheet.absoluteFill, { backgroundColor: visualTokens.imageScrim }]} />
                         <View style={styles.ctaContent}>
                             <View style={styles.ctaLeft}>
                                 <View style={styles.ctaIconBox}>
@@ -256,7 +246,7 @@ export default function MyListScreen() {
                             setSortBy('priority');
                         }}
                         style={[styles.alertBanner, { backgroundColor: 'rgba(239,68,68,0.08)', borderColor: 'rgba(239,68,68,0.15)' }]}
-                        entering={FadeInDown.duration(400).delay(150)}
+                        entering={FadeInDown.duration(200)}
                     >
                         <View style={styles.alertIconBox}>
                             <Timer size={16} color="#EF4444" />
@@ -268,27 +258,9 @@ export default function MyListScreen() {
                     </AnimatedPressable>
                 )}
 
-                {/* Search Bar */}
-                <View style={[styles.searchBar, { backgroundColor: inputBg, borderColor }]}>
-                    <Search size={18} color={textSecondary} />
-                    <TextInput
-                        style={[styles.searchInput, { color: textPrimary }]}
-                        placeholder={t('myList.searchPlaceholder')}
-                        placeholderTextColor={textSecondary}
-                        value={searchTerm}
-                        onChangeText={setSearchTerm}
-                    />
-                    {isSearchActive && (
-                        <TouchableOpacity
-                            onPress={() => { setSearchTerm(''); setStatusFilter('all'); }}
-                            style={styles.clearBtn}
-                            accessibilityRole="button"
-                            accessibilityLabel={t('a11y.clearSearch')}
-                        >
-                            <X size={18} color={textSecondary} />
-                        </TouchableOpacity>
-                    )}
-                </View>
+                <SearchField placeholder={t('myList.searchPlaceholder')} value={searchTerm} onChangeText={setSearchTerm}
+                    onClear={isSearchActive ? () => { setSearchTerm(''); setStatusFilter('all'); } : undefined}
+                    clearLabel={t('a11y.clearSearch')} />
 
                 {/* Status Filter Tabs */}
                 <View style={styles.statusTabs}>
@@ -345,10 +317,10 @@ export default function MyListScreen() {
                 {/* Goals List */}
                 <View style={styles.goalsList}>
                     {finalGoals.length > 0 ? (
-                        finalGoals.map((goal, index) => (
+                        finalGoals.map(goal => (
                             <Animated.View
                                 key={goal.id}
-                                entering={FadeInUp.delay(index * 60).duration(300).springify()}
+                                entering={FadeInUp.duration(200)}
                             >
                                 <GoalCard
                                     goal={goal}
@@ -377,7 +349,7 @@ export default function MyListScreen() {
                                 <AnimatedPressable
                                     onPress={() => router.push('/goals/add')}
                                     style={[styles.emptyCtaBtn, { backgroundColor: colors.accent }]}
-                                    entering={FadeInUp.duration(400).delay(100)}
+                                    entering={FadeInUp.duration(200)}
                                     hapticFeedback="medium"
                                 >
                                     <Plus size={18} color="#FFFFFF" />
@@ -451,7 +423,7 @@ const styles = StyleSheet.create({
     },
     heroTitle: {
         fontSize: 22,
-        fontWeight: '800',
+        fontWeight: '500',
         color: '#FFFFFF',
         marginBottom: 8,
     },
@@ -493,11 +465,11 @@ const styles = StyleSheet.create({
     },
     statValue: {
         fontSize: 20,
-        fontWeight: '800',
+        fontWeight: '500',
     },
     statLabel: {
         fontSize: 10,
-        fontWeight: '600',
+        fontWeight: '500',
         marginTop: 2,
     },
 
@@ -535,7 +507,7 @@ const styles = StyleSheet.create({
     ctaTitle: {
         color: '#FFFFFF',
         fontSize: 15,
-        fontWeight: '700',
+        fontWeight: '500',
         marginBottom: 2,
     },
     ctaSubtitle: {
@@ -564,22 +536,10 @@ const styles = StyleSheet.create({
     },
     alertText: {
         fontSize: 13,
-        fontWeight: '600',
+        fontWeight: '500',
         flex: 1,
     },
 
-    searchBar: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: 14,
-        height: 48,
-        borderRadius: 16,
-        borderWidth: 1,
-        marginHorizontal: 16,
-        marginBottom: 12,
-    },
-    searchInput: { flex: 1, fontSize: 14, marginLeft: 10, height: '100%' },
-    clearBtn: { padding: 6 },
 
     statusTabs: {
         flexDirection: 'row',
@@ -598,7 +558,7 @@ const styles = StyleSheet.create({
     },
     statusTabText: {
         fontSize: 13,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     statusCount: {
         paddingHorizontal: 6,
@@ -609,7 +569,7 @@ const styles = StyleSheet.create({
     },
     statusCountText: {
         fontSize: 11,
-        fontWeight: '700',
+        fontWeight: '500',
     },
 
     sortButton: {
@@ -646,7 +606,7 @@ const styles = StyleSheet.create({
     },
     emptyTitle: {
         fontSize: 18,
-        fontWeight: '700',
+        fontWeight: '500',
         marginBottom: 8,
     },
     emptyDesc: {
@@ -668,7 +628,7 @@ const styles = StyleSheet.create({
     emptyCtaText: {
         color: '#FFFFFF',
         fontSize: 15,
-        fontWeight: '700',
+        fontWeight: '500',
     },
 
     headerAction: {
@@ -703,7 +663,7 @@ const styles = StyleSheet.create({
     },
     sortMenuTitle: {
         fontSize: 17,
-        fontWeight: '700',
+        fontWeight: '500',
         marginBottom: 12,
         paddingHorizontal: 4,
     },
@@ -719,7 +679,7 @@ const styles = StyleSheet.create({
     },
     sortMenuItemText: {
         fontSize: 17,
-        fontWeight: '600',
+        fontWeight: '500',
         flex: 1,
     },
 });

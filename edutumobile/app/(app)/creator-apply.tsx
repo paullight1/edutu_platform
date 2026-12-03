@@ -1,8 +1,9 @@
+import { useAnimatedValue } from '../../hooks/useAnimatedValue';
 import React, { useState, useCallback } from 'react';
 import {
     View, Text, ScrollView, TextInput, TouchableOpacity,
     StyleSheet, ActivityIndicator, Alert, KeyboardAvoidingView, Platform,
-    Image, Animated, useAnimatedValue, Dimensions
+    Image, Animated, Dimensions
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useUser } from '@clerk/clerk-expo';
@@ -46,7 +47,7 @@ export default function CreatorApply() {
     const { t } = useTranslation('misc');
     const { user } = useUser();
     const router = useRouter();
-    const { isDark, colors } = useTheme();
+    const { isDark, colors, reducedMotion } = useTheme();
     const insets = useSafeAreaInsets();
 
     const [step, setStep] = useState<ApplyStep>('intro');
@@ -75,14 +76,13 @@ export default function CreatorApply() {
     const inputBg = isDark ? 'rgba(255,255,255,0.06)' : '#f8fafc';
 
     const animateStep = useCallback((direction: 'forward' | 'backward') => {
-        slideAnim.setValue(direction === 'forward' ? width : -width);
-        Animated.spring(slideAnim, {
+        slideAnim.setValue(reducedMotion ? 0 : direction === 'forward' ? width : -width);
+        Animated.timing(slideAnim, {
             toValue: 0,
-            friction: 8,
-            tension: 40,
+            duration: reducedMotion ? 0 : direction === 'forward' ? 200 : 140,
             useNativeDriver: true,
         }).start();
-    }, [slideAnim]);
+    }, [slideAnim, reducedMotion]);
 
     const nextStep = (newStep: ApplyStep) => {
         animateStep('forward');
@@ -203,7 +203,7 @@ export default function CreatorApply() {
     if (submitted) {
         return (
             <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top']}>
-                <ScreenHeader title={t('creatorApply.success.headerTitle')} showBack={false} />
+                <ScreenHeader flat title={t('creatorApply.success.headerTitle')} showBack={false} />
                 <View style={styles.successContent}>
                     <Animated.View style={{ transform: [{ scale: slideAnim.interpolate({ inputRange: [-1, 0, 1], outputRange: [0.5, 1, 0.5] }) }] }}>
                         <View style={[styles.successIconBox, { backgroundColor: 'rgba(16, 185, 129, 0.1)' }]}>
@@ -243,7 +243,7 @@ export default function CreatorApply() {
 
     return (
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top']}>
-            <ScreenHeader title={t('creatorApply.title')} showBack />
+            <ScreenHeader flat title={t('creatorApply.title')} showBack />
 
             {/* Step Progress */}
             <View style={[styles.stepProgress, { borderBottomColor: borderColor }]}>
@@ -306,7 +306,7 @@ export default function CreatorApply() {
                             <View style={[styles.benefitCard, { backgroundColor: `${colors.accent}08`, borderColor: `${colors.accent}20` }]}>
                                 <Award size={20} color={colors.accent} />
                                 <Text style={[styles.benefitText, { color: textSecondary }]}>
-                                    <Trans t={t} i18nKey="creatorApply.intro.benefit" components={{ bold: <Text style={{ fontWeight: '800', color: colors.accent }} /> }} />
+                                    <Trans t={t} i18nKey="creatorApply.intro.benefit" components={{ bold: <Text style={{ fontWeight: '500', color: colors.accent }} /> }} />
                                 </Text>
                             </View>
                         </Animated.View>
@@ -557,7 +557,7 @@ export default function CreatorApply() {
                             <View style={[styles.infoCallout, { backgroundColor: `${colors.accent}08`, borderColor: `${colors.accent}20` }]}>
                                 <Info size={16} color={colors.accent} />
                                 <Text style={[styles.infoCalloutText, { color: textSecondary }]}>
-                                    <Trans t={t} i18nKey="creatorApply.review.callout" components={{ bold: <Text style={{ fontWeight: '700', color: colors.accent }} /> }} />
+                                    <Trans t={t} i18nKey="creatorApply.review.callout" components={{ bold: <Text style={{ fontWeight: '500', color: colors.accent }} /> }} />
                                 </Text>
                             </View>
                         </Animated.View>
@@ -618,20 +618,20 @@ const styles = StyleSheet.create({
     // Hero Section
     heroSection: { paddingHorizontal: 8, paddingVertical: 12, marginBottom: 20, alignItems: 'center' },
     heroIcon: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center', marginBottom: 16 },
-    heroTitle: { fontSize: 22, fontWeight: '800', textAlign: 'center', marginBottom: 8 },
+    heroTitle: { fontSize: 22, fontWeight: '500', textAlign: 'center', marginBottom: 8 },
     heroSubtitle: { fontSize: 14, textAlign: 'center', lineHeight: 22 },
 
     // Creator Preview
     creatorPreview: { flexDirection: 'row', alignItems: 'center', padding: 16, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.03)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', marginBottom: 20 },
     creatorPreviewText: { flex: 1, marginLeft: 12 },
-    creatorName: { fontSize: 16, fontWeight: '600' },
-    creatorRole: { fontSize: 12, fontWeight: '600', marginTop: 2 },
+    creatorName: { fontSize: 16, fontWeight: '500' },
+    creatorRole: { fontSize: 12, fontWeight: '500', marginTop: 2 },
     badge: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
 
     // Stats
     statsSection: { flexDirection: 'row', gap: 10, marginBottom: 20 },
     statCard: { flex: 1, padding: 16, borderRadius: 16, alignItems: 'center', borderWidth: 1 },
-    statNumber: { fontSize: 20, fontWeight: '700', marginBottom: 4 },
+    statNumber: { fontSize: 20, fontWeight: '500', marginBottom: 4 },
     statLabel: { fontSize: 11, fontWeight: '500' },
 
     // Benefit Card
@@ -640,26 +640,26 @@ const styles = StyleSheet.create({
 
     // Step Header
     stepHeader: { marginBottom: 24 },
-    stepHeaderTitle: { fontSize: 22, fontWeight: '800', marginBottom: 8 },
+    stepHeaderTitle: { fontSize: 22, fontWeight: '500', marginBottom: 8 },
     stepHeaderDesc: { fontSize: 14, lineHeight: 22 },
 
     // Motivation Grid
     motivationGrid: { gap: 12 },
     motivationCard: { flexDirection: 'row', alignItems: 'center', padding: 18, borderRadius: 16, borderWidth: 1, position: 'relative' },
     motivationIconBox: { width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', marginRight: 14 },
-    motivationText: { fontSize: 14, fontWeight: '600', flex: 1, lineHeight: 20 },
+    motivationText: { fontSize: 14, fontWeight: '500', flex: 1, lineHeight: 20 },
     motivationCheck: { width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
 
     // Type Grid
     typeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
     typeCard: { width: (width - 60) / 2, padding: 16, borderRadius: 16, borderWidth: 1 },
     typeIconBox: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginBottom: 10 },
-    typeLabel: { fontSize: 14, fontWeight: '700', marginBottom: 4 },
+    typeLabel: { fontSize: 14, fontWeight: '500', marginBottom: 4 },
     typeDesc: { fontSize: 11, lineHeight: 16 },
 
     // Form
     formGroup: { marginBottom: 20 },
-    formLabel: { fontSize: 14, fontWeight: '700', marginBottom: 10 },
+    formLabel: { fontSize: 14, fontWeight: '500', marginBottom: 10 },
     inputHint: { fontSize: 12, lineHeight: 18, marginBottom: 12 },
     wizardInput: { borderWidth: 1, borderRadius: 14, padding: 14, fontSize: 15 },
     wizardTextArea: { minHeight: 120 },
@@ -669,17 +669,17 @@ const styles = StyleSheet.create({
     // Image Upload
     imageUpload: { borderRadius: 16, borderWidth: 2, borderStyle: 'dashed', padding: 24, alignItems: 'center', overflow: 'hidden' },
     uploadIcon: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
-    uploadText: { fontSize: 15, fontWeight: '600', marginBottom: 4 },
+    uploadText: { fontSize: 15, fontWeight: '500', marginBottom: 4 },
     uploadSubtext: { fontSize: 12 },
     uploadedImage: { width: '100%', height: 150, borderRadius: 12, marginBottom: 12 },
     uploadedBadge: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, gap: 6 },
-    uploadedText: { color: '#fff', fontSize: 12, fontWeight: '600' },
+    uploadedText: { color: '#fff', fontSize: 12, fontWeight: '500' },
 
     // Review
     reviewCard: { borderRadius: 16, padding: 18, borderWidth: 1, marginBottom: 16 },
-    reviewSectionTitle: { fontSize: 15, fontWeight: '800', marginBottom: 14 },
+    reviewSectionTitle: { fontSize: 15, fontWeight: '500', marginBottom: 14 },
     reviewRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.05)' },
-    reviewLabel: { fontSize: 13, fontWeight: '600', width: 80 },
+    reviewLabel: { fontSize: 13, fontWeight: '500', width: 80 },
     reviewValue: { fontSize: 13, fontWeight: '500', flex: 1 },
 
     // Info Callout
@@ -689,21 +689,21 @@ const styles = StyleSheet.create({
     // Footer
     footerNav: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingVertical: 16, borderTopWidth: 1 },
     footerBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 16, paddingVertical: 14, borderRadius: 14 },
-    footerBtnText: { fontSize: 15, fontWeight: '600' },
+    footerBtnText: { fontSize: 15, fontWeight: '500' },
     footerSubmitBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 16, borderRadius: 16 },
-    footerSubmitText: { color: 'white', fontWeight: '800', fontSize: 16 },
+    footerSubmitText: { color: 'white', fontWeight: '500', fontSize: 16 },
 
     // Success
     successContent: { flex: 1, padding: 40, alignItems: 'center', justifyContent: 'center' },
     successIconBox: { width: 100, height: 100, borderRadius: 50, alignItems: 'center', justifyContent: 'center', marginBottom: 24 },
-    successTitle: { fontSize: 24, fontWeight: '700', marginBottom: 12, textAlign: 'center' },
+    successTitle: { fontSize: 24, fontWeight: '500', marginBottom: 12, textAlign: 'center' },
     successText: { fontSize: 15, textAlign: 'center', lineHeight: 24, marginBottom: 24 },
     successDetails: { borderRadius: 16, padding: 20, width: '100%', marginBottom: 32 },
     successDetailRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.05)' },
     successDetailLabel: { fontSize: 13, fontWeight: '500' },
-    successDetailValue: { fontSize: 13, fontWeight: '600' },
+    successDetailValue: { fontSize: 13, fontWeight: '500' },
     pendingBadge: { paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12 },
-    pendingBadgeText: { fontSize: 12, fontWeight: '700' },
+    pendingBadgeText: { fontSize: 12, fontWeight: '500' },
     backHomeBtn: { paddingHorizontal: 32, paddingVertical: 16, borderRadius: 100 },
-    backHomeText: { color: 'white', fontWeight: '600', fontSize: 16 },
+    backHomeText: { color: 'white', fontWeight: '500', fontSize: 16 },
 });

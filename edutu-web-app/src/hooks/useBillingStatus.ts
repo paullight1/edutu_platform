@@ -1,3 +1,4 @@
+import { withProductSession } from '../lib/clerkToken';
 import { useAuth } from '@clerk/clerk-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -39,57 +40,34 @@ export function useBillingStatus() {
     setError(null);
     setErrorCode(null);
     setProductsError(null);
-    try {
-      const token = await getToken();
-      if (!token) throw new Error('Unable to read auth token');
-
-      const [statusResult, productsResult] = await Promise.allSettled([
-        getBillingStatus(token),
-        getCreditProducts(token),
-      ]);
-
-      if (version !== requestVersion.current) return;
-      setStatusOwner(userId ?? null);
-
-      if (statusResult.status === 'fulfilled') {
-        setStatus(statusResult.value);
-      } else {
-        const billingError = statusResult.reason;
-        setStatus(null);
-        setError(billingError instanceof Error ? billingError.message : 'Unable to load billing status');
-        setErrorCode(
-          billingError && typeof billingError === 'object' && 'code' in billingError
-            ? String((billingError as { code: unknown }).code)
-            : null,
-        );
-      }
-
-      if (productsResult.status === 'fulfilled') {
-        setProducts(productsResult.value);
-      } else {
-        const productError = productsResult.reason;
-        setProducts([]);
-        setProductsError(
-          productError instanceof Error
-            ? productError.message
-            : 'Unable to load credit packs',
-        );
-      }
-    } catch (err) {
-      if (version === requestVersion.current) {
-        setStatus(null);
-        setStatusOwner(userId ?? null);
-        setError(err instanceof Error ? err.message : 'Unable to load billing status');
-        setErrorCode(
-          err && typeof err === 'object' && 'code' in err
-            ? String((err as { code: unknown }).code)
-            : null,
-        );
-      }
-    } finally {
-      if (version === requestVersion.current) setLoading(false);
-      if (version === requestVersion.current) setProductsLoading(false);
-    }
+    // A slow credit-pack catalogue must not keep Coach waiting for an
+    // entitlement that the status endpoint has already confirmed.
+    const current = () => version === requestVersion.current;
+    await Promise.all([
+      withProductSession(getToken, getBillingStatus)
+        .then(value => {
+          if (current()) setStatus(value);
+        })
+        .catch((err: unknown) => {
+          if (!current()) return;
+          setStatus(null);
+          setError(err instanceof Error ? err.message : 'Unable to load billing status');
+          setErrorCode(err && typeof err === 'object' && 'code' in err ? String(err.code) : null);
+        })
+        .finally(() => {
+          if (!current()) return;
+          setStatusOwner(userId ?? null);
+          setLoading(false);
+        }),
+      withProductSession(getToken, getCreditProducts)
+        .then(value => { if (current()) setProducts(value); })
+        .catch((err: unknown) => {
+          if (!current()) return;
+          setProducts([]);
+          setProductsError(err instanceof Error ? err.message : 'Unable to load credit packs');
+        })
+        .finally(() => { if (current()) setProductsLoading(false); }),
+    ]);
   }, [getToken, isLoaded, isSignedIn, userId]);
 
   useEffect(() => {

@@ -1,6 +1,6 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useEffect } from "react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import AppWorkspaceShell from "../../components/AppWorkspaceShell";
 import PublicEditorialShell from "../../components/PublicEditorialShell";
@@ -197,17 +197,50 @@ describe("AppWorkspaceShell", () => {
     ).toBeTruthy();
 
     fireEvent.click(accountButton);
-    const accountMenu = screen.getByRole("menu", { name: "Account options" });
+    const accountMenu = screen.getByRole("region", { name: "Account options" });
     expect(
-      within(accountMenu).getByRole("menuitem", { name: "Profile" }),
+      within(accountMenu).getByRole("link", { name: "Profile" }),
     ).toHaveAttribute("href", "/app/profile");
     expect(
-      within(accountMenu).getByRole("menuitem", { name: "Settings" }),
+      within(accountMenu).getByRole("link", { name: "Settings" }),
     ).toHaveAttribute("aria-current", "page");
     fireEvent.click(
-      within(accountMenu).getByRole("menuitem", { name: "Log out" }),
+      within(accountMenu).getByRole("button", { name: "Log out" }),
     );
     expect(workspaceMocks.signOut).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["desktop", "mobile"])("starts a new sign-in from the %s account controls", async (layout) => {
+    render(
+      <MemoryRouter initialEntries={["/dashboard"]}>
+        <AppWorkspaceShell>Workspace content</AppWorkspaceShell>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole("button", {
+      name: layout === "desktop" ? "Account options for Nia Okafor" : "More",
+    }));
+    const switchButton = screen.getByRole("button", { name: /switch account/i });
+    fireEvent.click(switchButton);
+    expect(switchButton).toBeDisabled();
+    await waitFor(() => expect(workspaceMocks.signOut).toHaveBeenCalledWith(
+      "/auth?mode=sign-in&screen=full&switchAccount=1",
+    ));
+  });
+
+  it("keeps the account menu open with a retry when switching fails", async () => {
+    workspaceMocks.signOut.mockRejectedValueOnce(new Error("Offline"));
+    render(
+      <MemoryRouter initialEntries={["/dashboard"]}>
+        <AppWorkspaceShell>Workspace content</AppWorkspaceShell>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Account options for Nia Okafor" }));
+    fireEvent.click(screen.getByRole("button", { name: /switch account/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't switch accounts.");
+    expect(screen.getByRole("button", { name: /switch account/i })).toBeEnabled();
   });
 
   it("keeps compact mobile navigation labels without a coach shortcut in More", () => {
@@ -264,6 +297,45 @@ describe("AppWorkspaceShell", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();
+  });
+
+  it("retraces Explore → More → Documents with page and browser Back", () => {
+    function HistoryControls() {
+      const { pathname, search } = useLocation();
+      const navigate = useNavigate();
+      return <>
+        <output>{pathname}{search}</output>
+        <button onClick={() => navigate(-1)}>Browser back</button>
+        <button onClick={() => navigate(1)}>Browser forward</button>
+      </>;
+    }
+    render(
+      <MemoryRouter initialEntries={["/app/opportunities?category=programs"]}>
+        <HistoryControls />
+        <AppWorkspaceShell><div>Workspace content</div></AppWorkspaceShell>
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("link", { name: /^documents?$/i }));
+    expect(screen.getByRole("status")).toHaveTextContent("/app/documents");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Go back" }));
+    expect(screen.getByRole("dialog", { name: "More" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("/app/opportunities?category=programs");
+    fireEvent.click(screen.getByRole("button", { name: "Close menu" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("/app/opportunities?category=programs");
+
+    fireEvent.click(screen.getByRole("button", { name: "Browser forward" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Browser forward" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("/app/documents");
+    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("/app/opportunities?category=programs");
   });
 
   it("keeps the More menu focused on destinations outside the primary tabs", () => {

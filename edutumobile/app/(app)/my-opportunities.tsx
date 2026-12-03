@@ -11,7 +11,6 @@ import { fetchSavedOpportunities, unsaveOpportunity } from "../../packages/core/
 import Animated, { FadeInDown, FadeInUp } from "react-native-reanimated";
 import { ScreenHeader } from "../../components/ui/ScreenHeader";
 import { BrandedLoader } from "../../components/ui/BrandedLoader";
-import { LinearGradient } from "expo-linear-gradient";
 
 interface MyOpportunity {
     id: string;
@@ -145,7 +144,7 @@ export default function MyOpportunitiesScreen() {
     if (loading) {
         return (
             <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'left', 'right']}>
-                <ScreenHeader title={t('myOpps.title')} showBack />
+                <ScreenHeader flat title={t('myOpps.title')} showBack />
                 <View style={styles.loadingContainer}>
                     <BrandedLoader label={t('myOpps.loading')} />
                 </View>
@@ -155,7 +154,7 @@ export default function MyOpportunitiesScreen() {
 
     return (
         <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'left', 'right']}>
-            <ScreenHeader title={t('myOpps.title')} showBack subtitle={t('shared.savedCount', { count: myOpps.length })} />
+            <ScreenHeader flat title={t('myOpps.title')} showBack subtitle={t('shared.savedCount', { count: myOpps.length })} />
 
             <ScrollView
                 style={{ flex: 1 }}
@@ -164,7 +163,7 @@ export default function MyOpportunitiesScreen() {
                 refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />}
             >
                 {myOpps.length === 0 ? (
-                    <Animated.View entering={FadeInUp} style={styles.emptyState}>
+                    <Animated.View entering={FadeInUp.duration(200)} style={styles.emptyState}>
                         <View style={styles.emptyIconContainer}>
                             <Briefcase size={48} color={isDark ? '#64748B' : '#94A3B8'} />
                         </View>
@@ -183,7 +182,7 @@ export default function MyOpportunitiesScreen() {
                 ) : (
                     <>
                         {/* Filter Tabs */}
-                        <Animated.View entering={FadeInDown} style={styles.filterContainer}>
+                        <Animated.View entering={FadeInDown.duration(200)} style={styles.filterContainer}>
                             <TouchableOpacity
                                 style={[styles.filterTab, { backgroundColor: filter === 'all' ? colors.accent : 'transparent', borderColor: filter === 'all' ? colors.accent : colors.border }]}
                                 onPress={() => setFilter('all')}
@@ -214,13 +213,8 @@ export default function MyOpportunitiesScreen() {
                         </Animated.View>
 
                         {/* Summary Card */}
-                        <Animated.View entering={FadeInDown.delay(100)} style={{ marginBottom: 20 }}>
-                            <LinearGradient
-                                colors={[colors.accent, `${colors.accent}BB`]}
-                                start={{ x: 0, y: 0 }}
-                                end={{ x: 1, y: 0 }}
-                                style={styles.summaryCard}
-                            >
+                        <Animated.View entering={FadeInDown.duration(200)} style={{ marginBottom: 20 }}>
+                            <View style={[styles.summaryCard, { backgroundColor: colors.accent }]}>
                                 <View style={styles.summaryRow}>
                                     <View style={styles.summaryItem}>
                                         <Calendar size={20} color="#FFFFFF" />
@@ -246,7 +240,7 @@ export default function MyOpportunitiesScreen() {
                                         <Text style={styles.summaryLabel}>{t('myOpps.summaryAvgMatch')}</Text>
                                     </View>
                                 </View>
-                            </LinearGradient>
+                            </View>
                         </Animated.View>
 
                         {/* Opportunities List */}
@@ -256,22 +250,17 @@ export default function MyOpportunitiesScreen() {
                                 <Text style={[styles.emptyFilterText, { color: colors.foreground }]}>{t(`filters.none.${filter}`)}</Text>
                             </View>
                         ) : (
-                            filteredOpps.map((opp, index) => {
+                            filteredOpps.map(opp => {
                                 const gradient = getCategoryGradient(opp.category);
                                 return (
-                                    <Animated.View key={opp.id} entering={FadeInDown.delay(index * 50)}>
+                                    <Animated.View key={opp.id} entering={FadeInDown.duration(200)}>
                                         <TouchableOpacity
                                             style={[styles.oppCard, { backgroundColor: colors.card, borderColor: colors.border }]}
                                             onPress={() => router.push(`/opportunities/${opp.id}`)}
                                             activeOpacity={0.7}
                                         >
                                             {/* Category Color Bar */}
-                            <LinearGradient
-                                colors={[gradient[0], gradient[1]]}
-                                                start={{ x: 0, y: 0 }}
-                                                end={{ x: 1, y: 0 }}
-                                                style={styles.categoryBar}
-                                            />
+                            <View style={[styles.categoryBar, { backgroundColor: gradient[0] }]} />
                                             {opp.image && (
                                                 <Image source={{ uri: opp.image }} style={styles.oppImage} resizeMode="cover" />
                                             )}
@@ -347,12 +336,12 @@ const styles = StyleSheet.create({
         gap: 5,
         borderWidth: 1,
     },
-    filterTabText: { fontSize: 12, fontWeight: '600' },
+    filterTabText: { fontSize: 12, fontWeight: '500' },
     summaryCard: { borderRadius: 20, padding: 20 },
     summaryRow: { flexDirection: 'row', justifyContent: 'space-around' },
     summaryItem: { alignItems: 'center' },
-    summaryValue: { color: '#FFFFFF', fontSize: 24, fontWeight: 'bold', marginTop: 8 },
-    summaryLabel: { color: 'rgba(255,255,255,0.8)', fontSize: 11, fontWeight: '600', marginTop: 2 },
+    summaryValue: { color: '#FFFFFF', fontSize: 24, fontWeight: '500', marginTop: 8 },
+    summaryLabel: { color: 'rgba(255,255,255,0.8)', fontSize: 11, fontWeight: '500', marginTop: 2 },
     summaryDivider: { width: 1, backgroundColor: 'rgba(255,255,255,0.2)' },
     oppCard: { borderRadius: 16, marginBottom: 16, borderWidth: 1, overflow: 'hidden', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.08, shadowRadius: 8, elevation: 3 },
     categoryBar: { height: 4 },
@@ -360,25 +349,25 @@ const styles = StyleSheet.create({
     oppContent: { padding: 16 },
     oppHeader: { marginBottom: 12 },
     oppTitleRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 6 },
-    oppTitle: { fontSize: 16, fontWeight: '700', flex: 1, marginRight: 8 },
+    oppTitle: { fontSize: 16, fontWeight: '500', flex: 1, marginRight: 8 },
     matchBadge: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#6366F1', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12, gap: 4 },
-    matchText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
+    matchText: { color: '#FFFFFF', fontSize: 11, fontWeight: '500' },
     oppOrg: { fontSize: 14 },
     oppDetails: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: 'rgba(148, 163, 184, 0.2)' },
     detailRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-    detailText: { fontSize: 13, fontWeight: '600' },
+    detailText: { fontSize: 13, fontWeight: '500' },
     categoryBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
-    categoryText: { fontSize: 11, fontWeight: '600' },
+    categoryText: { fontSize: 11, fontWeight: '500' },
     oppActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     viewBtn: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-    viewBtnText: { fontSize: 14, fontWeight: '600' },
+    viewBtnText: { fontSize: 14, fontWeight: '500' },
     removeBtn: { padding: 8 },
     emptyState: { alignItems: 'center', justifyContent: 'center', paddingVertical: 80, paddingHorizontal: 40 },
     emptyIconContainer: { width: 80, height: 80, borderRadius: 40, backgroundColor: 'rgba(99, 102, 241, 0.1)', alignItems: 'center', justifyContent: 'center', marginBottom: 20 },
-    emptyTitle: { fontSize: 20, fontWeight: 'bold', marginBottom: 8, textAlign: 'center' },
+    emptyTitle: { fontSize: 20, fontWeight: '500', marginBottom: 8, textAlign: 'center' },
     emptyDesc: { fontSize: 14, textAlign: 'center', marginBottom: 24, lineHeight: 20 },
     emptyBtn: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 24, paddingVertical: 14, borderRadius: 12, gap: 8 },
-    emptyBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+    emptyBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '500' },
     emptyFilterState: { alignItems: 'center', paddingVertical: 40, gap: 12 },
-    emptyFilterText: { fontSize: 16, fontWeight: '600' },
+    emptyFilterText: { fontSize: 16, fontWeight: '500' },
 });

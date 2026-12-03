@@ -13,18 +13,23 @@ credits.
 
 ```json
 {
+  "profile": {
+    "country": "Ghana",
+    "citizenship": "Nigeria",
+    "degree": "BSc",
+    "fieldOfStudy": "Computer Science",
+    "skills": ["Python"]
+  },
   "preferences": {
-    "categories": ["scholarships", "fellowships"],
-    "regions": ["Africa", "Global"],
-    "level": "graduate",
-    "fundingTypes": ["fully_funded"]
+    "preferredCategories": ["scholarships", "fellowships"]
   },
   "limit": 10
 }
 ```
 
-Each returned opportunity includes a `match` score (0–1) plus `matchReasons`
-(why it fit) and `matchRisks` (caveats). Surface these to build trust with users.
+Use `country` for residence and `citizenship` for nationality. The feed requires enough profile evidence to check the listing’s recorded requirements and at least one relevant field, skill, interest, goal, or preferred opportunity type or category. An empty `data` array is a successful result when no listing qualifies.
+
+The `match` score (0–100) ranks the returned opportunities. Show `matchReasons` and `matchRisks` alongside it. The provider makes the final eligibility and selection decisions.
 
 ```json
 {
@@ -32,8 +37,8 @@ Each returned opportunity includes a `match` score (0–1) plus `matchReasons`
   "data": [
     {
       "id": "opp_01H...",
-      "match": 0.92,
-      "matchReasons": ["Fully funded", "Matches target region"],
+      "match": 92,
+      "matchReasons": ["Reflects user skills: Python."],
       "matchRisks": ["Deadline in 9 days"]
     }
   ],

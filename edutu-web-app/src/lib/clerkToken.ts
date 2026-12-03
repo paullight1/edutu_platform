@@ -44,5 +44,24 @@ export function isInvalidOrExpiredTokenError(error: unknown): boolean {
     return false;
   }
 
+  if ("status" in error && typeof error.status === "number") return error.status === 401;
   return /invalid or expired token|unauthorized|401/i.test(error.message);
+}
+
+/** Renew an expired Clerk session once, before surfacing a sign-in error. */
+export async function withProductSession<T>(
+  getToken: ClerkTokenGetter,
+  request: (token: string) => Promise<T>,
+): Promise<T> {
+  const token = await getProductApiToken(getToken);
+  if (token) {
+    try {
+      return await request(token);
+    } catch (error) {
+      if (!isInvalidOrExpiredTokenError(error)) throw error;
+    }
+  }
+  const fresh = await getProductApiToken(getToken, { forceRefresh: true });
+  if (!fresh) throw new Error("Invalid or expired token");
+  return request(fresh);
 }

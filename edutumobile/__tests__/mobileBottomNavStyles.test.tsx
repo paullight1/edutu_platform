@@ -96,8 +96,8 @@ describe('bottom nav styles', () => {
     expect(queryByTestId('nav-bar-surface')).toBeNull();
 
     const row = StyleSheet.flatten(getByTestId('nav-pill-surface').props.style);
-    expect(row.left).toBe(14);       // inset from the edges…
-    expect(row.right).toBe(14);
+    expect(row.left).toBe(18);       // inset from the edges…
+    expect(row.right).toBe(18);
     expect(row.bottom).toBeGreaterThan(0);  // …and lifted off the bottom
   });
 

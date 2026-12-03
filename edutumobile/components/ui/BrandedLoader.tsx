@@ -1,6 +1,7 @@
+import { useAnimatedValue } from '../../hooks/useAnimatedValue';
 import React, { useEffect } from 'react';
 import {
-  Animated, useAnimatedValue,
+  Animated,
   Easing,
   Image,
   StyleProp,

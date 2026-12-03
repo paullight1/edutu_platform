@@ -146,9 +146,9 @@ export default function SubmitOpportunityScreen() {
 
     return (
         <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-            <ScreenHeader title={t('submit.title')} subtitle={t('submit.subtitle')} showBack />
+            <ScreenHeader flat title={t('submit.title')} subtitle={t('submit.subtitle')} showBack />
             <KeyboardAvoidingView
-                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
                 style={styles.screen}
             >
                 <ScrollView
@@ -232,13 +232,13 @@ const styles = StyleSheet.create({
     intro: { borderWidth: 1, borderRadius: 14, padding: 14, marginBottom: 18 },
     introText: { fontSize: 13, lineHeight: 19 },
     field: { marginBottom: 16 },
-    label: { fontSize: 12.5, fontWeight: '700', marginBottom: 7 },
+    label: { fontSize: 12.5, fontWeight: '500', marginBottom: 7 },
     input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 12, fontSize: 14.5 },
     inputMultiline: { minHeight: 88, textAlignVertical: 'top' },
     rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 },
     chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
     chip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 7 },
-    chipText: { fontSize: 12.5, fontWeight: '700' },
+    chipText: { fontSize: 12.5, fontWeight: '500' },
     submitBtn: {
         marginTop: 8,
         flexDirection: 'row',
@@ -248,5 +248,5 @@ const styles = StyleSheet.create({
         paddingVertical: 16,
         borderRadius: 16,
     },
-    submitText: { color: '#fff', fontSize: 15.5, fontWeight: '800' },
+    submitText: { color: '#fff', fontSize: 15.5, fontWeight: '500' },
 });

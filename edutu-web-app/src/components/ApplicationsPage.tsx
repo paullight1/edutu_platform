@@ -46,6 +46,7 @@ import {
   updateApplicationStatus,
   type ApplicationRecord,
   type ApplicationStatus,
+  type RecordedStatus,
   type ApplicationPage,
 } from "../services/applications";
 import { latestApplicationReflection } from "../services/applicationReflectionState";
@@ -55,7 +56,9 @@ import { useOnlineStatus } from "../hooks/useNetworkStatus";
 
 type ApplicationFilter = "all" | ApplicationStatus;
 
-const STATUS_LABELS: Record<ApplicationStatus, string> = {
+const STATUS_LABELS: Record<RecordedStatus, string> = {
+  needs_confirmation: "Needs confirmation",
+  under_review: "Under review",
   draft: "Draft",
   submitted: "Submitted",
   interview: "Interview",
@@ -82,8 +85,8 @@ const TERMINAL_STATUSES: ApplicationStatus[] = [
   "no_response",
 ];
 
-function isTerminalStatus(status: ApplicationStatus): boolean {
-  return TERMINAL_STATUSES.includes(status);
+function isTerminalStatus(status: RecordedStatus): boolean {
+  return TERMINAL_STATUSES.some(item => item === status);
 }
 
 /**
@@ -129,12 +132,12 @@ const CLOSURE_COPY: Record<
 };
 
 /** Stage index within the active pipeline, or -1 for terminal states. */
-function pipelineIndex(status: ApplicationStatus): number {
-  return APPLICATION_PIPELINE.indexOf(status);
+function pipelineIndex(status: RecordedStatus): number {
+  return APPLICATION_PIPELINE.findIndex(stage => stage === status);
 }
 
 /** The next forward stage, or null if terminal / already at Offer. */
-function nextStage(status: ApplicationStatus): ApplicationStatus | null {
+function nextStage(status: RecordedStatus): ApplicationStatus | null {
   const index = pipelineIndex(status);
   if (index < 0 || index >= APPLICATION_PIPELINE.length - 1) return null;
   return APPLICATION_PIPELINE[index + 1];
@@ -151,7 +154,7 @@ function formatDate(value?: string | null) {
   });
 }
 
-function statusTone(status: ApplicationStatus) {
+function statusTone(status: RecordedStatus) {
   switch (status) {
     case "offer":
       return "bg-success/10 text-success";
@@ -172,7 +175,7 @@ function statusTone(status: ApplicationStatus) {
 }
 
 /** Compact draft→submitted→interview→offer progress bar for a single card. */
-function PipelineStepper({ status }: { status: ApplicationStatus }) {
+function PipelineStepper({ status }: { status: RecordedStatus }) {
   const currentIndex = pipelineIndex(status);
   const terminalRejected = isTerminalStatus(status);
 
@@ -216,6 +219,7 @@ export default function ApplicationsPage() {
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const mutationInFlight = useRef(false);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [confirmingUnconfirmedId, setConfirmingUnconfirmedId] = useState<string | null>(null);
   const [filter, setFilter] = useState<ApplicationFilter>("all");
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -548,9 +552,9 @@ export default function ApplicationsPage() {
   const stageCounts = useMemo(() => {
     if (pageSummary)
       return new Map(
-        Object.entries(pageSummary.counts) as [ApplicationStatus, number][],
+        Object.entries(pageSummary.counts) as [RecordedStatus, number][],
       );
-    const counts = new Map<ApplicationStatus, number>();
+    const counts = new Map<RecordedStatus, number>();
     for (const application of applications) {
       counts.set(application.status, (counts.get(application.status) ?? 0) + 1);
     }
@@ -638,6 +642,7 @@ export default function ApplicationsPage() {
     if (mutationInFlight.current) return;
     if (confirmingId !== application.id) {
       setConfirmingId(application.id);
+      setConfirmingUnconfirmedId(null);
       return;
     }
 
@@ -648,7 +653,7 @@ export default function ApplicationsPage() {
     setError(null);
     try {
       const token = await resolveToken();
-      await removeApplication(application.id, token);
+      await removeApplication(application.id, token, confirmingUnconfirmedId === application.id);
       setApplications((current) =>
         current.filter((item) => item.id !== application.id),
       );
@@ -669,7 +674,12 @@ export default function ApplicationsPage() {
           : current,
       );
       setConfirmingId(null);
+      setConfirmingUnconfirmedId(null);
     } catch (deleteError) {
+      if (deleteError instanceof ProductApiError && deleteError.code === 'auto_apply_unconfirmed') {
+        setConfirmingUnconfirmedId(application.id);
+        return;
+      }
       setError(
         deleteError instanceof Error
           ? deleteError.message
@@ -980,6 +990,9 @@ export default function ApplicationsPage() {
                           }
                           className="mt-2 h-10 w-full rounded-xl border border-subtle bg-surface-layer px-3 text-sm font-bold text-text-secondary outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/20 disabled:cursor-not-allowed disabled:opacity-60"
                         >
+                          {(application.status === "needs_confirmation" || application.status === "under_review") && (
+                            <option value={application.status} disabled>{STATUS_LABELS[application.status]}</option>
+                          )}
                           {STATUS_OPTIONS.map((status) => (
                             <option key={status} value={status}>
                               {STATUS_LABELS[status]}
@@ -989,6 +1002,11 @@ export default function ApplicationsPage() {
                       </div>
 
                       <div className="flex flex-wrap gap-2 lg:justify-end">
+                        {confirmingUnconfirmedId === application.id && (
+                          <p role="alert" className="basis-full text-sm text-text-secondary">
+                            The provider may have received your application. Check the provider before removing it. Removing it stops receipt checks.
+                          </p>
+                        )}
                         {application.status === "rejected" ||
                         application.status === "no_response" ? (
                           <button
@@ -1044,9 +1062,7 @@ export default function ApplicationsPage() {
                           ) : (
                             <Trash2 size={15} />
                           )}
-                          {confirmingId === application.id
-                            ? "Confirm"
-                            : "Remove"}
+                          {confirmingUnconfirmedId === application.id ? "Remove anyway" : confirmingId === application.id ? "Confirm" : "Remove"}
                         </button>
                       </div>
                     </div>

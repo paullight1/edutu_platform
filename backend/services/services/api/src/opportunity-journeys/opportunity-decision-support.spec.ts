@@ -11,7 +11,11 @@ describe("buildOpportunityDecisionSupport", () => {
   it("classifies explicit blockers as ineligible", () => {
     const result = buildOpportunityDecisionSupport({
       ...common,
-      eligibility: { countries: ["Kenya"] },
+      eligibility: {
+        rules_complete: true,
+        country_basis: "residence",
+        countries: ["Kenya"],
+      },
       profile: { country: "Nigeria", age: 24, degree: "Bachelor" },
     });
 
@@ -37,6 +41,8 @@ describe("buildOpportunityDecisionSupport", () => {
     const result = buildOpportunityDecisionSupport({
       ...common,
       eligibility: {
+        rules_complete: true,
+        country_basis: "residence",
         countries: ["Nigeria", "Ghana"],
         age_min: 18,
         age_max: 35,
@@ -50,10 +56,12 @@ describe("buildOpportunityDecisionSupport", () => {
     expect(result.eligibilityBlockers).toEqual([]);
   });
 
-  it("classifies missing required profile evidence as likely rather than eligible", () => {
+  it("classifies missing required profile evidence as unclear", () => {
     const result = buildOpportunityDecisionSupport({
       ...common,
       eligibility: {
+        rules_complete: true,
+        country_basis: "residence",
         countries: ["Nigeria"],
         age_min: 18,
         degree_levels: ["bachelor"],
@@ -61,7 +69,7 @@ describe("buildOpportunityDecisionSupport", () => {
       profile: { country: "Nigeria" },
     });
 
-    expect(result.eligibilityStatus).toBe("likely");
+    expect(result.eligibilityStatus).toBe("unclear");
     expect(result.eligibilityConfidence).toBeLessThan(1);
     expect(result.eligibilityReasons.join(" ")).toMatch(/confirm/i);
   });
@@ -69,7 +77,7 @@ describe("buildOpportunityDecisionSupport", () => {
   it("caps focused-card reasons and risks while preserving the match score", () => {
     const result = buildOpportunityDecisionSupport({
       ...common,
-      eligibility: { unrestricted: true },
+      eligibility: { unrestricted: true, rules_complete: true },
       profile: {},
     });
 

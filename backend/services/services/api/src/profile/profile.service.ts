@@ -1,5 +1,5 @@
 import { Injectable, Logger, NotFoundException } from "@nestjs/common";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
   goals,
@@ -55,6 +55,16 @@ export class ProfileService {
 
   async updateProfile(user: AuthenticatedProfileUser, dto: UpdateProfileDto) {
     const updateData = this.toProfileUpdate(dto);
+    const preferencePatch = {
+      ...(dto.citizenship !== undefined ? { citizenship: dto.citizenship, nationality: null } : {}),
+      ...(dto.ambitions !== undefined ? { ambitions: dto.ambitions } : {}),
+    };
+    // Merge into the latest row so a concurrent layout or preference edit survives.
+    const hasPreferencePatch = Object.keys(preferencePatch).length > 0;
+    const insertData = hasPreferencePatch ? { ...updateData, preferences: preferencePatch } : updateData;
+    const setData = hasPreferencePatch
+      ? { ...updateData, preferences: sql`coalesce(${profiles.preferences}, '{}'::jsonb) || ${JSON.stringify(preferencePatch)}::jsonb` }
+      : updateData;
     const rawKey = user.authId?.trim();
     let updated: typeof profiles.$inferSelect | undefined;
 
@@ -65,10 +75,10 @@ export class ProfileService {
       // save silently died and the profile came back empty).
       [updated] = await db
         .insert(profiles)
-        .values({ userId: rawKey, creditsBalance: 0, ...updateData })
+        .values({ userId: rawKey, creditsBalance: 0, ...insertData })
         .onConflictDoUpdate({
           target: profiles.userId,
-          set: updateData,
+          set: setData,
         })
         .returning();
     } else {
@@ -78,16 +88,16 @@ export class ProfileService {
       const derivedId = toDatabaseUserId(user.id);
       [updated] = await db
         .update(profiles)
-        .set(updateData)
+        .set(setData)
         .where(matchProfileUserId(profiles.userId, derivedId))
         .returning();
       if (!updated) {
         [updated] = await db
           .insert(profiles)
-          .values({ userId: derivedId, creditsBalance: 0, ...updateData })
+          .values({ userId: derivedId, creditsBalance: 0, ...insertData })
           .onConflictDoUpdate({
             target: profiles.userId,
-            set: updateData,
+            set: setData,
           })
           .returning();
       }
@@ -380,7 +390,7 @@ export class ProfileService {
     }
 
     if (Object.prototype.hasOwnProperty.call(dto, "interestedCountries")) {
-      updateData.interestedCountries = dto.interestedCountries ?? null;
+      updateData.interestedCountries = dto.interestedCountries ?? [];
     }
 
     if (Object.prototype.hasOwnProperty.call(dto, "timezone")) {
@@ -388,11 +398,11 @@ export class ProfileService {
     }
 
     if (Object.prototype.hasOwnProperty.call(dto, "interests")) {
-      updateData.interests = dto.interests ?? null;
+      updateData.interests = dto.interests ?? [];
     }
 
     if (Object.prototype.hasOwnProperty.call(dto, "skills")) {
-      updateData.skills = dto.skills ?? null;
+      updateData.skills = dto.skills ?? [];
     }
 
     return updateData;
@@ -538,6 +548,8 @@ export class ProfileService {
     return {
       fullName: profile.fullName,
       country: profile.country,
+      citizenship: this.profileCitizenship(profile.preferences),
+      ambitions: this.profileAmbitions(profile.preferences),
       school: profile.school,
       courseOfStudy: profile.major,
       degree: profile.degree,
@@ -680,6 +692,17 @@ export class ProfileService {
     }
   }
 
+  private profileCitizenship(preferences: unknown): string | null {
+    const stored = this.asRecord(preferences);
+    const citizenship = stored.citizenship ?? stored.nationality;
+    return typeof citizenship === "string" ? citizenship : null;
+  }
+
+  private profileAmbitions(preferences: unknown): string[] {
+    const ambitions = this.asRecord(preferences).ambitions;
+    return Array.isArray(ambitions) ? ambitions.filter((item): item is string => typeof item === "string") : [];
+  }
+
   private withCompleteness(profile: typeof profiles.$inferSelect) {
     const checks = [
       {
@@ -740,6 +763,8 @@ export class ProfileService {
 
     return {
       ...profile,
+      citizenship: this.profileCitizenship(profile.preferences),
+      ambitions: this.profileAmbitions(profile.preferences),
       completeness: {
         percent: Math.round((completed / checks.length) * 100),
         completed,

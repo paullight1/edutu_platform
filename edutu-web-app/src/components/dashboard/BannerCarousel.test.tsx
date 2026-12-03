@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import "../../i18n";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import BannerCarousel, { type BannerAd } from "./BannerCarousel";
+import BannerCarousel, { DEFAULT_BANNERS, type BannerAd } from "./BannerCarousel";
 
 const banners: BannerAd[] = [
   {
@@ -23,6 +24,16 @@ const banners: BannerAd[] = [
 ];
 
 describe("BannerCarousel", () => {
+  it("opens with the Android listing and then announces the upcoming iPhone release", async () => {
+    render(<BannerCarousel banners={DEFAULT_BANNERS} />);
+    expect(screen.getByRole("link", { name: "Edutu is now on Google Play" })).toHaveAttribute(
+      "href", "https://play.google.com/store/apps/details?id=com.edutu.com",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Next promotion" }));
+    await waitFor(() => expect(screen.getByText("Coming soon to the App Store")).toBeVisible());
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
   it("keeps the next arrow but omits pagination controls and the CTA pill", async () => {
     render(<BannerCarousel banners={banners} />);
 

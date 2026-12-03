@@ -87,6 +87,7 @@ interface Opportunity {
   organization: string;
   location: string;
   is_remote: boolean;
+  verified_provider_url?: string | null;
   application_url: string;
   source_url?: string;
   close_date: string;
@@ -270,6 +271,8 @@ interface OpportunityFormValues {
   organization: string;
   location: string;
   is_remote: boolean;
+  verified_provider_url?: string | null;
+  source_url?: string;
   application_url: string;
   close_date: string;
   image_url: string;
@@ -398,6 +401,8 @@ function mapPreviewToFormValues(
     location,
     is_remote: opportunity.is_remote ?? fallback?.is_remote ?? false,
     application_url: sourceUrl,
+    source_url: opportunity.source_url || opportunity.sourceUrl || fallback?.source_url,
+    verified_provider_url: fallback?.verified_provider_url,
     close_date: (
       opportunity.close_date ||
       opportunity.deadline ||
@@ -433,11 +438,11 @@ function buildOpportunityPayload(
   const previewInput = input as OpportunityPreviewItem;
   const eligibility = input.eligibility;
   const sourceUrl =
+    previewInput.source_url ||
+    previewInput.sourceUrl ||
     input.application_url ||
     previewInput.applyUrl ||
     previewInput.apply_url ||
-    previewInput.sourceUrl ||
-    previewInput.source_url ||
     "";
   const location = input.location || (eligibility?.countries || []).join(", ");
 
@@ -454,7 +459,7 @@ function buildOpportunityPayload(
     targetRegion: previewInput.target_region || location || undefined,
     deadline: input.close_date || previewInput.deadline || undefined,
     sourceUrl: sourceUrl || undefined,
-    applyUrl: sourceUrl || undefined,
+    applyUrl: input.application_url || sourceUrl || undefined,
     imageUrl:
       input.image_url ||
       previewInput.imageUrl ||
@@ -2304,7 +2309,9 @@ export default function Opportunities() {
       organization: opp.organization || "",
       location: opp.location || "",
       is_remote: opp.is_remote || false,
+      source_url: opp.source_url || "",
       application_url: opp.application_url || "",
+      verified_provider_url: opp.verified_provider_url || "",
       close_date: opp.close_date ? opp.close_date.split("T")[0] : "",
       image_url: opp.image_url || "",
       is_featured: opp.is_featured || false,
@@ -2520,7 +2527,10 @@ export default function Opportunities() {
 
   async function handleCreate(e: FormEvent) {
     e.preventDefault();
-    const payload = buildOpportunityPayload(formData);
+    const payload = {
+      ...buildOpportunityPayload(formData),
+      verifiedProviderUrl: formData.verified_provider_url?.trim() || null,
+    };
 
     try {
       const response = await adminApiFetch(
@@ -5685,7 +5695,13 @@ export default function Opportunities() {
                     }}
                   >
                     <div className="form-group">
-                      <label className="form-label">Application URL *</label>
+                      <label className="form-label" htmlFor="opportunity-provider-url">Verified provider application link</label>
+                      <input id="opportunity-provider-url" type="url" className="input-field"
+                        value={formData.verified_provider_url || ""}
+                        onChange={event => setFormData({ ...formData, verified_provider_url: event.target.value })}
+                        aria-describedby="provider-url-hint" />
+                      <small id="provider-url-hint">Enter the official HTTPS destination after checking this listing with the provider. Leave blank for unverified links.</small>
+                      <label className="form-label">Reported application URL *</label>
                       <input
                         required
                         type="url"

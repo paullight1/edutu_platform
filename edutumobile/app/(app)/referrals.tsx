@@ -1,3 +1,4 @@
+import { visualTokens } from '../../lib/visualTokens';
 import React, { useCallback, useState } from 'react';
 import {
   View,
@@ -11,7 +12,6 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Gift, Share2, Users, Clock, Coins, Menu } from 'lucide-react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { useUser } from '@clerk/clerk-expo';
 import { useTranslation } from 'react-i18next';
@@ -64,7 +64,7 @@ export default function ReferralsScreen() {
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-      <ScreenHeader
+      <ScreenHeader flat
         title={t('referral.title', { defaultValue: 'Invite friends' })}
         showBack
         right={
@@ -86,7 +86,7 @@ export default function ReferralsScreen() {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />}
       >
-        <LinearGradient colors={['#1E293B', '#0F172A']} style={styles.hero}>
+        <View style={[styles.hero, { backgroundColor: visualTokens.imageScrim }]}>
           <Gift color="#F59E0B" size={32} />
           <Text style={styles.heroTitle}>
             {t('referral.heroTitle', {
@@ -112,7 +112,7 @@ export default function ReferralsScreen() {
               <Text style={styles.codeValue}>{code ?? '—'}</Text>
             )}
           </View>
-        </LinearGradient>
+        </View>
 
         <TouchableOpacity
           style={[styles.shareButton, !code && styles.buttonDisabled]}
@@ -167,7 +167,7 @@ const styles = StyleSheet.create({
   heroTitle: {
     color: '#FFFFFF',
     fontSize: 22,
-    fontWeight: '800',
+    fontWeight: '500',
     marginTop: 12,
   },
   heroSub: {
@@ -191,12 +191,12 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.6)',
     fontSize: 11,
     letterSpacing: 1.5,
-    fontWeight: '700',
+    fontWeight: '500',
   },
   codeValue: {
     color: '#FFFFFF',
     fontSize: 30,
-    fontWeight: '800',
+    fontWeight: '500',
     letterSpacing: 4,
     marginTop: 6,
   },
@@ -210,7 +210,7 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     marginTop: 16,
   },
-  shareButtonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+  shareButtonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '500' },
   buttonDisabled: { opacity: 0.5 },
   statsRow: { flexDirection: 'row', gap: 10, marginTop: 20 },
   statCard: {
@@ -221,7 +221,7 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     gap: 6,
   },
-  statValue: { fontSize: 20, fontWeight: '800' },
-  statLabel: { fontSize: 12, fontWeight: '600' },
+  statValue: { fontSize: 20, fontWeight: '500' },
+  statLabel: { fontSize: 12, fontWeight: '500' },
   fineprint: { fontSize: 12, textAlign: 'center', marginTop: 20, lineHeight: 18 },
 });

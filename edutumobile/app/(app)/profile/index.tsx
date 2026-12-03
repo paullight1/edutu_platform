@@ -26,11 +26,10 @@ import {
     Users,
     Wrench,
     Megaphone,
-    Zap,
     Tag,
     BadgeCheck,
     Gift,
-    Store,
+    Map,
     BookmarkPlus,
 } from 'lucide-react-native';
 import { useUser, useAuth } from '@clerk/clerk-expo';
@@ -44,81 +43,39 @@ import { setProfileFabHidden } from '../../../lib/navFabStore';
 import { clearWidgetSuiteData } from '../../../lib/widgetSuiteSync';
 import { usePromptProUpgrade } from '../../../lib/upsell';
 import { useProStatus } from '@edutu/core/src/hooks/useProStatus';
-import { LinearGradient } from 'expo-linear-gradient';
-import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
+import Constants from 'expo-constants';
+import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useTranslation } from 'react-i18next';
-import { AnimatedPressable } from '../../../components/ui/AnimatedPressable';
 import { MoreFeatureHub } from '../../../components/more/MoreFeatureHub';
 
 const MORE_QUICK_ACTIONS = [
-    { id: 'roadmaps', title: 'home.quickActions.roadmaps', icon: Store, route: '/roadmaps', gradient: ['#F59E0B', '#EF4444'] as [string, string] },
-    { id: 'goals', title: 'home.quickActions.goals', icon: Target, route: '/goals', gradient: ['#10B981', '#059669'] as [string, string] },
-    { id: 'cv', title: 'home.quickActions.cvBuilder', icon: FileText, route: '/cv', gradient: ['#3B82F6', '#6366F1'] as [string, string] },
-    { id: 'saved', title: 'home.quickActions.saved', icon: BookmarkPlus, route: '/saved', gradient: ['#EC4899', '#F43F5E'] as [string, string] },
+    { id: 'roadmaps', title: 'home.quickActions.roadmaps', icon: Map, route: '/roadmaps' },
+    { id: 'goals', title: 'home.quickActions.goals', icon: Target, route: '/goals' },
+    { id: 'cv', title: 'home.quickActions.cvBuilder', icon: FileText, route: '/cv' },
+    { id: 'saved', title: 'home.quickActions.saved', icon: BookmarkPlus, route: '/saved' },
 ];
 
 function MoreQuickActions({ onNavigate }: { onNavigate: (route: string) => void }) {
     const { t } = useTranslation('home');
+    const { colors } = useTheme();
     return (
         <View style={styles.quickActionsSection} testID="more-quick-actions">
-            <Text style={styles.quickActionsHeading}>{t('home.quickActionsTitle')}</Text>
+            <Text accessibilityRole="header" style={[styles.groupTitle, { color: colors.foreground }]}>{t('home.quickActionsTitle')}</Text>
             <View style={styles.quickActionsGrid}>
-                {MORE_QUICK_ACTIONS.map((item, index) => (
-                    <AnimatedPressable
-                        key={item.id}
-                        onPress={() => onNavigate(item.route)}
-                        style={styles.quickActionCard}
-                        entering={FadeInUp.delay(80 + index * 70).duration(380).springify()}
-                        hapticFeedback="medium"
-                        scaleTo={0.92}
-                        accessibilityLabel={t(item.title)}
-                    >
-                        <LinearGradient
-                            colors={item.gradient}
-                            start={{ x: 0, y: 0 }}
-                            end={{ x: 1, y: 1 }}
-                            style={styles.quickActionGradient}
-                        >
-                            <item.icon size={28} color="#FFFFFF" strokeWidth={1.5} />
-                        </LinearGradient>
-                        <Text style={styles.quickActionTitle}>{t(item.title)}</Text>
-                    </AnimatedPressable>
+                {MORE_QUICK_ACTIONS.map(({ id, title, icon: Icon, route }) => (
+                    <TouchableOpacity key={id} accessibilityRole="button" onPress={() => onNavigate(route)}
+                        activeOpacity={0.7} style={[styles.quickActionCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                        <Icon size={19} color={colors.accent} />
+                        <Text style={[styles.quickActionTitle, { color: colors.foreground }]}>{t(title)}</Text>
+                    </TouchableOpacity>
                 ))}
             </View>
         </View>
     );
 }
 
-function PremiumButton({ isPro }: { isPro: boolean }) {
-    // Shared upsell (lib/upsell). This chip IS the pitch, so it opens the
-    // paywall directly rather than stacking a second upgrade prompt on top.
-    const promptProUpgrade = usePromptProUpgrade();
-    const { isDark } = useTheme();
-    const { t } = useTranslation('profile');
-
-    if (isPro) {
-        return (
-            <View style={[styles.premiumButton, { backgroundColor: isDark ? 'rgba(59, 130, 246, 0.15)' : 'rgba(59, 130, 246, 0.1)' }]}>
-                <BadgeCheck size={16} color="#FFFFFF" fill="#3B82F6" />
-                <Text style={[styles.premiumButtonText, { color: '#3B82F6' }]}>{t('view.verified')}</Text>
-            </View>
-        );
-    }
-
-    return (
-        <TouchableOpacity
-            style={[styles.premiumButton, { backgroundColor: isDark ? 'rgba(245, 158, 11, 0.15)' : 'rgba(245, 158, 11, 0.1)' }]}
-            onPress={() => promptProUpgrade({ direct: true })}
-            activeOpacity={0.7}
-        >
-            <Crown size={16} color="#F59E0B" />
-            <Text style={[styles.premiumButtonText, { color: '#F59E0B' }]}>{t('view.premium')}</Text>
-        </TouchableOpacity>
-    );
-}
-
 export default function ProfileScreen() {
-    const { isDark, colors } = useTheme();
+    const { colors } = useTheme();
     const { user } = useUser();
     const { signOut, getToken } = useAuth();
     const router = useRouter();
@@ -127,16 +84,20 @@ export default function ProfileScreen() {
     // Shared upsell (lib/upsell) — this row is already the pitch, so `direct`.
     const promptProUpgrade = usePromptProUpgrade();
 
-    const textSecondary = isDark ? '#94A3B8' : '#64748B';
+    const textSecondary = colors.textSecondary;
+    const appVersion = Constants.expoConfig?.version;
     // Set when the user skipped onboarding — we surface a resume card so they
     // can finish personalizing without being trapped in the onboarding flow.
     const profilePending = Boolean(user?.unsafeMetadata?.profilePending);
     const { isPro } = useProStatus(supabase, user?.id || null);
-    const [isAdmin, setIsAdmin] = useState(false);
-    const [isApprovedMentor, setIsApprovedMentor] = useState(false);
     // Canonical saved profile (backend row) — the header must reflect what the
     // user actually saved on the edit screen, not stale onboarding metadata.
-    const [savedProfile, setSavedProfile] = useState<BackendProfile | null>(null);
+    const [profileSnapshot, setProfileSnapshot] = useState<{ userId: string; data: BackendProfile } | null>(null);
+    const savedProfile = profileSnapshot?.userId === user?.id ? profileSnapshot?.data : null;
+    const isAdmin = savedProfile?.role === 'admin';
+    const isApprovedMentor = savedProfile?.creatorStatus === 'approved' || savedProfile?.mentorStatus === 'approved';
+    const getTokenRef = React.useRef(getToken);
+    useEffect(() => { getTokenRef.current = getToken; }, [getToken]);
     const cachedProfileName = user?.id ? getCachedProfileName(user.id) : null;
     const displayProfileName = savedProfile?.fullName?.trim() || cachedProfileName ||
         (!isPlaceholderProfileName(user?.fullName) ? user?.fullName : null) || t('view.userFallback');
@@ -154,15 +115,15 @@ export default function ProfileScreen() {
             const loadSavedProfile = async () => {
                 if (!userId) return;
                 const data =
-                    await fetchSupabaseProfile(supabase, [userId, toSafeUUID(userId)]) ??
-                    await fetchProfile(getToken);
-                if (data && !cancelled) setSavedProfile(data);
+                    await fetchProfile(getTokenRef.current) ??
+                    await fetchSupabaseProfile(supabase, [userId, toSafeUUID(userId)]);
+                if (data && !cancelled) setProfileSnapshot({ userId, data });
             };
             loadSavedProfile();
             return () => {
                 cancelled = true;
             };
-        }, [userId, getToken])
+        }, [userId])
     );
 
     // The contextual nav circle shows Edit only while the profile header is in
@@ -185,66 +146,51 @@ export default function ProfileScreen() {
         }
     }, []);
 
-    useEffect(() => {
-        const checkRole = async () => {
-            if (!user) return;
-            try {
-                const { data } = await supabase
-                    .from('profiles')
-                    .select('role, creator_status, mentor_status')
-                    .eq('user_id', toSafeUUID(user.id))
-                    .single();
-                setIsAdmin(data?.role === 'admin');
-                setIsApprovedMentor(
-                    data?.creator_status === 'approved' || data?.mentor_status === 'approved',
-                );
-            } catch (e) {
-                console.error('Failed to check role:', e);
-            }
-        };
-        checkRole();
-    }, [user]);
-
     const menuGroups = [
-        {
-            title: t('view.menu.tools'),
-            items: [
-                { id: 'creator', title: t('view.menu.mentorStudio', { defaultValue: 'Mentor Studio' }), desc: t('view.menu.mentorStudioDesc', { defaultValue: 'Publish roadmaps & resources, track your impact' }), icon: LayoutGrid, route: '/creator-dashboard', color: '#6366F1', bg: 'rgba(99,102,241,0.15)' },
-                { id: 'referrals', title: t('view.menu.inviteFriends', { defaultValue: 'Invite friends' }), desc: t('view.menu.inviteFriendsDesc', { defaultValue: 'Earn 10 credits per friend' }), icon: Gift, route: '/referrals', color: '#F59E0B', bg: 'rgba(245,158,11,0.15)' },
-            ]
-        },
         {
             title: t('view.menu.preferences'),
             items: [
-                { id: 'notifications', title: t('view.menu.notifications'), desc: t('view.menu.notificationsDesc'), icon: Bell, route: '/notifications', color: '#F59E0B', bg: 'rgba(245,158,11,0.15)' },
-                { id: 'settings', title: t('view.menu.settings'), desc: t('view.menu.settingsDesc'), icon: Settings, route: '/profile/settings', color: '#64748B', bg: 'rgba(100,116,139,0.15)' },
+                { id: 'application-profile', title: t('view.menu.applicationProfile', { defaultValue: 'Application profile' }), icon: FileText, route: '/profile/application' },
+                { id: 'notifications', title: t('view.menu.notifications'), icon: Bell, route: '/notifications' },
+                { id: 'settings', title: t('view.menu.settings'), icon: Settings, route: '/profile/settings' },
+            ]
+        },
+        {
+            title: t('view.menu.tools'),
+            items: [
+                ...(!isApprovedMentor ? [{
+                    id: 'mentor-apply', title: t('view.becomeMentor', { defaultValue: 'Become a Mentor' }),
+                    icon: Crown, route: '/mentor-apply',
+                }] : []),
+                { id: 'creator', title: t('view.menu.mentorStudio', { defaultValue: 'Mentor Studio' }), icon: LayoutGrid, route: '/creator-dashboard' },
+                { id: 'referrals', title: t('view.menu.inviteFriends', { defaultValue: 'Invite friends' }), icon: Gift, route: '/referrals' },
             ]
         },
         {
             title: t('view.menu.support'),
             items: [
-                { id: 'help', title: t('view.menu.helpSupport'), desc: t('view.menu.helpSupportDesc'), icon: HelpCircle, route: '/help', color: '#06B6D4', bg: 'rgba(6,182,212,0.15)' },
-                { id: 'security', title: t('view.menu.privacy'), desc: t('view.menu.privacyDesc'), icon: Shield, route: '/privacy', color: '#EC4899', bg: 'rgba(236,72,153,0.15)' },
+                { id: 'help', title: t('view.menu.helpSupport'), icon: HelpCircle, route: '/help' },
+                { id: 'security', title: t('view.menu.privacy'), icon: Shield, route: '/privacy' },
             ]
         }
     ];
 
     const adminMenuItems = [
-        { id: 'creator-apps', title: t('view.admin.creatorApplications'), desc: t('view.admin.creatorApplicationsDesc'), icon: Users, route: '/admin/creator-applications', color: '#3b82f6', bg: 'rgba(59,130,246,0.15)' },
-        { id: 'create-roadmap', title: t('view.admin.createRoadmap'), desc: t('view.admin.createRoadmapDesc'), icon: Megaphone, route: '/admin/roadmap/create', color: '#06B6D4', bg: 'rgba(6,182,212,0.15)' },
-        { id: 'testimonials', title: t('view.admin.testimonials'), desc: t('view.admin.testimonialsDesc'), icon: MessageCircle, route: '/admin/testimonials', color: '#F59E0B', bg: 'rgba(245,158,11,0.15)' },
-        { id: 'premium-features', title: t('view.admin.premiumFeatures'), desc: t('view.admin.premiumFeaturesDesc'), icon: Crown, route: '/admin/premium-features', color: '#10B981', bg: 'rgba(16,185,129,0.15)' },
-        { id: 'pricing', title: t('view.admin.pricing'), desc: t('view.admin.pricingDesc'), icon: Tag, route: '/admin/pricing', color: '#8B5CF6', bg: 'rgba(139,92,246,0.15)' },
-        { id: 'app-control', title: t('view.admin.appControl'), desc: t('view.admin.appControlDesc'), icon: Shield, route: '/admin/app-control', color: '#EF4444', bg: 'rgba(239,68,68,0.15)' },
+        { id: 'creator-apps', title: t('view.admin.creatorApplications'), icon: Users, route: '/admin/creator-applications' },
+        { id: 'create-roadmap', title: t('view.admin.createRoadmap'), icon: Megaphone, route: '/admin/roadmap/create' },
+        { id: 'testimonials', title: t('view.admin.testimonials'), icon: MessageCircle, route: '/admin/testimonials' },
+        { id: 'premium-features', title: t('view.admin.premiumFeatures'), icon: Crown, route: '/admin/premium-features' },
+        { id: 'pricing', title: t('view.admin.pricing'), icon: Tag, route: '/admin/pricing' },
+        { id: 'app-control', title: t('view.admin.appControl'), icon: Shield, route: '/admin/app-control' },
     ];
 
     return (
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-            <ScreenHeader title={t('view.title')} showBack right={<PremiumButton isPro={isPro} />} />
+            <ScreenHeader flat title={t('view.title')} alignLeading />
             <ScrollView
                 style={styles.scrollView}
                 showsVerticalScrollIndicator={false}
-                contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 40 }]}
+                contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 112 }]}
                 onScroll={handleScroll}
                 scrollEventThrottle={32}
             >
@@ -252,6 +198,8 @@ export default function ProfileScreen() {
                     applied opportunities) lives on /profile/view. */}
                 <TouchableOpacity
                     style={[styles.profileLineCard, { backgroundColor: colors.card, borderColor: colors.border }]}
+                    accessibilityRole="button"
+                    accessibilityHint={t('view.openProfile', { defaultValue: 'Opens your profile' })}
                     onPress={() => router.push('/profile/view')}
                     activeOpacity={0.7}
                 >
@@ -285,7 +233,7 @@ export default function ProfileScreen() {
                 </TouchableOpacity>
 
                 {profilePending && (
-                    <Animated.View entering={FadeInDown.duration(360)}>
+                    <Animated.View entering={FadeInDown.duration(200)}>
                         <TouchableOpacity
                             style={[styles.completeProfileCard, { backgroundColor: colors.primary + '15', borderColor: colors.primary + '33' }]}
                             onPress={() => router.push('/onboarding')}
@@ -312,79 +260,30 @@ export default function ProfileScreen() {
                 <MoreQuickActions onNavigate={(route) => router.push(route as never)} />
                 <MoreFeatureHub />
 
-                {/* Upgrade to Premium — single line; the paywall does the selling. */}
-                {!isPro && (
-                    <Animated.View entering={FadeInDown.duration(360)}>
-                        <TouchableOpacity
-                            onPress={() => promptProUpgrade({ direct: true })}
-                            activeOpacity={0.88}
-                            style={styles.upgradeLineWrap}
-                        >
-                            <LinearGradient
-                                colors={['#4338CA', '#6366F1', '#8B5CF6']}
-                                start={{ x: 0, y: 0 }}
-                                end={{ x: 1, y: 0 }}
-                                style={styles.upgradeLine}
-                            >
-                                <View style={styles.upgradeIconWrap}>
-                                    <Zap size={16} color="#FDE047" fill="#FDE047" />
-                                </View>
-                                <Text style={styles.upgradeLineText} numberOfLines={1}>
-                                    {t('view.upgrade.title')}
-                                </Text>
-                                <ChevronRight size={16} color="rgba(255,255,255,0.9)" />
-                            </LinearGradient>
-                        </TouchableOpacity>
-                    </Animated.View>
-                )}
-
-                {/* Become a Mentor Banner — hidden once approved */}
-                {!isApprovedMentor && (
-                <TouchableOpacity
-                    style={[styles.creatorBanner, { backgroundColor: colors.primary + '15', borderColor: colors.primary + '30' }]}
-                    onPress={() => router.push('/mentor-apply')}
-                    activeOpacity={0.8}
-                >
-                    <View style={[styles.creatorIcon, { backgroundColor: colors.primary }]}>
-                        <Crown size={24} color="#fff" />
-                    </View>
-                    <View style={styles.creatorContent}>
-                        <Text style={[styles.creatorTitle, { color: colors.foreground }]}>
-                            {t('view.becomeMentor', { defaultValue: 'Become a Mentor' })}
-                        </Text>
-                        <Text style={[styles.creatorDesc, { color: textSecondary }]}>
-                            {t('view.becomeMentorDesc', { defaultValue: 'Share your roadmaps and earn from your expertise' })}
-                        </Text>
-                    </View>
-                    <ChevronRight size={20} color={colors.primary} />
-                </TouchableOpacity>
-                )}
-
                 {/* Menu Groups */}
                 {menuGroups.map((group, groupIdx) => (
                     <View key={groupIdx} style={styles.menuGroup}>
-                        <Text style={[styles.groupTitle, { color: textSecondary }]}>
+                        <Text accessibilityRole="header" style={[styles.groupTitle, { color: colors.foreground }]}>
                             {group.title}
                         </Text>
 
                         <View style={[styles.menuCard, { borderColor: colors.border, backgroundColor: colors.card }]}>
                             {group.items.map((item, idx) => (
                                 <TouchableOpacity
-                                    key={idx}
-                                    onPress={() => router.push(item.route as any)}
+                                    key={item.id}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={item.title}
+                                    onPress={() => router.push(item.route as never)}
                                     activeOpacity={0.6}
                                     style={[
                                         styles.menuItem,
                                         idx < group.items.length - 1 && { borderBottomWidth: 1, borderBottomColor: colors.border }
                                     ]}
                                 >
-                                    <View style={[styles.menuIcon, { backgroundColor: item.bg }]}>
-                                        <item.icon size={18} color={item.color} />
+                                    <View style={styles.menuIcon}>
+                                        <item.icon size={18} color={colors.accent} />
                                     </View>
-                                    <View style={styles.menuText}>
-                                        <Text style={[styles.menuTitle, { color: colors.foreground }]}>{item.title}</Text>
-                                        <Text style={[styles.menuDesc, { color: textSecondary }]}>{item.desc}</Text>
-                                    </View>
+                                    <Text style={[styles.menuTitle, { color: colors.foreground, flex: 1 }]}>{item.title}</Text>
                                     <ChevronRight size={16} color={textSecondary} />
                                 </TouchableOpacity>
                             ))}
@@ -394,7 +293,7 @@ export default function ProfileScreen() {
 
                 {/* Admin Section */}
                 {isAdmin && (
-                    <Animated.View entering={FadeInDown.duration(300)} style={styles.menuGroup}>
+                    <Animated.View entering={FadeInDown.duration(200)} style={styles.menuGroup}>
                         <View style={styles.adminHeader}>
                             <Wrench size={14} color="#3b82f6" />
                             <Text style={[styles.groupTitle, { color: '#3b82f6' }]}>
@@ -405,21 +304,20 @@ export default function ProfileScreen() {
                         <View style={[styles.menuCard, { borderColor: 'rgba(59,130,246,0.2)', backgroundColor: colors.card }]}>
                             {adminMenuItems.map((item, idx) => (
                                 <TouchableOpacity
-                                    key={idx}
-                                    onPress={() => router.push(item.route as any)}
+                                    key={item.id}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={item.title}
+                                    onPress={() => router.push(item.route as never)}
                                     activeOpacity={0.6}
                                     style={[
                                         styles.menuItem,
                                         idx < adminMenuItems.length - 1 && { borderBottomWidth: 1, borderBottomColor: colors.border }
                                     ]}
                                 >
-                                    <View style={[styles.menuIcon, { backgroundColor: item.bg }]}>
-                                        <item.icon size={18} color={item.color} />
+                                    <View style={styles.menuIcon}>
+                                        <item.icon size={18} color={colors.accent} />
                                     </View>
-                                    <View style={styles.menuText}>
-                                        <Text style={[styles.menuTitle, { color: colors.foreground }]}>{item.title}</Text>
-                                        <Text style={[styles.menuDesc, { color: textSecondary }]}>{item.desc}</Text>
-                                    </View>
+                                    <Text style={[styles.menuTitle, { color: colors.foreground, flex: 1 }]}>{item.title}</Text>
                                     <ChevronRight size={16} color={textSecondary} />
                                 </TouchableOpacity>
                             ))}
@@ -427,8 +325,18 @@ export default function ProfileScreen() {
                     </Animated.View>
                 )}
 
-                {/* Logout Button */}
+                {!isPro && (
+                    <TouchableOpacity accessibilityRole="button" activeOpacity={0.7}
+                        style={[styles.standaloneRow, { backgroundColor: colors.card, borderColor: colors.border }]}
+                        onPress={() => promptProUpgrade({ direct: true })}>
+                        <Crown size={18} color={colors.accent} />
+                        <Text style={[styles.menuTitle, { color: colors.foreground, flex: 1 }]}>{t('view.upgrade.title')}</Text>
+                        <ChevronRight size={16} color={textSecondary} />
+                    </TouchableOpacity>
+                )}
+
                 <TouchableOpacity
+                    accessibilityRole="button"
                     onPress={() => { void handleSignOut(); }}
                     activeOpacity={0.7}
                     style={[styles.logoutBtn, {
@@ -440,16 +348,9 @@ export default function ProfileScreen() {
                     <Text style={styles.logoutText}>{t('view.logOut')}</Text>
                 </TouchableOpacity>
 
-                {/* Footer */}
-                <View style={styles.footer}>
-                    <Image
-                        source={require('../../../assets/logo1.png')}
-                        style={styles.footerLogo}
-                        resizeMode="contain"
-                    />
-                    <Text style={[styles.footerText, { color: textSecondary }]}>{t('view.appVersion', { version: '1.2' })}</Text>
-                    <Text style={[styles.footerSubtext, { color: textSecondary }]}>{t('view.footerTagline')}</Text>
-                </View>
+                {appVersion && (
+                    <Text style={[styles.footerText, { color: textSecondary }]}>{t('view.appVersion', { version: appVersion })}</Text>
+                )}
             </ScrollView>
         </SafeAreaView>
     );
@@ -493,7 +394,7 @@ const styles = StyleSheet.create({
     },
     lineName: {
         fontSize: 16,
-        fontWeight: '700',
+        fontWeight: '500',
         flexShrink: 1,
     },
     lineSub: {
@@ -505,40 +406,13 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         gap: 6,
     },
-    quickActionsSection: {
-        marginBottom: 24,
-    },
-    quickActionsHeading: {
-        color: '#64748B',
-        fontSize: 11,
-        fontWeight: '700',
-        textTransform: 'uppercase',
-        letterSpacing: 1,
-        marginBottom: 14,
-    },
-    quickActionsGrid: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        gap: 12,
-    },
+    quickActionsSection: { marginBottom: 20 },
+    quickActionsGrid: { flexDirection: 'row', flexWrap: 'wrap', columnGap: '2%', rowGap: 7 },
     quickActionCard: {
-        width: '22%',
-        alignItems: 'center',
+        width: '49%', minHeight: 48, flexDirection: 'row', alignItems: 'center',
+        gap: 9, paddingHorizontal: 12, paddingVertical: 8, borderWidth: 1, borderRadius: 12,
     },
-    quickActionGradient: {
-        width: 64,
-        height: 64,
-        borderRadius: 20,
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginBottom: 8,
-    },
-    quickActionTitle: {
-        color: '#64748B',
-        fontSize: 12,
-        fontWeight: '600',
-        textAlign: 'center',
-    },
+    quickActionTitle: { flex: 1, fontSize: 13, fontWeight: '500' },
     completeProfileCard: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -560,7 +434,7 @@ const styles = StyleSheet.create({
     },
     completeProfileTitle: {
         fontSize: 15,
-        fontWeight: '700',
+        fontWeight: '500',
         marginBottom: 2,
     },
     completeProfileDesc: {
@@ -575,78 +449,16 @@ const styles = StyleSheet.create({
     completeProfilePillText: {
         color: '#fff',
         fontSize: 12,
-        fontWeight: '700',
+        fontWeight: '500',
     },
-    upgradeLineWrap: {
-        marginBottom: 16,
-        borderRadius: 14,
-        shadowColor: '#6366F1',
-        shadowOffset: { width: 0, height: 3 },
-        shadowOpacity: 0.22,
-        shadowRadius: 8,
-        elevation: 4,
-    },
-    upgradeLine: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 10,
-        borderRadius: 14,
-        paddingHorizontal: 14,
-        paddingVertical: 12,
-    },
-    upgradeIconWrap: {
-        width: 26,
-        height: 26,
-        borderRadius: 8,
-        backgroundColor: 'rgba(255,255,255,0.18)',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    upgradeLineText: {
-        flex: 1,
-        color: '#FFFFFF',
-        fontSize: 14,
-        fontWeight: '800',
-    },
-    creatorBanner: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        padding: 16,
-        borderRadius: 16,
-        borderWidth: 1,
-        marginBottom: 24,
-    },
-    creatorIcon: {
-        width: 48,
-        height: 48,
-        borderRadius: 12,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    creatorContent: {
-        flex: 1,
-        marginLeft: 14,
-        marginRight: 8,
-    },
-    creatorTitle: {
-        fontSize: 16,
-        fontWeight: '600',
-        marginBottom: 2,
-    },
-    creatorDesc: {
-        fontSize: 13,
-        lineHeight: 18,
+    standaloneRow: {
+        minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 12,
+        paddingHorizontal: 14, paddingVertical: 8, borderWidth: 1, borderRadius: 14,
     },
     menuGroup: {
         marginBottom: 24,
     },
-    groupTitle: {
-        fontSize: 11,
-        fontWeight: '700',
-        textTransform: 'uppercase',
-        letterSpacing: 1,
-        marginBottom: 12,
-    },
+    groupTitle: { fontSize: 14, fontWeight: '500', marginBottom: 8 },
     adminHeader: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -661,26 +473,20 @@ const styles = StyleSheet.create({
     menuItem: {
         flexDirection: 'row',
         alignItems: 'center',
-        padding: 16,
+        minHeight: 52,
+        paddingHorizontal: 14,
+        paddingVertical: 8,
     },
     menuIcon: {
-        width: 40,
-        height: 40,
-        borderRadius: 10,
+        width: 20,
+        height: 24,
         alignItems: 'center',
         justifyContent: 'center',
         marginRight: 14,
     },
-    menuText: {
-        flex: 1,
-    },
     menuTitle: {
         fontSize: 15,
-        fontWeight: '600',
-        marginBottom: 2,
-    },
-    menuDesc: {
-        fontSize: 12,
+        fontWeight: '500',
     },
     logoutBtn: {
         flexDirection: 'row',
@@ -693,38 +499,9 @@ const styles = StyleSheet.create({
     },
     logoutText: {
         color: '#ef4444',
-        fontWeight: '600',
+        fontWeight: '500',
         fontSize: 15,
         marginLeft: 10,
     },
-    footer: {
-        alignItems: 'center',
-        marginTop: 32,
-    },
-    footerLogo: {
-        width: 60,
-        height: 60,
-        marginBottom: 12,
-        opacity: 0.6,
-    },
-    footerText: {
-        fontSize: 12,
-        fontWeight: '600',
-    },
-    footerSubtext: {
-        fontSize: 11,
-        marginTop: 4,
-    },
-    premiumButton: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 4,
-        paddingHorizontal: 10,
-        paddingVertical: 6,
-        borderRadius: 12,
-    },
-    premiumButtonText: {
-        fontSize: 12,
-        fontWeight: '700',
-    },
+    footerText: { textAlign: 'center', marginTop: 16, fontSize: 12 },
 });

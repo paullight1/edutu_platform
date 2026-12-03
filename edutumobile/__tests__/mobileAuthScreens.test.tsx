@@ -8,6 +8,7 @@ const mockGoogleOAuth = jest.fn();
 const mockAppleOAuth = jest.fn();
 
 let mockAuthState: { isSignedIn: boolean };
+let mockSessions: { id: string; status: string; publicUserData: { identifier: string } }[];
 let mockUserState: { user: { unsafeMetadata?: { onboardingComplete?: boolean } } | null };
 let mockSignInState: {
   isLoaded: boolean;
@@ -34,6 +35,7 @@ jest.mock('expo-router', () => {
 
 jest.mock('@clerk/clerk-expo', () => ({
   useAuth: () => mockAuthState,
+  useClerk: () => ({ client: { sessions: mockSessions } }),
   useUser: () => mockUserState,
   useSignIn: () => mockSignInState,
   useSignUp: () => mockSignUpState,
@@ -117,6 +119,7 @@ describe('mobile auth screens', () => {
     mockGoogleOAuth.mockReset();
     mockAppleOAuth.mockReset();
     mockAuthState = { isSignedIn: false };
+    mockSessions = [];
     mockUserState = { user: null };
     mockSignInState = {
       isLoaded: true,
@@ -134,6 +137,32 @@ describe('mobile auth screens', () => {
       },
       setActive: jest.fn().mockResolvedValue(undefined),
     };
+  });
+
+  it('restores an existing Clerk session for the entered account', async () => {
+    mockSessions = [
+      { id: 'other', status: 'active', publicUserData: { identifier: 'other@example.com' } },
+      { id: 'matching', status: 'active', publicUserData: { identifier: 'ada@example.com' } },
+    ];
+    mockSignInState.signIn.create.mockRejectedValueOnce({ errors: [{ code: 'session_exists' }] });
+    const screen = render(<SignInScreen />);
+    fireEvent.changeText(screen.getByPlaceholderText('you@example.com'), 'ADA@example.com');
+    fireEvent.changeText(screen.getByPlaceholderText('Enter password'), 'test-password');
+    fireEvent.press(screen.getByText('Sign in'));
+    await waitFor(() => expect(mockSignInState.setActive).toHaveBeenCalledWith({ session: 'matching' }));
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it('keeps sign-in visible when Clerk reports an existing session for another account', async () => {
+    mockSessions = [{ id: 'other', status: 'active', publicUserData: { identifier: 'other@example.com' } }];
+    mockSignInState.signIn.create.mockRejectedValueOnce({ errors: [{ code: 'session_exists' }] });
+    const screen = render(<SignInScreen />);
+    fireEvent.changeText(screen.getByPlaceholderText('you@example.com'), 'ada@example.com');
+    fireEvent.changeText(screen.getByPlaceholderText('Enter password'), 'test-password');
+    fireEvent.press(screen.getByText('Sign in'));
+    expect(await screen.findByText(/couldn’t restore the saved session/)).toBeTruthy();
+    expect(mockSignInState.setActive).not.toHaveBeenCalled();
+    expect(mockReplace).not.toHaveBeenCalled();
   });
 
   it('blocks sign-up submission when required fields are missing', () => {

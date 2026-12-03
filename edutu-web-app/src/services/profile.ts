@@ -15,6 +15,8 @@ export interface BackendProfileCompleteness {
 export type BackendProfile = Profile & {
   userId?: string;
   fullName?: string | null;
+  citizenship?: string | null;
+  ambitions?: string[];
   school?: string | null;
   courseOfStudy?: string | null;
   major?: string | null;
@@ -34,6 +36,8 @@ export interface ProfileUpdateInput {
   fullName?: string | null;
   email?: string | null;
   country?: string | null;
+  citizenship?: string | null;
+  ambitions?: string[];
   school?: string | null;
   courseOfStudy?: string | null;
   degree?: string | null;

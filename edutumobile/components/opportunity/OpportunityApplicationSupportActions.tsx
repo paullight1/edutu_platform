@@ -7,10 +7,8 @@ import {
   type AiActionResult,
 } from '../ai/AiActionBar';
 import { DocumentUpload } from '../ai/DocumentUpload';
-import { AiOrbBadge } from '../ui/AiOrbBadge';
 
 type FitContent = {
-  eyebrow: string;
   heading: string;
   blurb: string;
   headline: string;
@@ -103,7 +101,6 @@ export function OpportunityApplicationSupportActions({
             },
           ]}
         >
-          <AiOrbBadge size={18} />
           <Text style={[styles.askMoreChipText, { color: accentColor }]}>
             {askMoreLabel}
           </Text>
@@ -137,5 +134,5 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
   },
-  askMoreChipText: { fontSize: 13, fontWeight: '700' },
+  askMoreChipText: { fontSize: 13, fontWeight: '500' },
 });

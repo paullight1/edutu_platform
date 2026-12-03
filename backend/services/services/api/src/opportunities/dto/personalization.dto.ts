@@ -100,6 +100,7 @@ export type OpportunitySignalBatchDto = z.infer<
 export const RecommendationQuerySchema = z.object({
   profile: z
     .object({
+      citizenship: z.string().nullable().optional(),
       country: z.string().nullable().optional(),
       skills: z.array(z.string()).nullable().optional(),
       interests: z.array(z.string()).nullable().optional(),

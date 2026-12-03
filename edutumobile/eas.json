@@ -5,6 +5,7 @@
   },
   "build": {
         "development": {
+            "env": { "EXPO_PUBLIC_API_URL": "https://backend.edutu.org" },
             "environment": "development",
             "developmentClient": true,
             "distribution": "internal",
@@ -14,12 +15,14 @@
             }
         },
         "development:device": {
+            "env": { "EXPO_PUBLIC_API_URL": "https://backend.edutu.org" },
             "environment": "development",
             "developmentClient": true,
             "distribution": "internal",
             "channel": "development"
         },
         "preview": {
+            "env": { "EXPO_PUBLIC_API_URL": "https://backend.edutu.org" },
             "environment": "preview",
             "distribution": "internal",
             "channel": "preview",
@@ -28,11 +31,28 @@
             }
         },
         "preview:device": {
+            "env": { "EXPO_PUBLIC_API_URL": "https://backend.edutu.org" },
             "environment": "preview",
             "distribution": "internal",
             "channel": "preview"
         },
+    "auto-apply-staging": {
+      "environment": "preview",
+      "env": { "EDUTU_AUTO_APPLY_STAGING": "true" },
+      "distribution": "internal",
+      "channel": "auto-apply-staging",
+      "android": {
+        "buildType": "apk"
+      }
+    },
+    "auto-apply-staging:simulator": {
+      "extends": "auto-apply-staging",
+      "ios": {
+        "simulator": true
+      }
+    },
     "production": {
+      "env": { "EXPO_PUBLIC_API_URL": "https://backend.edutu.org" },
       "environment": "production",
       "channel": "production",
       "autoIncrement": true,
@@ -41,6 +61,7 @@
       }
     },
     "apk": {
+      "env": { "EXPO_PUBLIC_API_URL": "https://backend.edutu.org" },
       "environment": "preview",
       "distribution": "internal",
       "channel": "preview",

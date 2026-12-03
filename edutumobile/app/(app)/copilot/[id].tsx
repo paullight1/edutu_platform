@@ -2,9 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
   Alert,
-  AppState,
   KeyboardAvoidingView,
-  Linking,
   Modal,
   Platform,
   Share,
@@ -15,7 +13,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useApplicationHandoff } from "../../../hooks/useApplicationHandoff";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import {
@@ -53,7 +51,6 @@ import Animated, {
   useSharedValue,
   useAnimatedStyle,
   withRepeat,
-  withSequence,
   withTiming,
   Easing,
 } from "react-native-reanimated";
@@ -93,7 +90,6 @@ import { fetchMobileControlConfig } from "../../../lib/mobileControl";
 const DEFAULT_KIT_CREDIT_COST = 15;
 
 // Per-kit record of the "Did you submit?" answer so the prompt never nags twice.
-const APPLY_CONFIRM_PREFIX = "@edutu_copilot_apply_confirmed:";
 
 const GENERATION_PHASES = [
   "Reading the opportunity like a reviewer",
@@ -195,27 +191,6 @@ function PulseIcon({
   );
 }
 
-/** Bobbing icon used inside the "opening the application" launch overlay. */
-function LaunchIcon({ color }: { color: string }) {
-  const scale = useSharedValue(0.92);
-  useEffect(() => {
-    scale.value = withRepeat(
-      withSequence(
-        withTiming(1.08, { duration: 620, easing: Easing.out(Easing.ease) }),
-        withTiming(0.92, { duration: 620, easing: Easing.in(Easing.ease) }),
-      ),
-      -1,
-      true,
-    );
-  }, [scale]);
-  const style = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
-  return (
-    <Animated.View style={[styles.launchIcon, { backgroundColor: `${color}22` }, style]}>
-      <ExternalLink size={30} color={color} />
-    </Animated.View>
-  );
-}
-
 export default function ApplicationCopilotScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
@@ -229,7 +204,7 @@ export default function ApplicationCopilotScreen() {
   // and the dynamic island. These values are measured against the real root.
   const insets = useSafeAreaInsets();
   const reportAIContent = useReportAIContent("copilot");
-  const { credits } = useCredits(supabase, user?.id || null);
+  const { credits } = useCredits(supabase, user?.id || null, getToken);
   const { isPro } = useProStatus(supabase, user?.id || null);
   // Single upsell entry point (lib/upsell) for every Pro nudge on this screen.
   const promptProUpgrade = usePromptProUpgrade();
@@ -242,8 +217,6 @@ export default function ApplicationCopilotScreen() {
   // the mobile-control config is slow/unreachable.
   const [kitCreditCost, setKitCreditCost] = useState(DEFAULT_KIT_CREDIT_COST);
   const [generationPhase, setGenerationPhase] = useState(0);
-  // Drives the animated "opening the application…" launch overlay.
-  const [openingUrl, setOpeningUrl] = useState<string | null>(null);
 
   // Essay workspace modal
   const [activePrompt, setActivePrompt] = useState<KitEssayPrompt | null>(null);
@@ -281,7 +254,6 @@ export default function ApplicationCopilotScreen() {
 
   // Set true when we hand off to the external apply URL; on the next return to
   // foreground we ask whether the user actually submitted (P1.3).
-  const awaitingApplyConfirmRef = useRef(false);
 
   // Read the effective kit price (admin OTA pricing) once; best-effort.
   useEffect(() => {
@@ -700,81 +672,11 @@ Deadline: ${opportunity.deadline || "Rolling"}`;
     router.push({ pathname: "/chat", params: { voiceMsg: prompt } } as never);
   }, [opportunity, router]);
 
+  const openApplication = useApplicationHandoff(user?.id, getToken);
   const openApply = useCallback(() => {
-    const url = opportunity?.applyUrl;
-    if (!url) return;
-    // Arm the "did you submit?" prompt for when we return to the foreground.
-    awaitingApplyConfirmRef.current = true;
-    // Show a branded launch animation, then hand off to the browser. Feels
-    // intentional instead of the app abruptly disappearing.
-    setOpeningUrl(url);
-    setTimeout(() => {
-      void Linking.openURL(url)
-        .catch(() => undefined)
-        .finally(() => setOpeningUrl(null));
-    }, 850);
-  }, [opportunity?.applyUrl]);
-
-  // The kit closed a dead end: after handing off to the apply URL, confirm on
-  // return whether the user submitted, then reflect it in the applied pipeline.
-  // The answer is persisted per kit so we never nag twice (P1.3).
-  const maybeAskApplyConfirm = useCallback(async () => {
-    if (!id || !opportunity) return;
-    const key = `${APPLY_CONFIRM_PREFIX}${id}`;
-    try {
-      const prior = await AsyncStorage.getItem(key);
-      if (prior) return;
-    } catch {
-      // Best-effort — if storage is unreadable, still show the prompt once.
-    }
-    const opportunityId = opportunity.id;
-    Alert.alert(
-      "Did you submit your application?",
-      "Marking it as submitted moves it into your applied pipeline so Edutu can keep coaching you toward the finish.",
-      [
-        {
-          text: "Not yet",
-          style: "cancel",
-          onPress: () => {
-            void AsyncStorage.setItem(key, "not_yet").catch(() => undefined);
-            if (user?.id) {
-              void trackOpportunityApplication(
-                supabase,
-                user.id,
-                { opportunityId, status: "draft" },
-                getToken,
-              ).catch(() => undefined);
-            }
-          },
-        },
-        {
-          text: "Yes, submitted",
-          onPress: () => {
-            void AsyncStorage.setItem(key, "submitted").catch(() => undefined);
-            if (user?.id) {
-              void trackOpportunityApplication(
-                supabase,
-                user.id,
-                { opportunityId, status: "submitted" },
-                getToken,
-              ).catch(() => undefined);
-            }
-            router.push("/applied" as never);
-          },
-        },
-      ],
-    );
-  }, [id, opportunity, user, getToken, router]);
-
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active" && awaitingApplyConfirmRef.current) {
-        awaitingApplyConfirmRef.current = false;
-        void maybeAskApplyConfirm();
-      }
-    });
-    return () => subscription.remove();
-  }, [maybeAskApplyConfirm]);
+    if (!opportunity?.applyUrl) return;
+    void openApplication(opportunity.id, opportunity.applyUrl);
+  }, [opportunity, openApplication]);
 
   // Closed opportunity: send the user to the detail screen's "similar" section.
   const findSimilar = useCallback(() => {
@@ -1406,7 +1308,7 @@ Deadline: ${opportunity.deadline || "Rolling"}`;
         <View style={{ flex: 1, backgroundColor: colors.background, paddingTop: insets.top }}>
           <KeyboardAvoidingView
             style={{ flex: 1 }}
-            behavior={Platform.OS === "ios" ? "padding" : undefined}
+            behavior={Platform.OS === "ios" ? "padding" : "height"}
           >
             <View style={[styles.modalHeader, { borderBottomColor: colors.border }]}>
               <View style={styles.modalHeaderText}>
@@ -1706,26 +1608,7 @@ Deadline: ${opportunity.deadline || "Rolling"}`;
         </View>
       </Modal>
 
-      {/* Animated launch overlay while we hand off to the application URL */}
-      <Modal visible={Boolean(openingUrl)} transparent animationType="fade">
-        <View style={styles.launchOverlay}>
-          <Animated.View
-            entering={FadeIn.duration(220)}
-            style={[
-              styles.launchCard,
-              { backgroundColor: colors.card, borderColor: colors.border },
-            ]}
-          >
-            <LaunchIcon color={colors.accent} />
-            <Text style={[styles.launchTitle, { color: colors.foreground }]}>
-              Opening the application…
-            </Text>
-            <Text style={[styles.launchSub, { color: textSecondary }]} numberOfLines={2}>
-              {opportunity.title}
-            </Text>
-          </Animated.View>
-        </View>
-      </Modal>
+
     </SafeAreaView>
   );
 }
@@ -1790,32 +1673,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  launchOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(2,6,23,0.62)",
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 32,
-  },
-  launchCard: {
-    width: "100%",
-    maxWidth: 320,
-    borderRadius: 24,
-    borderWidth: 1,
-    paddingVertical: 32,
-    paddingHorizontal: 24,
-    alignItems: "center",
-  },
-  launchIcon: {
-    width: 68,
-    height: 68,
-    borderRadius: 22,
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 18,
-  },
-  launchTitle: { fontSize: 16, fontWeight: "800", textAlign: "center" },
-  launchSub: { fontSize: 13, textAlign: "center", marginTop: 6, lineHeight: 18 },
   introRow: {
     flexDirection: "row",
     alignItems: "center",

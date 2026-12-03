@@ -1,3 +1,5 @@
+import { OpportunityCardBackdrop, opportunityCardColors as cover } from '../opportunity/OpportunityCardBackdrop';
+import { SearchField } from '../ui/SearchField';
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -5,13 +7,12 @@ import {
   Modal,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { useAuth, useUser } from "@clerk/clerk-expo";
 import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { GraduationCap, Search, X } from "lucide-react-native";
+import { X } from "lucide-react-native";
 import {
   fetchOpportunities,
   getCachedOpportunitiesSnapshot,
@@ -114,6 +115,14 @@ export function OpportunitySharePicker({
     });
   }, [query, rows]);
 
+  const changeQuery = (next: string) => {
+    setQuery(next);
+    if (next.trim().length < 2) {
+      setRows(initialRows.current);
+      setError(null);
+    }
+  };
+
   return (
     <Modal
       visible={visible}
@@ -147,123 +156,85 @@ export function OpportunitySharePicker({
             <X size={21} color={colors.foreground} />
           </AnimatedPressable>
         </View>
-        <View
-          style={[
-            styles.search,
-            { backgroundColor: colors.card, borderColor: colors.border },
-          ]}
-        >
-          <Search size={18} color={colors.textSecondary} />
-          <TextInput
-            autoFocus
-            value={query}
-            onChangeText={(next) => {
-              setQuery(next);
-              if (next.trim().length < 2) {
-                setRows(initialRows.current);
-                setError(null);
-              }
-            }}
-            placeholder="Search title or organization"
-            placeholderTextColor={colors.textSecondary}
-            accessibilityLabel="Search opportunities"
-            style={[styles.input, { color: colors.foreground }]}
-          />
-        </View>
-        <AnimatedPressable
-          accessibilityRole="button"
-          accessibilityLabel="Submit or import an opportunity"
-          disabled={sending}
-          onPress={() => {
-            onClose();
-            router.push("/opportunities/submit" as never);
-          }}
-          style={[styles.submitLink, { borderColor: colors.border }]}
-        >
-          <Text style={[styles.submitLinkText, { color: colors.accent }]}>
-            Can’t find it? Submit or import an opportunity
-          </Text>
-        </AnimatedPressable>
-        {!!shareError && (
-          <Text
-            accessibilityLiveRegion="assertive"
-            style={[styles.shareError, { color: colors.error }]}
-          >
-            {shareError}
-          </Text>
-        )}
-        {loading && rows.length === 0 ? (
-          <View style={styles.center}>
-            <ActivityIndicator color={colors.accent} />
-          </View>
-        ) : error ? (
-          <View style={styles.center}>
-            <Text
-              accessibilityLiveRegion="polite"
-              style={[styles.error, { color: colors.error }]}
-            >
-              {error}
-            </Text>
-          </View>
-        ) : (
-          <FlatList
-            testID="opportunity-share-list"
-            data={filtered}
-            keyExtractor={(item) => item.id}
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={styles.list}
-            ListEmptyComponent={
-              <Text style={[styles.empty, { color: colors.textSecondary }]}>
-                No matching opportunities.
-              </Text>
-            }
-            renderItem={({ item }) => (
+        <FlatList
+          testID="opportunity-share-list"
+          data={error ? [] : filtered}
+          keyExtractor={(item) => item.id}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          ListHeaderComponent={<View style={{ gap: 8, paddingBottom: 8 }}>
+              <SearchField autoFocus value={query} onChangeText={changeQuery} onClear={query ? () => changeQuery('') : undefined}
+                placeholder="Search title or organization" accessibilityLabel="Search opportunities" />
               <AnimatedPressable
                 accessibilityRole="button"
-                accessibilityLabel={`Share ${item.title}`}
-                accessibilityHint="Posts this opportunity to the community"
+                accessibilityLabel="Submit or import an opportunity"
                 disabled={sending}
-                onPress={() => onShare(item)}
-                style={[
-                  styles.card,
-                  {
-                    borderColor: colors.border,
-                    backgroundColor: colors.card,
-                    opacity: sending ? 0.55 : 1,
-                  },
-                ]}
+                onPress={() => {
+                  onClose();
+                  router.push("/opportunities/submit" as never);
+                }}
+                style={[styles.submitLink, { borderColor: colors.border }]}
               >
-                <View
-                  style={[
-                    styles.icon,
-                    { backgroundColor: `${colors.accent}14` },
-                  ]}
-                >
-                  <GraduationCap size={20} color={colors.accent} />
-                </View>
-                <View style={styles.cardCopy}>
-                  <Text
-                    style={[styles.cardTitle, { color: colors.foreground }]}
-                    numberOfLines={2}
-                  >
-                    {item.title}
-                  </Text>
-                  <Text
-                    style={[styles.meta, { color: colors.textSecondary }]}
-                    numberOfLines={2}
-                  >
-                    {[item.organization, item.deadline]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </Text>
-                </View>
-                {sending ? (
-                  <ActivityIndicator size="small" color={colors.accent} />
-                ) : null}
+                <Text style={[styles.submitLinkText, { color: colors.accent }]}>
+                  Can’t find it? Submit or import an opportunity
+                </Text>
               </AnimatedPressable>
-            )}
-          />
-        )}
+              {!!shareError && (
+                <Text
+                  accessibilityLiveRegion="assertive"
+                  style={[styles.shareError, { color: colors.error }]}
+                >
+                  {shareError}
+                </Text>
+              )}
+          </View>}
+          contentContainerStyle={styles.list}
+          ListEmptyComponent={loading ? <ActivityIndicator color={colors.accent} /> : error ? (
+            <Text accessibilityLiveRegion="polite" style={[styles.error, { color: colors.error }]}>{error}</Text>
+          ) : (
+            <Text style={[styles.empty, { color: colors.textSecondary }]}>
+              No matching opportunities.
+            </Text>
+          )}
+          renderItem={({ item }) => (
+            <AnimatedPressable
+              accessibilityRole="button"
+              accessibilityLabel={`Share ${item.title}`}
+              accessibilityHint="Posts this opportunity to the community"
+              disabled={sending}
+              onPress={() => onShare(item)}
+              style={[
+                styles.card,
+                {
+                  borderColor: cover.borderColor,
+                  backgroundColor: cover.backgroundColor,
+                  opacity: sending ? 0.55 : 1,
+                },
+              ]}
+            >
+              <OpportunityCardBackdrop />
+              <View style={styles.cardCopy}>
+                <Text
+                  style={[styles.cardTitle, { color: cover.foreground }]}
+                  numberOfLines={2}
+                >
+                  {item.title}
+                </Text>
+                <Text
+                  style={[styles.meta, { color: cover.secondary }]}
+                  numberOfLines={2}
+                >
+                  {[item.organization, item.deadline]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </Text>
+              </View>
+              {sending ? (
+                <ActivityIndicator size="small" color={cover.accent} />
+              ) : null}
+            </AnimatedPressable>
+          )}
+        />
       </SafeAreaView>
     </Modal>
   );
@@ -288,18 +259,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  search: {
-    minHeight: 48,
-    margin: 16,
-    marginBottom: 4,
-    borderWidth: 1,
-    borderRadius: 15,
-    paddingHorizontal: 13,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 9,
-  },
-  input: { flex: 1, fontSize: 16, paddingVertical: 10 },
   submitLink: {
     minHeight: 44,
     marginHorizontal: 16,
@@ -335,13 +294,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 11,
-  },
-  icon: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
+    overflow: "hidden",
   },
   cardCopy: { flex: 1, minWidth: 0, gap: 4 },
   cardTitle: { fontSize: 14, lineHeight: 19, fontWeight: "800" },

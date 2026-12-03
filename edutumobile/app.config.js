@@ -122,11 +122,13 @@ export default {
       // to initialize and crashes the app on launch.
       package: "com.edutu.com",
       versionCode: 1,
+      // Keep every text field above the IME on Android. This also preserves
+      // adjustResize when the committed native project is regenerated.
+      softwareKeyboardLayoutMode: "resize",
       permissions: [
         "android.permission.RECORD_AUDIO",
         "android.permission.BLUETOOTH_CONNECT",
         "android.permission.FOREGROUND_SERVICE",
-        "android.permission.FOREGROUND_SERVICE_MICROPHONE",
         "android.permission.MANAGE_OWN_CALLS",
         "android.permission.POST_NOTIFICATIONS"
       ],
@@ -155,11 +157,37 @@ export default {
       bundler: "metro"
     },
     updates: {
-      url: "https://u.expo.dev/97c7d577-7e08-4f3c-a199-d1ca149ebee9"
+      url: "https://u.expo.dev/97c7d577-7e08-4f3c-a199-d1ca149ebee9",
+      // The in-app updater checks after first paint. Do not make every cold
+      // launch compete with an OTA request before the user sees the app.
+      checkAutomatically: "ON_ERROR_RECOVERY",
+      fallbackToCacheTimeout: 0
     },
     plugins: [
       "./plugins/with-notification-color",
       "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          backgroundColor: "#08090D",
+          image: "./assets/logo1.png",
+          imageWidth: 128,
+          resizeMode: "contain",
+          dark: {
+            backgroundColor: "#08090D",
+            image: "./assets/logo1.png"
+          }
+        }
+      ],
+      [
+        "expo-navigation-bar",
+        {
+          // Android's contrast scrim was the white strip visible under the
+          // dark app. The JS theme controls button contrast at runtime.
+          enforceContrast: false,
+          style: "light"
+        }
+      ],
       "expo-audio",
       "expo-localization",
       "expo-web-browser",
@@ -192,6 +220,7 @@ export default {
       [
         "expo-widgets",
         {
+          enablePushNotifications: true,
           widgets: [
             { name: "NextStepWidget", displayName: "Today’s Next Step", description: "A real preparation task from your My Plan, ready to continue.", contentMarginsDisabled: true, supportedFamilies: ["systemSmall", "systemMedium", "systemLarge"] },
             {

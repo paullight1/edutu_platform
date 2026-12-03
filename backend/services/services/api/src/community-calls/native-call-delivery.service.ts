@@ -1,5 +1,6 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { toDatabaseUserId } from "../common/user-id";
+import { isMobileCommunityPushEnabled } from "../common/community-push";
 import { NotificationsService } from "../notifications/notifications.service";
 import {
   PUSH_TOKEN_STORE,
@@ -47,6 +48,13 @@ export class NativeCallDeliveryService {
     const uniqueUserIds = Array.from(new Set(userIds));
     if (!uniqueUserIds.length)
       return { outcomes: [], retryableUserIds: [], telemetry: {} };
+    if (!isMobileCommunityPushEnabled()) {
+      return {
+        outcomes: [],
+        retryableUserIds: [],
+        telemetry: { muted: uniqueUserIds.length },
+      };
+    }
     const rawByDatabaseId = new Map(
       uniqueUserIds.map((userId) => [toDatabaseUserId(userId), userId]),
     );

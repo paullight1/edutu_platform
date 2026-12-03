@@ -15,6 +15,12 @@ export type OpportunityCanonicalCategory =
 
 export type DeadlineConfidence = 'explicit' | 'inferred' | 'rolling' | 'unknown';
 
+/** Eligibility verdict attached by the recommendation service. */
+export type OpportunityEligibilityStatus = 'matched' | 'unknown' | 'ineligible';
+
+/** Versioned contract for recommendation rows checked against the profile. */
+export const PROFILE_CHECKED_ELIGIBILITY_POLICY = 'profile_checked_v1' as const;
+
 export interface OpportunityTrust {
   verificationStatus: string;
   lastVerifiedAt: string | null;
@@ -108,6 +114,9 @@ export interface Opportunity {
     currency: string | null;
   } | null;
   eligibility?: Record<string, unknown>;
+  /** Present on recommendation rows after the server eligibility gate runs. */
+  eligibilityStatus?: OpportunityEligibilityStatus;
+  eligibilityPolicy?: string;
   openDate?: string | null;
   createdAt?: string;
   createdBy?: string;

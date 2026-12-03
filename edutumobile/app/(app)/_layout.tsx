@@ -1,6 +1,8 @@
+import { useAnimatedValue } from '../../hooks/useAnimatedValue';
 import React, { useState, useRef, useEffect, useMemo } from "react";
-import { View, Text, TouchableOpacity, Pressable, StyleSheet, Platform, Animated, useAnimatedValue, Dimensions, useWindowDimensions, Image, PanResponder } from "react-native";
+import { View, Text, TouchableOpacity, Pressable, StyleSheet, Platform, Animated, Dimensions, useWindowDimensions, Image, PanResponder } from "react-native";
 import { Stack, Redirect, useRouter, usePathname, useGlobalSearchParams } from "expo-router";
+import { normalizeDiscoveryCategoryId } from "../../lib/discoveryCategories";
 import { useAuth, useUser } from "@clerk/clerk-expo";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -16,6 +18,8 @@ import {
     ClipboardList,
 } from "lucide-react-native";
 import { NativeGlassSurface } from "../../components/ui/NativeGlassSurface";
+import { AnimatedPressable } from "../../components/ui/AnimatedPressable";
+import { controlMotion } from "../../lib/visualTokens";
 import { BottomScrimView } from "../../components/ui/BottomScrim";
 import ReAnimated, {
     type SharedValue,
@@ -39,7 +43,7 @@ import {
     isTerminalRedeemStatus,
     PENDING_REFERRAL_KEY,
 } from "@edutu/core/src/services/referrals";
-import { FeatureMenu, FEATURE_MENU_ANIM_MS, FEATURE_MENU_WIDTH } from "../../components/ui/FeatureMenu";
+import { FeatureMenu, FEATURE_MENU_WIDTH } from "../../components/ui/FeatureMenu";
 import { FirstRunSetup } from "../../components/ui/FirstRunSetup";
 import { WelcomeModal } from "../../components/ui/WelcomeModal";
 import { ModuleLockOverlay } from "../../components/mobile-control/ModuleLockOverlay";
@@ -48,12 +52,13 @@ import { openVoiceMode } from "../../lib/voiceModeStore";
 import { useNavStyleSettings, isBarStyle, type NavBarStyle } from "../../lib/navStyleStore";
 import { setStatusBarStyle } from "expo-status-bar";
 import * as Notifications from "expo-notifications";
-import { registerForPushNotificationsAsync } from "../../lib/notifications";
+import { usePushRegistration } from "../../hooks/usePushRegistration";
 import { reportNotificationOpened } from "../../lib/notificationTelemetry";
+import { autoApplyNotificationRoute } from "../../lib/autoApplyNotification";
 import { ACTION_ASK, ACTION_SAVE } from "../../lib/notificationCategories";
 import { saveOpportunity } from "@edutu/core/src/services/bookmarks";
 import { fetchOpportunityDeadlines } from "@edutu/core/src/services/deadlines";
-import { fetchSupabaseProfile, getCachedProfileName, isPlaceholderProfileName } from "@edutu/core/src/services/profile";
+import { fetchProfile, fetchSupabaseProfile, getCachedProfileName, isPlaceholderProfileName } from "@edutu/core/src/services/profile";
 import { toSafeUUID } from "@edutu/core/src/utils/auth";
 import { syncDeviceTimezone } from "../../lib/timezoneSync";
 import { supabase } from "../../lib/supabase";
@@ -63,21 +68,18 @@ import { useTranslation } from "react-i18next";
 import { useGuestMode, isGuestAllowedPath } from "../../lib/guestModeStore";
 import { useAuthWall } from "../../components/context/AuthWallContext";
 import { getCommunityCallRouteFromNotification } from "../../features/community-calls/notifications";
+import { useApplicationConfirmation } from "../../hooks/useApplicationHandoff";
+import { isMobileCommunityNotification, isMobileCommunityRoute, MOBILE_COMMUNITY_ENABLED } from "@edutu/core/src/utils/communityVisibility";
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
-const HEADER_GREETING_ROTATION_MS = 15 * 60 * 1000;
-
-function stableGreetingOffset(value: string) {
-    let hash = 0;
-    for (let index = 0; index < value.length; index += 1) {
-        hash = ((hash << 5) - hash + value.charCodeAt(index)) | 0;
-    }
-    return Math.abs(hash);
-}
-
 // Content height of the full-width bar styles, above the safe-area padding.
-const NAV_BAR_HEIGHT = 58;
+const NAV_BAR_HEIGHT = 50;
+const NAV_ACTION_SIZE = 46;
+
+function getNavBarHeight(fontScale: number): number {
+    return Math.max(NAV_BAR_HEIGHT, 26 + Math.ceil((fontScale > 1.3 ? 24 : 14) * fontScale));
+}
 
 // Safe-area padding under the full-width bar. Android's gesture inset can be
 // 0, so keep a floor there; iOS's home-indicator inset is already generous.
@@ -87,12 +89,13 @@ function getBarBottomPad(bottomInset: number): number {
 
 // Where the create speed-dial should start fanning out, i.e. just above
 // whatever the current style uses as the Plus button.
-function getCreateDialBottom(style: NavBarStyle, bottomInset: number): number {
-    if (style === "glass") return Math.max(bottomInset, 10) + 76;
-    const barTop = getBarBottomPad(bottomInset) + NAV_BAR_HEIGHT;
+function getCreateDialBottom(style: NavBarStyle, bottomInset: number, fontScale: number): number {
+    const barHeight = getNavBarHeight(fontScale);
+    if (style === "glass") return Math.max(bottomInset, 10) + barHeight + 10;
+    const barTop = getBarBottomPad(bottomInset) + barHeight;
     switch (style) {
         case "fab":
-            return barTop + 14 + 60 + 10;   // clears the floating button
+            return barTop + 14 + NAV_ACTION_SIZE + 10;   // clears the floating button
         case "center":
             return barTop + 46;             // clears the raised button
         default:
@@ -137,12 +140,11 @@ function TabItem({
     compact?: SharedValue<number>;
 }) {
     const { fontScale } = useWindowDimensions();
-    const labelStyle = { marginTop: 4 };
 
     return (
-        <TouchableOpacity
+        <AnimatedPressable
             onPress={onPress}
-            activeOpacity={0.6}
+            focusColor={color}
             style={[styles.tabItem, { borderRadius: 999, backgroundColor: isActive ? `${color}18` : 'transparent' }]}
             accessibilityRole="tab"
             accessibilityState={{ selected: isActive }}
@@ -150,19 +152,19 @@ function TabItem({
         >
             <View style={styles.tabContent}>
                 <View style={styles.tabIconWrap}>
-                    <Icon size={24} color={color} strokeWidth={isActive ? 2.4 : 1.9} />
+                    <Icon size={20} color={color} strokeWidth={isActive ? 2.4 : 1.9} />
                     <Badge count={badge} isDark={isDark} />
                 </View>
-                <ReAnimated.View style={labelStyle}>
-                    <Text
-                        style={[styles.tabLabel, { color, fontWeight: isActive ? "700" : "600" }]}
-                        numberOfLines={fontScale > 1.3 ? 2 : 1}
-                    >
-                        {label}
-                    </Text>
-                </ReAnimated.View>
+                <Text
+                    style={[styles.tabLabel, { color, fontWeight: isActive ? "500" : "400" }]}
+                    numberOfLines={fontScale > 1.3 ? 2 : 1}
+                    adjustsFontSizeToFit={fontScale <= 1.3}
+                    minimumFontScale={0.8}
+                >
+                    {label}
+                </Text>
             </View>
-        </TouchableOpacity>
+        </AnimatedPressable>
     );
 }
 
@@ -175,42 +177,22 @@ function AppHeader({ isDark, colors, unreadNotifications, guestMode, onGuestBloc
     const { t } = useTranslation('home');
     const { user } = useUser();
     const { getToken } = useAuth();
+    const headerTokenRef = useRef(getToken);
+    useEffect(() => { headerTokenRef.current = getToken; }, [getToken]);
     const { isPro, isLoading: proLoading } = useProStatus(supabase, user?.id || null);
     const [deadlineSummary, setDeadlineSummary] = useState({ userId: '', count: 0 });
     const [profileIdentity, setProfileIdentity] = useState<{ userId: string; fullName: string | null } | null>(null);
-    const [greetingPeriod, setGreetingPeriod] = useState(() => Math.floor(Date.now() / HEADER_GREETING_ROTATION_MS));
+    const metadataName = typeof user?.unsafeMetadata?.fullName === 'string' ? user.unsafeMetadata.fullName.trim() : '';
+    const clerkName = user?.firstName?.trim() || user?.fullName?.trim() || '';
+    const cachedName = user?.id ? getCachedProfileName(user.id) : null;
+    const persistedName = profileIdentity?.userId === user?.id ? profileIdentity?.fullName : null;
+    const displayName = [persistedName, cachedName, metadataName, clerkName]
+        .find((value) => value && !isPlaceholderProfileName(value));
+    const firstName = displayName?.trim().split(/\s+/)[0] ?? '';
+    const greeting = firstName
+        ? t('header.personalGreeting', { name: firstName, defaultValue: 'Hello, {{name}}' })
+        : t('tabs.home');
 
-    const profileReady = Boolean(user?.id && profileIdentity?.userId === user.id);
-    const metadataName = typeof user?.unsafeMetadata?.fullName === 'string'
-        ? user.unsafeMetadata.fullName.trim()
-        : '';
-    const clerkName = user?.firstName?.trim() || user?.fullName?.trim().split(/\s+/)[0] || '';
-    const cachedName = user?.id ? getCachedProfileName(user.id) || '' : '';
-    const persistedName = profileReady
-        ? profileIdentity?.fullName?.trim() || ''
-        : cachedName || metadataName;
-    const firstName = persistedName || (!isPlaceholderProfileName(clerkName) ? clerkName : '') || t('header.friend', { defaultValue: 'there' });
-    const hour = new Date().getHours();
-    const timeGreeting = hour < 12
-        ? t('header.goodMorning', { defaultValue: 'Good morning' })
-        : hour < 18
-            ? t('header.goodAfternoon', { defaultValue: 'Good afternoon' })
-            : t('header.goodEvening', { defaultValue: 'Good evening' });
-    const greetingOptions = [
-        { lead: timeGreeting, separator: ', ' },
-        { lead: t('header.hello', { defaultValue: 'Hello' }), separator: ', ' },
-        { lead: t('header.hi', { defaultValue: 'Hi' }), separator: ', ' },
-        { lead: t('header.hey', { defaultValue: 'Hey' }), separator: ', ' },
-        { lead: t('header.xup', { defaultValue: 'Xup' }), separator: ', ' },
-        { lead: t('header.dear', { defaultValue: 'Dear' }), separator: ' ' },
-        { lead: t('header.yo', { defaultValue: 'Yo' }), separator: ', ' },
-        { lead: t('header.whatsGood', { defaultValue: "What's good" }), separator: ', ' },
-        { lead: t('header.welcomeBack', { defaultValue: 'Welcome back' }), separator: ', ' },
-        { lead: t('header.goodToSeeYou', { defaultValue: 'Good to see you' }), separator: ', ' },
-    ];
-    const greetingIndex = (stableGreetingOffset(user?.id || firstName) + greetingPeriod) % greetingOptions.length;
-    const selectedGreeting = greetingOptions[greetingIndex];
-    const greeting = `${selectedGreeting.lead}${selectedGreeting.separator}${firstName}`;
     const weeklyDeadlines = user?.id === deadlineSummary.userId
         ? deadlineSummary.count
         : 0;
@@ -221,7 +203,8 @@ function AppHeader({ isDark, colors, unreadNotifications, guestMode, onGuestBloc
 
         if (!currentUserId) return;
 
-        void fetchSupabaseProfile(supabase, [currentUserId, toSafeUUID(currentUserId)])
+        void fetchProfile(headerTokenRef.current)
+            .then((profile) => profile ?? fetchSupabaseProfile(supabase, [currentUserId, toSafeUUID(currentUserId)]))
             .then((profile) => {
                 if (cancelled) return;
                 setProfileIdentity({
@@ -239,17 +222,9 @@ function AppHeader({ isDark, colors, unreadNotifications, guestMode, onGuestBloc
     }, [user?.id]);
 
     useEffect(() => {
-        const updateGreetingPeriod = () => {
-            setGreetingPeriod(Math.floor(Date.now() / HEADER_GREETING_ROTATION_MS));
-        };
-        const interval = setInterval(updateGreetingPeriod, 60 * 1000);
-        return () => clearInterval(interval);
-    }, []);
-
-    useEffect(() => {
         let cancelled = false;
         if (!user?.id || guestMode) return;
-        void fetchOpportunityDeadlines(supabase, user.id, getToken)
+        void fetchOpportunityDeadlines(supabase, user.id, headerTokenRef.current)
             .then((rows) => {
                 if (cancelled) return;
                 const unique = new Set(
@@ -267,7 +242,7 @@ function AppHeader({ isDark, colors, unreadNotifications, guestMode, onGuestBloc
         return () => {
             cancelled = true;
         };
-    }, [getToken, guestMode, user?.id]);
+    }, [guestMode, user?.id]);
 
     // For guests every header destination (menu, notifications, upgrade) lives
     // behind the wall — raise it instead of navigating.
@@ -285,20 +260,19 @@ function AppHeader({ isDark, colors, unreadNotifications, guestMode, onGuestBloc
             {
                 backgroundColor: colors.background,
                 paddingTop: insets.top,
-                elevation: 10,
             }
         ]}>
             <View style={styles.headerInner}>
                 <View style={styles.brandContainer}>
-                    <TouchableOpacity
+                    <AnimatedPressable
                         onPress={guardGuest(onOpenMenu)}
-                        activeOpacity={0.7}
+                        focusColor={accentColor}
                         accessibilityRole="button"
                         accessibilityLabel={t('header.menu', { defaultValue: 'Open menu' })}
-                        style={[styles.menuBtn, { backgroundColor: isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.03)" }]}
+                        style={styles.menuBtn}
                     >
                         <Menu size={20} color={accentColor} strokeWidth={2} />
-                    </TouchableOpacity>
+                    </AnimatedPressable>
                     <View style={[styles.headerAvatarRing, { borderColor: `${accentColor}80` }]}>
                         {user?.imageUrl ? (
                             <Image source={{ uri: user.imageUrl }} style={styles.headerAvatar} />
@@ -344,6 +318,9 @@ function AppHeader({ isDark, colors, unreadNotifications, guestMode, onGuestBloc
                 </View>
 
                 <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel={t('header.notifications', { defaultValue: 'Notifications' })}
+                    accessibilityValue={unreadNotifications ? { text: String(unreadNotifications) } : undefined}
                     onPress={guardGuest(() => router.push('/notifications'))}
                     activeOpacity={0.7}
                     style={[styles.bellBtn, { backgroundColor: isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.03)" }]}
@@ -437,7 +414,7 @@ function MorphingNavCircle({
     glassBackground,
     onPress,
     dialOpen = false,
-    size = 66,
+    size = 58,
     filled = false,
     reducedMotion = false,
 }: {
@@ -471,18 +448,17 @@ function MorphingNavCircle({
     // Plus → X rotation while the create speed-dial (owned by the layout) is open.
     const dial = useAnimatedValue(0);
     useEffect(() => {
-        Animated.spring(dial, { toValue: dialOpen ? 1 : 0, friction: 7, tension: 120, useNativeDriver: true }).start();
-    }, [dialOpen, dial]);
+        Animated.timing(dial, { toValue: dialOpen ? 1 : 0, duration: reducedMotion ? 0 : dialOpen ? controlMotion.menuEnter : controlMotion.menuExit, useNativeDriver: true }).start();
+    }, [dialOpen, dial, reducedMotion]);
 
     useEffect(() => {
         if (action.kind === shown.kind) return;
         // Small lead-in so the pill's tabs are mid-absorption before the icon
         // swaps — the new glyph lands right as the bar finishes compressing.
         Animated.sequence([
-            Animated.delay(90),
             Animated.timing(morph, {
                 toValue: 0,
-                duration: 120,
+                duration: reducedMotion ? 0 : 90,
                 useNativeDriver: true,
             }),
         ]).start(({ finished }) => {
@@ -491,31 +467,20 @@ function MorphingNavCircle({
             slide.setValue(-14);
             haptics.light();
             Animated.parallel([
-                Animated.spring(morph, { toValue: 1, friction: 6, tension: 140, useNativeDriver: true }),
-                Animated.spring(slide, { toValue: 0, friction: 7, tension: 90, useNativeDriver: true }),
+                Animated.timing(morph, { toValue: 1, duration: reducedMotion ? 0 : 140, useNativeDriver: true }),
+                Animated.timing(slide, { toValue: 0, duration: reducedMotion ? 0 : 140, useNativeDriver: true }),
             ]).start();
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [action.kind, shown.kind]);
 
     useEffect(() => {
-        if (hidden) {
-            // Tuck away quickly and quietly while the user scrolls…
-            Animated.timing(reveal, {
-                toValue: 0,
-                duration: 180,
-                useNativeDriver: true,
-            }).start();
-        } else {
-            // …and bounce back with a touch of life when they return.
-            Animated.spring(reveal, {
-                toValue: 1,
-                friction: 7,
-                tension: 120,
-                useNativeDriver: true,
-            }).start();
-        }
-    }, [hidden, reveal]);
+        Animated.timing(reveal, {
+            toValue: hidden ? 0 : 1,
+            duration: reducedMotion ? 0 : hidden ? controlMotion.menuExit : controlMotion.menuEnter,
+            useNativeDriver: true,
+        }).start();
+    }, [hidden, reveal, reducedMotion]);
 
     // Render the live action while kinds match so target/theme updates apply
     // without re-triggering the morph.
@@ -552,7 +517,7 @@ function MorphingNavCircle({
                 withTiming(1.07, { duration: 190, easing: Easing.out(Easing.cubic) }),
             );
         } else {
-            press.value = withTiming(0.96, { duration: 90, easing: Easing.out(Easing.quad) });
+            press.value = withTiming(controlMotion.pressScale, { duration: controlMotion.press });
         }
     };
     const handlePressOut = () => {
@@ -562,7 +527,7 @@ function MorphingNavCircle({
         }
         if (reducedMotion) return;
         // eslint-disable-next-line react-hooks/immutability -- Reanimated SharedValue write; the library's documented imperative API
-        press.value = withTiming(1, { duration: 150, easing: Easing.out(Easing.cubic) });
+        press.value = withTiming(1, { duration: isAI ? 150 : controlMotion.press });
     };
     const handleTriggerVoice = () => {
         triggeredRef.current = true;
@@ -682,7 +647,7 @@ function BarActionItem({
                 withTiming(1.07, { duration: 190, easing: Easing.out(Easing.cubic) }),
             );
         } else {
-            press.value = withTiming(0.96, { duration: 90, easing: Easing.out(Easing.quad) });
+            press.value = withTiming(controlMotion.pressScale, { duration: controlMotion.press });
         }
     };
     const handlePressOut = () => {
@@ -692,7 +657,7 @@ function BarActionItem({
         }
         if (reducedMotion) return;
         // eslint-disable-next-line react-hooks/immutability -- Reanimated SharedValue write; the library's documented imperative API
-        press.value = withTiming(1, { duration: 150, easing: Easing.out(Easing.cubic) });
+        press.value = withTiming(1, { duration: isAI ? 150 : controlMotion.press });
     };
     const handleTriggerVoice = () => {
         triggeredRef.current = true;
@@ -725,9 +690,9 @@ function BarActionItem({
                 accessibilityHint={isAI ? t('tabs.holdForVoice') : undefined}
             >
                 <View style={styles.tabIconWrap}>
-                    {navActionIcon(action.kind, accent, 24)}
+                    {navActionIcon(action.kind, accent, 20)}
                 </View>
-                <Text style={[styles.tabLabel, { color: accent, fontWeight: "700" }]} numberOfLines={1}>
+                <Text style={[styles.tabLabel, { color: accent, fontWeight: "500" }]} numberOfLines={1}>
                     {label}
                 </Text>
             </TouchableOpacity>
@@ -777,13 +742,13 @@ function CreateSpeedDial({
                 dial.setValue(1);
                 return;
             }
-            Animated.spring(dial, { toValue: 1, friction: 7, tension: 120, useNativeDriver: true }).start();
+            Animated.timing(dial, { toValue: 1, duration: controlMotion.menuEnter, useNativeDriver: true }).start();
         } else {
             if (reducedMotion) {
                 dial.setValue(0);
                 return;
             }
-            Animated.timing(dial, { toValue: 0, duration: 150, useNativeDriver: true }).start(({ finished }) => {
+            Animated.timing(dial, { toValue: 0, duration: controlMotion.menuExit, useNativeDriver: true }).start(({ finished }) => {
                 if (finished) setRendered(false);
             });
         }
@@ -853,9 +818,7 @@ function CreateSpeedDial({
                                 accessibilityLabel={option.label}
                                 accessibilityHint={option.hint}
                             >
-                                <View style={styles.dialOptionIcon}>
-                                    <option.Icon size={22} color="#FFFFFF" strokeWidth={2.4} />
-                                </View>
+                                <option.Icon size={22} color="#FFFFFF" strokeWidth={2.4} />
                                 <View style={styles.dialOptionCopy}>
                                     <Text style={styles.dialOptionText} numberOfLines={1}>{option.label}</Text>
                                     <Text style={styles.dialOptionHint} numberOfLines={2}>{option.hint}</Text>
@@ -908,17 +871,15 @@ export function BottomNav({
     const insets = useSafeAreaInsets();
     const { style: navBarStyle } = useNavStyleSettings();
     const isBar = isBarStyle(navBarStyle);
-    const { width, fontScale } = useWindowDimensions();
-    const NAV_PILL_WIDTH = Math.max(0, width - 28 - 66 - 10);
+    const { fontScale } = useWindowDimensions();
     const accent = colors.accent;
     const inactive = colors.textSecondary || colors.foreground || (isDark ? '#FFFFFF' : '#111111');
     const borderCol = colors.border;
     const glassBackground = (rounded: number) => <NativeGlassSurface radius={rounded} isDark={isDark}
         surface={colors.card} border={colors.border} highContrast={highContrast} />;
     const isCollapsed = false;
-    const pillHeight = Math.max(66, 42 + (fontScale > 1.3 ? 28 : 18) * fontScale);
-    const pillStyle = { width: NAV_PILL_WIDTH, minHeight: pillHeight, borderRadius: 32 };
-    const pillContentStyle = { width: NAV_PILL_WIDTH };
+    const barHeight = getNavBarHeight(fontScale);
+    const pillStyle = { height: barHeight, borderRadius: barHeight / 2 };
     const circleSwellStyle = {};
     const scrimStyle = {};
     const scrimHeight = Math.max(insets.bottom, 10) + 36;
@@ -941,7 +902,7 @@ export function BottomNav({
                 glassBackground={glassBackground}
                 onPress={onCirclePress}
                 dialOpen={createDialOpen}
-                size={navBarStyle === "center" ? 58 : 60}
+                size={NAV_ACTION_SIZE}
                 filled
                 reducedMotion={reducedMotion}
             />
@@ -965,7 +926,7 @@ export function BottomNav({
                 {navBarStyle === "fab" && (
                     <View
                         pointerEvents="box-none"
-                        style={[styles.barFabWrap, { bottom: barPad + NAV_BAR_HEIGHT + 14 }]}
+                        style={[styles.barFabWrap, { bottom: barPad + barHeight + 14 }]}
                     >
                         {circle}
                     </View>
@@ -986,12 +947,12 @@ export function BottomNav({
                             {circle}
                         </View>
                     )}
-                    <View style={styles.solidBarRow}>
+                    <View style={[styles.solidBarRow, { height: barHeight }]}>
                         {navBarStyle === "center" ? (
                             <>
                                 {tabItems.slice(0, 2)}
                                 {/* Well the raised button sits in. */}
-                                <View pointerEvents="none" style={styles.barCenterGap} />
+                        <View pointerEvents="none" style={styles.barCenterGap} />
                                 {tabItems.slice(2)}
                             </>
                         ) : (
@@ -1030,7 +991,11 @@ export function BottomNav({
             </ReAnimated.View>
             <View
                 testID="nav-pill-surface"
-                style={[styles.navRow, { bottom: Math.max(insets.bottom, 10) }]}
+                style={[styles.navRow, {
+                    bottom: Math.max(insets.bottom, 10),
+                    left: Math.max(insets.left, 18),
+                    right: Math.max(insets.right, 18),
+                }]}
                 pointerEvents="box-none"
             >
             {/* Main floating glass pill with the tabs; compresses into the circle */}
@@ -1040,7 +1005,7 @@ export function BottomNav({
             >
                 {glassBackground(32)}
                 <ReAnimated.View
-                    style={[styles.navPillRow, { width: NAV_PILL_WIDTH }, pillContentStyle]}
+                    style={styles.navPillRow}
                 >
                     {tabs.map((tab) => {
                         const isActive = activeRoute === tab.key;
@@ -1073,6 +1038,7 @@ export function BottomNav({
                     glassBackground={glassBackground}
                     onPress={onCirclePress}
                     dialOpen={createDialOpen}
+                    size={NAV_ACTION_SIZE}
                     reducedMotion={reducedMotion}
                 />
             </ReAnimated.View>
@@ -1086,12 +1052,13 @@ export function BottomNav({
 // per mount (ref-guarded) when the user is signed in.
 function DailyLoginRewards() {
     const router = useRouter();
-    const { isSignedIn, userId } = useAuth();
+    const { isSignedIn, userId, getToken } = useAuth();
     const { show } = useToast();
     const { t } = useTranslation('home');
     const claimedForUserRef = React.useRef<string | null>(null);
 
     const { claimDaily } = useCreditRewards(supabase, userId ?? null, {
+        getAuthToken: getToken,
         onEarned: (amount, label) => {
             show({
                 emoji: "🔥",
@@ -1166,21 +1133,32 @@ export default function AppLayout() {
     const { t } = useTranslation('home');
     const { isSignedIn, isLoaded, getToken, userId } = useAuth();
     const { user } = useUser();
+    useApplicationConfirmation(isSignedIn && user?.unsafeMetadata?.onboardingComplete ? userId : null, getToken);
     const { isDark, colors, reducedMotion, highContrast } = useTheme();
     const router = useRouter();
     const insets = useSafeAreaInsets();
+    const { fontScale } = useWindowDimensions();
     const pathname = usePathname();
-    const params = useGlobalSearchParams<{ category?: string; planNav?: string }>();
-    const isPlanNav = pathname === '/my-plan' || pathname.startsWith('/my-plan/stage/') ||
-        (params.planNav === '1' && ['/applied', '/deadlines', '/roadmaps', '/goals'].includes(pathname));
+    const params = useGlobalSearchParams<{ category?: string; view?: string; q?: string }>();
+    const path = pathname.toLowerCase().replace(/\/+$/, '') || '/';
+    const exploreSubpage = path === '/opportunities' && (
+        Boolean(normalizeDiscoveryCategoryId(typeof params.category === 'string' ? params.category : null)) ||
+        params.view === 'foryou' ||
+        (typeof params.q === 'string' && Boolean(params.q.trim()))
+    );
+    const activeRoute = path === '/' ? 'home'
+        : path === '/opportunities' && !exploreSubpage ? 'opportunities'
+        : path === '/my-plan' ? 'my-plan'
+        : path === '/profile' ? 'menu'
+        : null;
     const { unreadCount } = useNotifications(supabase, user?.id ?? null, getToken);
-    const registeredPushUserRef = React.useRef<string | null>(null);
+    usePushRegistration(isSignedIn ? userId : null, getToken);
     const [featureMenuOpen, setFeatureMenuOpen] = useState(false);
-    const [featureMenuPath, setFeatureMenuPath] = useState(pathname);
+    const [featureMenuRoute, setFeatureMenuRoute] = useState(activeRoute);
     const featureMenuProgress = useAnimatedValue(0);
     const featureMenuSwipe = useMemo(() => PanResponder.create({
         onMoveShouldSetPanResponder: (_event, gesture) => (
-            (featureMenuOpen || gesture.x0 >= SCREEN_WIDTH - 72)
+            (featureMenuOpen || (activeRoute === 'home' && gesture.x0 >= SCREEN_WIDTH - 72))
             && gesture.dx < -14
             && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.25
         ),
@@ -1195,17 +1173,17 @@ export default function AppLayout() {
                 setFeatureMenuOpen(featureMenuStateAfterLeftSwipe(featureMenuOpen));
             }
         },
-    }), [featureMenuOpen]);
+    }), [featureMenuOpen, activeRoute]);
 
-    if (featureMenuPath !== pathname) {
-        setFeatureMenuPath(pathname);
+    if (featureMenuRoute !== activeRoute) {
+        setFeatureMenuRoute(activeRoute);
         setFeatureMenuOpen(false);
     }
 
     useEffect(() => {
         Animated.timing(featureMenuProgress, {
             toValue: featureMenuOpen ? 1 : 0,
-            duration: reducedMotion ? 0 : FEATURE_MENU_ANIM_MS,
+            duration: reducedMotion ? 0 : featureMenuOpen ? controlMotion.menuEnter : controlMotion.menuExit,
             easing: featureMenuOpen
                 ? Easing.out(Easing.cubic)
                 : Easing.inOut(Easing.cubic),
@@ -1242,58 +1220,47 @@ export default function AppLayout() {
     }, [isDark, pathname]);
 
     useEffect(() => {
-        if (!isSignedIn || !userId) {
-            registeredPushUserRef.current = null;
-            return;
-        }
-        if (registeredPushUserRef.current === userId) {
-            return;
-        }
-
-        registeredPushUserRef.current = userId;
-        void (async () => {
-            // Launch registration is SILENT: `promptIfNeeded: false` means a
-            // user who hasn't granted permission is left alone here. The ask
-            // now happens in context (saving an opportunity with a deadline),
-            // where there is an actual reason to say yes. Users who already
-            // granted still get their token refreshed and re-synced on launch.
-            //
-            // Pass the token *getter*, not a pre-fetched token: registration does
-            // slow work (Expo push-token fetch) and Clerk session tokens expire
-            // in ~60s, so the token must be minted fresh right before the sync
-            // POST — otherwise it 401s as expired.
-            try {
-                await registerForPushNotificationsAsync(userId, getToken, { promptIfNeeded: false });
-            } catch {
-                // getExpoPushTokenAsync throws on simulators and when FCM/APNs
-                // is misconfigured. Swallow it here so it cannot take the
-                // timezone sync below down with it.
-            }
-            // Sync the device timezone so proactive alerts honor quiet hours in
-            // the user's local time. Idempotent: a no-op after the first launch.
-            await syncDeviceTimezone(getToken);
-        })();
+        if (isSignedIn && userId) void syncDeviceTimezone(getToken);
     }, [getToken, isSignedIn, userId]);
 
     // Route the user when they tap a notification (foreground, background,
     // or cold start via the last-response check).
     useEffect(() => {
-        if (!isSignedIn) return;
+        if (!isSignedIn || !userId || !guestHydrated || !user?.unsafeMetadata?.onboardingComplete) return;
 
         const handledIds = new Set<string>();
         const handleResponse = (response: Notifications.NotificationResponse | null) => {
             if (!response) return;
             const id = response.notification.request.identifier;
-            if (handledIds.has(id)) return;
-            handledIds.add(id);
-
             const data = response.notification.request.content.data as Record<string, unknown> | undefined;
+            // The ongoing Android card keeps the same identifier after a tap.
+            if (data?.source !== "auto-apply-progress") {
+                if (handledIds.has(id)) return;
+                handledIds.add(id);
+            }
+            try {
+                const latest = Notifications.getLastNotificationResponse();
+                if (latest?.notification.request.identifier === id &&
+                    latest.actionIdentifier === response.actionIdentifier &&
+                    latest.notification.date === response.notification.date) {
+                    Notifications.clearLastNotificationResponse();
+                }
+            } catch {
+                // The live listener can still route taps without native response storage.
+            }
+            if (!MOBILE_COMMUNITY_ENABLED && isMobileCommunityNotification(data)) return;
 
             // Attribute the tap before any routing branch returns — every path
             // below this point exits, so anything placed later would only ever
             // record the fall-through case.
             reportNotificationOpened(data?.notificationId);
             if (!data) return;
+
+            const autoApplyRoute = autoApplyNotificationRoute(data);
+            if (autoApplyRoute) {
+                router.navigate(autoApplyRoute as never);
+                return;
+            }
 
             // Action buttons. Android handles these headlessly in
             // notificationActionTask; this path is iOS (and the foreground case
@@ -1324,7 +1291,7 @@ export default function AppLayout() {
 
             const callRoute = getCommunityCallRouteFromNotification(data);
             if (callRoute) {
-                router.replace("/my-plan" as never);
+                router.push(callRoute.path as never);
                 return;
             }
 
@@ -1344,57 +1311,16 @@ export default function AppLayout() {
         };
 
         const subscription = Notifications.addNotificationResponseReceivedListener(handleResponse);
-        void Notifications.getLastNotificationResponseAsync().then(handleResponse);
-
-        return () => subscription.remove();
-    }, [isSignedIn, router, userId, getToken]);
-
-    const getActiveRoute = (): string => {
-        const path = pathname.toLowerCase();
-        const normalizedPath = path.replace(/\/+$/, '') || '/';
-        if (normalizedPath === "/my-plan") return "my-plan";
-
-        if (
-            normalizedPath.startsWith("/my-plan/") ||
-            normalizedPath.includes("chat") ||
-            normalizedPath.includes("onboarding") ||
-            normalizedPath.includes("/cv") ||
-            normalizedPath.includes("paywall") ||
-            normalizedPath.includes("creator-") ||
-            normalizedPath.includes("mentor-") ||
-            normalizedPath.includes("wallet") ||
-            normalizedPath.includes("privacy") ||
-            normalizedPath.includes("help") ||
-            normalizedPath.includes("notifications") ||
-            normalizedPath.includes("roadmap-templates") ||
-            normalizedPath.includes("/profile/") ||
-            normalizedPath.includes("/opportunities/") ||
-            normalizedPath.includes("copilot") ||
-            normalizedPath.includes("saved-searches") ||
-            (normalizedPath.startsWith("/goals/") && normalizedPath !== "/goals/all-roadmaps" && normalizedPath !== "/goals/my-list")
-        ) {
-            return "subpage";
+        try {
+            handleResponse(Notifications.getLastNotificationResponse());
+        } catch {
+            // Native response storage is unavailable on some platforms.
         }
 
-        if (normalizedPath === "/opportunities" || normalizedPath === "/my-opportunities") return "opportunities";
-        if (normalizedPath === "/roadmaps" || normalizedPath === "/goals" || normalizedPath === "/goals/all-roadmaps" || normalizedPath === "/goals/my-list") return "roadmaps";
-        if (normalizedPath === "/deadlines" || normalizedPath === "/applied" || normalizedPath === "/saved") return "subpage";
-        if (normalizedPath === "/profile") return "menu";
+        return () => subscription.remove();
+    }, [isSignedIn, router, userId, getToken, guestHydrated, user?.unsafeMetadata?.onboardingComplete]);
 
-        return "home";
-    };
-
-
-    const activeRoute = getActiveRoute();
-    const isCommunityRoute = pathname.includes("/discussions");
-    const hideSharedHeader = isPlanNav || activeRoute === "my-plan" || isCommunityRoute || activeRoute === "subpage" ||
-        pathname.includes("chat") ||
-        pathname.includes("onboarding") ||
-        pathname.includes("referral") ||
-        pathname.includes("/cv") ||
-        activeRoute === "opportunities" ||
-        activeRoute === "roadmaps" ||
-        activeRoute === "menu";
+    const isCommunityRoute = isMobileCommunityRoute(pathname);
 
     // Global AI retains the same purpose across every workspace section.
     const { style: navBarStyle } = useNavStyleSettings();
@@ -1409,16 +1335,6 @@ export default function AppLayout() {
         setPrevDialPathname(pathname);
         setCreateDialOpen(false);
     }
-
-    const categoryParam = Array.isArray(params.category) ? params.category[0] : params.category;
-    const hasOpportunityCategory = activeRoute === "opportunities" && typeof categoryParam === "string" && categoryParam.length > 0;
-    const topLevelRoutes = ["home", "opportunities", "roadmaps", "menu"];
-    const showBottomNav = (isPlanNav || topLevelRoutes.includes(activeRoute)) &&
-        !isCommunityRoute &&
-        !hasOpportunityCategory &&
-        !pathname.includes("/cv") &&
-        !pathname.includes("referral") &&
-        !pathname.includes("paywall");
 
     if (!isLoaded || !guestHydrated) return null;
 
@@ -1438,7 +1354,7 @@ export default function AppLayout() {
         return <Redirect href="/(app)" />;
     }
 
-    if (isCommunityRoute) return <Redirect href="/my-plan" />;
+    if (!MOBILE_COMMUNITY_ENABLED && isCommunityRoute) return <Redirect href="/my-plan" />;
 
     const tabs = [
         { key: "home", route: "/", label: t('tabs.home'), icon: Home, badge: undefined },
@@ -1461,11 +1377,13 @@ export default function AppLayout() {
             <FeatureMenu
                 visible={featureMenuOpen}
                 onClose={() => setFeatureMenuOpen(false)}
-                isDark={isDark}
                 colors={colors}
+                reducedMotion={reducedMotion}
             />
             <Animated.View
                 testID="app-page-surface"
+                accessibilityElementsHidden={featureMenuOpen}
+                importantForAccessibility={featureMenuOpen ? 'no-hide-descendants' : 'auto'}
                 {...featureMenuSwipe.panHandlers}
                 style={[
                     styles.appPageSurface,
@@ -1475,7 +1393,7 @@ export default function AppLayout() {
                     },
                 ]}
             >
-            {!hideSharedHeader && (
+            {activeRoute === 'home' && (
                 <AppHeader
                     isDark={isDark}
                     colors={colors}
@@ -1490,7 +1408,7 @@ export default function AppLayout() {
                 <Stack
                     screenOptions={{
                         headerShown: false,
-                        animation: "slide_from_right",
+                        animation: reducedMotion ? "none" : "slide_from_right",
                         gestureEnabled: true,
                         gestureDirection: "horizontal",
                         ...(Platform.OS === 'android' && {
@@ -1500,6 +1418,7 @@ export default function AppLayout() {
                 >
                     <Stack.Screen name="index" />
                     <Stack.Screen name="opportunities/index" />
+                    <Stack.Screen name="my-plan/index" options={{ animation: reducedMotion ? 'none' : 'fade', gestureEnabled: false }} />
                     <Stack.Screen name="roadmaps" />
                     <Stack.Screen name="roadmap-templates/index" />
                     <Stack.Screen name="roadmap-templates/[id]" />
@@ -1511,25 +1430,29 @@ export default function AppLayout() {
                     <Stack.Screen name="wallet" />
                     <Stack.Screen name="opportunities/[id]" />
                     <Stack.Screen name="profile/edit" />
+                    <Stack.Screen name="profile/application" />
                     <Stack.Screen name="profile/settings" />
                     <Stack.Screen name="creator-dashboard" />
                     <Stack.Screen name="creator-apply" />
                     <Stack.Screen name="mentor-apply" />
                     <Stack.Screen name="applied" />
                     <Stack.Screen name="deadlines" />
+                    <Stack.Screen name="events/index" />
+                    <Stack.Screen name="events/[slug]" />
                     <Stack.Screen name="saved/index" />
                     <Stack.Screen name="goals" />
                     <Stack.Screen name="paywall" />
                     <Stack.Screen name="copilot/[id]" />
+                    <Stack.Screen name="auto-apply/[id]" />
                     <Stack.Screen name="saved-searches" />
                 </Stack>
             </View>
 
-            {showBottomNav && (
+            {activeRoute && (
                 <>
                     <CreateSpeedDial
                         open={createDialOpen}
-                        bottom={getCreateDialBottom(navBarStyle, insets.bottom)}
+                        bottom={getCreateDialBottom(navBarStyle, insets.bottom, fontScale)}
                         solidColor={colors.accent || "#6366F1"}
                         onClose={() => setCreateDialOpen(false)}
                         reducedMotion={reducedMotion}
@@ -1542,7 +1465,7 @@ export default function AppLayout() {
                         alwaysExpanded
                         highContrast={highContrast}
                         tabs={tabs}
-                        activeRoute={isPlanNav ? 'my-plan' : activeRoute}
+                        activeRoute={activeRoute}
                         onTabPress={(key, route) => {
                             // Home stays open for guests; every other tab is walled.
                             if (isGuestBrowsing && key !== "home") {
@@ -1551,7 +1474,7 @@ export default function AppLayout() {
                             }
                             // A fresh tab starts with the full pill (labels back).
                             setNavCompact(false);
-                            if (key !== (isPlanNav ? 'my-plan' : activeRoute)) router.navigate(route as never);
+                            if (key !== activeRoute) router.navigate(route as never);
                         }}
                         circleAction={circleAction}
                         circleHidden={circleHidden}
@@ -1620,11 +1543,6 @@ const styles = StyleSheet.create({
     appPageSurface: {
         flex: 1,
         zIndex: 1,
-        shadowColor: '#020617',
-        shadowOpacity: 0.28,
-        shadowRadius: 24,
-        shadowOffset: { width: 12, height: 0 },
-        elevation: 18,
     },
     featureMenuPageDismiss: {
         ...StyleSheet.absoluteFillObject,
@@ -1642,14 +1560,14 @@ const styles = StyleSheet.create({
     },
     navRow: {
         position: "absolute",
-        left: 14,
-        right: 14,
+        left: 18,
+        right: 18,
         flexDirection: "row",
         alignItems: "center",
         // Right-anchored so the circle stays pinned in the corner while the
         // pill's width collapses into it.
         justifyContent: "flex-end",
-        gap: 10,
+        gap: 8,
         zIndex: 999,
     },
     // ── Full-width bar styles ('fab' / 'tabs' / 'center') ────────────────────
@@ -1661,12 +1579,6 @@ const styles = StyleSheet.create({
         borderTopWidth: StyleSheet.hairlineWidth,
         zIndex: 999,
         // Lifts the bar off content that scrolls under it, without the glass
-        // pill's heavy floating shadow.
-        shadowColor: "#000",
-        shadowOffset: { width: 0, height: -2 },
-        shadowOpacity: 0.06,
-        shadowRadius: 8,
-        elevation: 8,
     },
     solidBarRow: {
         height: NAV_BAR_HEIGHT,
@@ -1680,19 +1592,20 @@ const styles = StyleSheet.create({
     },
     barCenterWrap: {
         position: "absolute",
-        top: -22,
+        top: -16,
         left: 0,
         right: 0,
         alignItems: "center",
         zIndex: 1000,
     },
     barCenterGap: {
-        width: 76,
+        width: 56,
     },
     navPill: {
+        flex: 1,
+        minWidth: 0,
         // Native material stays mounted at full opacity during navigation.
-        height: 66,
-        borderRadius: 33,
+        borderRadius: 29,
         borderCurve: "continuous",
         overflow: "hidden",
         shadowColor: "#000",
@@ -1705,7 +1618,7 @@ const styles = StyleSheet.create({
         flex: 1,
         flexDirection: "row",
         alignItems: "center",
-        paddingHorizontal: 6,
+        paddingHorizontal: 3,
     },
     // A dim scrim, not an invisible catcher: the dial used to fan out over
     // live content with nothing signalling that the rest of the screen was
@@ -1723,7 +1636,7 @@ const styles = StyleSheet.create({
     dialPrompt: {
         color: "#FFFFFF",
         fontSize: 14,
-        fontWeight: "700",
+        fontWeight: "500",
         alignSelf: "flex-end",
         backgroundColor: "rgba(2,6,23,0.82)",
         overflow: "hidden",
@@ -1744,20 +1657,6 @@ const styles = StyleSheet.create({
         paddingVertical: 12,
         borderRadius: 22,
         borderCurve: "continuous",
-        shadowColor: "#000",
-        shadowOffset: { width: 0, height: 6 },
-        shadowOpacity: 0.2,
-        shadowRadius: 14,
-        elevation: 10,
-    },
-    dialOptionIcon: {
-        width: 40,
-        height: 40,
-        borderRadius: 14,
-        borderCurve: "continuous",
-        backgroundColor: "rgba(255,255,255,0.18)",
-        alignItems: "center",
-        justifyContent: "center",
     },
     dialOptionCopy: {
         flex: 1,
@@ -1765,7 +1664,7 @@ const styles = StyleSheet.create({
     dialOptionText: {
         color: "#FFFFFF",
         fontSize: 16,
-        fontWeight: "700",
+        fontWeight: "500",
     },
     dialOptionHint: {
         color: "rgba(255,255,255,0.82)",
@@ -1774,9 +1673,9 @@ const styles = StyleSheet.create({
         marginTop: 2,
     },
     navCircle: {
-        width: 66,
-        height: 66,
-        borderRadius: 33,
+        width: 58,
+        height: 58,
+        borderRadius: 29,
         borderCurve: "continuous",
         overflow: "hidden",
         alignItems: "center",
@@ -1789,30 +1688,31 @@ const styles = StyleSheet.create({
     },
     tabItem: {
         flex: 1,
+        minWidth: 0,
         alignSelf: "stretch",
         alignItems: "center",
         justifyContent: "center",
     },
     tabContent: {
-        minWidth: 48,
+        alignSelf: "stretch",
+        minWidth: 0,
         alignItems: "center",
         justifyContent: "center",
-        paddingHorizontal: 5,
-        paddingVertical: 5,
+        paddingHorizontal: 2,
+        gap: 1,
     },
     tabIconWrap: {
         position: "relative",
-        // Fixed size so every glyph (AI spark, Plus, Pencil) occupies the
-        // same footprint in the row, which is only 56px tall and shares it
-        // with a label: 34 + 4 (gap) + 14 (label) = 52px.
-        width: 34,
-        height: 34,
+        // Reserve the same footprint for action and destination icons.
+        width: 24,
+        height: 24,
         alignItems: "center",
         justifyContent: "center",
     },
     tabLabel: {
-        fontSize: 11,
-        lineHeight: 14,
+        maxWidth: '100%',
+        fontSize: 10.5,
+        lineHeight: 13,
         letterSpacing: 0.1,
         includeFontPadding: false,
         textAlign: "center",
@@ -1833,7 +1733,7 @@ const styles = StyleSheet.create({
     badgeText: {
         color: "#FFFFFF",
         fontSize: 8,
-        fontWeight: "800",
+        fontWeight: "500",
         lineHeight: 10,
     },
 
@@ -1875,7 +1775,7 @@ const styles = StyleSheet.create({
     homeGreetingTitle: {
         fontSize: 15.5,
         lineHeight: 20,
-        fontWeight: '800',
+        fontWeight: '500',
         letterSpacing: -0.15,
         flexShrink: 1,
     },
@@ -1893,7 +1793,7 @@ const styles = StyleSheet.create({
     homeGreetingText: {
         fontSize: 11,
         lineHeight: 15,
-        fontWeight: '600',
+        fontWeight: '500',
         flexShrink: 1,
     },
     headerAvatarRing: {
@@ -1915,12 +1815,11 @@ const styles = StyleSheet.create({
     headerAvatarFallback: {
         color: '#FFFFFF',
         fontSize: 18,
-        fontWeight: '800',
+        fontWeight: '500',
     },
     menuBtn: {
-        width: 36,
-        height: 36,
-        borderRadius: 18,
+        width: 44,
+        height: 44,
         alignItems: 'center',
         justifyContent: 'center',
     },

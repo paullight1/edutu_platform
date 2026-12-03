@@ -33,6 +33,7 @@ async function sendQuestion() {
   await waitFor(() => expect(sendTurn).toHaveBeenCalledTimes(1));
 }
 beforeEach(() => {
+  sessionStorage.clear();
   vi.clearAllMocks();
   Element.prototype.scrollIntoView = vi.fn();
   token.mockResolvedValue("token");
@@ -96,4 +97,24 @@ it("copies a coach reply without exposing hidden context", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Copy response" }));
   await waitFor(() => expect(writeText).toHaveBeenCalledWith("Check your eligibility."));
   expect(await screen.findByText("Response copied.")).toBeInTheDocument();
+});
+
+it("recovers a lost reply after remount with the same message ID", async () => {
+  sendTurn.mockRejectedValueOnce(new Error("Connection interrupted"));
+  const page = renderCoach();
+  await sendQuestion();
+  await screen.findByRole("button", { name: "Retry message" });
+  const original = sendTurn.mock.calls[0][1];
+  expect(original.clientMessageId).toMatch(/^[0-9a-f-]{36}$/);
+  page.unmount();
+  sendTurn.mockResolvedValueOnce({
+    threadId: "t",
+    userMessage: { id: "u", role: "user", content: original.message },
+    assistantMessage: { id: "a", role: "assistant", content: "Recovered reply" },
+  });
+  renderCoach();
+  fireEvent.click(await screen.findByRole("button", { name: "Retry message" }));
+  expect(await screen.findByText("Recovered reply")).toBeInTheDocument();
+  expect(sendTurn.mock.calls[1][1]).toEqual(original);
+  expect(screen.queryByRole("button", { name: "Retry message" })).toBeNull();
 });

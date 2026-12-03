@@ -1,12 +1,10 @@
-import React, { useMemo, useState, useEffect, useRef } from 'react';
+import React, { useCallback, useMemo, useState, useEffect, useRef } from 'react';
 import {
     View,
     Text,
     FlatList,
     TouchableOpacity,
-    StyleSheet,
-    Image,
-    ScrollView
+    StyleSheet
 } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -27,7 +25,7 @@ import {
     CheckCircle2
 } from 'lucide-react-native';
 import { useAuth, useUser } from '@clerk/clerk-expo';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { ScreenHeader } from '../../components/ui/ScreenHeader';
 import { supabase } from '../../lib/supabase';
 import { useNotifications } from '@edutu/core/src/hooks/useNotifications';
@@ -36,7 +34,9 @@ import { useTheme } from '../../components/context/ThemeContext';
 import { notificationService } from '../../lib/notifications';
 import { BrandedLoader } from '../../components/ui/BrandedLoader';
 import { useTranslation } from 'react-i18next';
-import { fetchNewsPosts, EDUTU_BLOG_BASE_URL, type NewsPost } from '../../lib/news';
+import { EDUTU_BLOG_BASE_URL } from '../../lib/news';
+import { StateView } from '../../components/state';
+import { autoApplyNotificationRoute } from '../../lib/autoApplyNotification';
 
 export default function NotificationsScreen() {
     const { t } = useTranslation('home');
@@ -50,30 +50,20 @@ export default function NotificationsScreen() {
         notifications,
         unreadCount,
         isLoading,
+        error,
+        loadNotifications,
+        refreshNotifications,
         markAsRead,
         deleteNotification
     } = useNotifications(supabase, user?.id || null, getToken);
+    useFocusEffect(useCallback(() => {
+        void refreshNotifications();
+    }, [refreshNotifications]));
 
     // Track previous unread count for haptic feedback. A ref (not state):
     // it is only read/written inside the effect below, so re-rendering for it
     // was wasted work and tripped set-state-in-effect.
     const prevUnreadCountRef = useRef(0);
-
-    // Trending news — published Edutu blog posts (global opportunities,
-    // deadlines round-ups, tips). Best-effort: the section hides on failure.
-    const [news, setNews] = useState<NewsPost[]>([]);
-    useEffect(() => {
-        let cancelled = false;
-        fetchNewsPosts(6)
-            .then(posts => { if (!cancelled) setNews(posts); })
-            .catch(() => undefined);
-        return () => { cancelled = true; };
-    }, []);
-
-    const openNewsPost = async (url: string) => {
-        await notificationService.triggerHaptic('light');
-        WebBrowser.openBrowserAsync(url).catch(() => undefined);
-    };
 
     // Trigger haptic when new notifications arrive
     useEffect(() => {
@@ -92,7 +82,7 @@ export default function NotificationsScreen() {
     const shouldPromptForPassword = Boolean(
         user &&
         !user.passwordEnabled &&
-        user.externalAccounts.some(account => ['google', 'apple'].includes(String(account.provider)))
+        user.externalAccounts?.some(account => ['google', 'apple'].includes(String(account.provider)))
     );
 
     const filteredNotifications = useMemo(() => {
@@ -107,7 +97,7 @@ export default function NotificationsScreen() {
             readAt: null,
         }] : [];
 
-        return [...passwordPrompt, ...notifications].filter(n => filter === 'unread' ? !n.readAt : true);
+        return filter === 'unread' ? notifications.filter(n => !n.readAt) : [...passwordPrompt, ...notifications];
     }, [notifications, filter, shouldPromptForPassword, t]);
 
     const getIcon = (kind: AppNotification['kind']) => {
@@ -127,93 +117,70 @@ export default function NotificationsScreen() {
         }
     };
 
-    const handleMarkAsRead = async (id: string, item?: AppNotification) => {
-        if (id === 'local-password-setup') {
+    const openNotification = (item: AppNotification) => {
+        if (item.id === 'local-password-setup') {
             router.push('/profile/settings');
             return;
         }
 
-        await markAsRead(id);
-        await notificationService.triggerHaptic('light');
+        if (!item.readAt) void markAsRead(item.id);
+        void notificationService.triggerHaptic('light');
 
         // Alert-style notifications deep-link to their target (opportunity
         // detail, saved searches) via metadata.url — same contract as push.
-        const url = item?.metadata?.url;
+        const url = autoApplyNotificationRoute(item.metadata) ?? item.metadata?.url;
         if (typeof url === 'string' && url.startsWith('/')) {
             router.push(url as never);
         }
     };
 
     const handleDelete = async (id: string) => {
-        if (id === 'local-password-setup') {
-            router.push('/profile/settings');
-            return;
-        }
-
         await deleteNotification(id);
         await notificationService.triggerHaptic('medium');
     };
 
     const renderNotification = ({ item }: { item: AppNotification }) => {
-        const isUnread = !item.readAt;
+        const isPasswordPrompt = item.id === 'local-password-setup';
+        const isUnread = !isPasswordPrompt && !item.readAt;
+        const date = new Date(item.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+
         return (
-            <TouchableOpacity
-                onPress={() => handleMarkAsRead(item.id, item)}
-                style={[
-                    styles.notificationCard,
-                    {
-                        backgroundColor: isUnread ? 'rgba(99,102,241,0.1)' : cardBg,
-                        borderColor: isUnread ? 'rgba(99,102,241,0.2)' : borderColor
-                    }
-                ]}
-            >
-                {isUnread && <View style={styles.unreadIndicator} />}
-
-                <View style={[styles.iconContainer, { backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.03)' }]}>
-                    {getIcon(item.kind)}
-                </View>
-
-                <View style={styles.contentContainer}>
-                    <View style={styles.headerRow}>
-                        <Text style={[styles.title, { color: isUnread ? textPrimary : textSecondary }]} numberOfLines={1}>
-                            {item.title}
-                        </Text>
-                        <Text style={styles.date}>
-                            {new Date(item.createdAt).toLocaleDateString()}
-                        </Text>
+            <View style={[styles.notificationCard, { backgroundColor: cardBg, borderColor }]}>
+                {isUnread && <View style={[styles.unreadIndicator, { backgroundColor: colors.accent }]} />}
+                <TouchableOpacity accessibilityRole="button"
+                    accessibilityLabel={[isUnread ? t('notifications.unreadLabel', { defaultValue: 'Unread' }) : null, item.title, item.body, isPasswordPrompt ? null : date].filter(Boolean).join('. ')}
+                    onPress={() => openNotification(item)} style={styles.notificationTarget} activeOpacity={0.7}>
+                    <View style={[styles.iconContainer, { backgroundColor: colors.muted }]}>{getIcon(item.kind)}</View>
+                    <View style={styles.contentContainer}>
+                        <Text style={[styles.title, { color: textPrimary }]} numberOfLines={2}>{item.title}</Text>
+                        <Text style={[styles.body, { color: textSecondary }]} numberOfLines={2}>{item.body}</Text>
+                        {isPasswordPrompt ? (
+                            <Text style={[styles.date, { color: colors.accent }]}>{t('notifications.setPassword')}</Text>
+                        ) : (
+                            <Text style={[styles.date, { color: textSecondary }]}>{date}</Text>
+                        )}
                     </View>
-                    <Text style={[styles.body, { color: isUnread ? (isDark ? '#CBD5E1' : '#475569') : textSecondary }]} numberOfLines={2}>
-                        {item.body}
-                    </Text>
-
-                    <View style={styles.actions}>
-                        {item.id === 'local-password-setup' ? (
-                            <TouchableOpacity
-                                onPress={() => router.push('/profile/settings')}
-                                style={styles.actionBtn}
-                            >
-                                <Text style={styles.actionText}>{t('notifications.setPassword')}</Text>
-                            </TouchableOpacity>
-                        ) : null}
-                        <TouchableOpacity
-                            onPress={() => handleDelete(item.id)}
-                            style={styles.deleteBtn}
-                        >
-                            <Trash2 size={14} color="#ef4444" />
-                        </TouchableOpacity>
-                    </View>
-                </View>
-            </TouchableOpacity>
+                </TouchableOpacity>
+                {!isPasswordPrompt && (
+                    <TouchableOpacity accessibilityRole="button"
+                        accessibilityLabel={t('notifications.delete', { title: item.title, defaultValue: 'Delete notification: {{title}}' })}
+                        onPress={() => void handleDelete(item.id)} style={styles.deleteBtn}>
+                        <Trash2 size={16} color={textSecondary} />
+                    </TouchableOpacity>
+                )}
+            </View>
         );
     };
 
     return (
         <SafeAreaView style={{ flex: 1, backgroundColor }} edges={['top', 'left', 'right']}>
-            <ScreenHeader
+            <ScreenHeader flat
                 title={t('notifications.title')}
                 showBack
                 right={
                     <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel={t('notifications.settings', { defaultValue: 'Notification settings' })}
                         onPress={() => router.push('/profile/settings')}
                         style={styles.settingsBtn}
                     >
@@ -226,24 +193,28 @@ export default function NotificationsScreen() {
                 {/* Filter Tabs */}
                 <View style={[styles.filterContainer, { backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.03)' }]}>
                     <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: filter === 'all' }}
                         onPress={() => setFilter('all')}
-                        style={[styles.filterTab, filter === 'all' && styles.filterTabActive]}
+                        style={[styles.filterTab, filter === 'all' && { backgroundColor: colors.card }]}
                     >
-                        <Text style={[styles.filterText, filter === 'all' && styles.filterTextActive]}>
+                        <Text style={[styles.filterText, { color: filter === 'all' ? textPrimary : textSecondary }]}>
                             {t('notifications.filterAll')}
                         </Text>
                     </TouchableOpacity>
                     <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: filter === 'unread' }}
                         onPress={() => setFilter('unread')}
-                        style={[styles.filterTab, filter === 'unread' && styles.filterTabActive]}
+                        style={[styles.filterTab, filter === 'unread' && { backgroundColor: colors.card }]}
                     >
-                        <Text style={[styles.filterText, filter === 'unread' && styles.filterTextActive]}>
+                        <Text style={[styles.filterText, { color: filter === 'unread' ? textPrimary : textSecondary }]}>
                             {t('notifications.filterUnread', { count: unreadCount })}
                         </Text>
                     </TouchableOpacity>
                 </View>
 
-                {isLoading ? (
+                {isLoading && notifications.length === 0 ? (
                     <View style={styles.loadingContainer}>
                         <BrandedLoader label={t('notifications.loading')} />
                     </View>
@@ -254,80 +225,29 @@ export default function NotificationsScreen() {
                         renderItem={renderNotification}
                         showsVerticalScrollIndicator={false}
                         contentContainerStyle={styles.listContent}
-                        ListHeaderComponent={
-                            news.length > 0 ? (
-                                <View style={styles.newsSection}>
-                                    <View style={styles.newsHeader}>
-                                        <View style={styles.newsHeaderLeft}>
-                                            <Newspaper size={16} color="#6366F1" />
-                                            <Text style={[styles.newsHeaderTitle, { color: textPrimary }]}>
-                                                {t('notifications.newsTitle', { defaultValue: 'Trending news' })}
-                                            </Text>
-                                        </View>
-                                        <TouchableOpacity
-                                            onPress={() => void openNewsPost(EDUTU_BLOG_BASE_URL)}
-                                            style={styles.newsSeeAll}
-                                        >
-                                            <Text style={styles.newsSeeAllText}>
-                                                {t('notifications.newsSeeAll', { defaultValue: 'See all' })}
-                                            </Text>
-                                            <ChevronRight size={14} color="#6366F1" />
-                                        </TouchableOpacity>
-                                    </View>
-                                    <ScrollView
-                                        horizontal
-                                        showsHorizontalScrollIndicator={false}
-                                        contentContainerStyle={styles.newsScroll}
-                                    >
-                                        {news.map(post => (
-                                            <TouchableOpacity
-                                                key={post.id}
-                                                onPress={() => void openNewsPost(post.url)}
-                                                activeOpacity={0.8}
-                                                style={[styles.newsCard, { backgroundColor: cardBg, borderColor }]}
-                                            >
-                                                {post.coverImage ? (
-                                                    <Image
-                                                        source={{ uri: post.coverImage }}
-                                                        style={styles.newsImage}
-                                                        resizeMode="cover"
-                                                    />
-                                                ) : (
-                                                    <View style={[styles.newsImage, styles.newsImageFallback]}>
-                                                        <Newspaper size={22} color="#818CF8" />
-                                                    </View>
-                                                )}
-                                                <View style={styles.newsCardBody}>
-                                                    {post.category ? (
-                                                        <Text style={styles.newsCategory} numberOfLines={1}>
-                                                            {post.category.toUpperCase()}
-                                                        </Text>
-                                                    ) : null}
-                                                    <Text
-                                                        style={[styles.newsTitle, { color: textPrimary }]}
-                                                        numberOfLines={2}
-                                                    >
-                                                        {post.title}
-                                                    </Text>
-                                                    <Text style={[styles.newsDate, { color: textSecondary }]}>
-                                                        {post.publishedAt
-                                                            ? new Date(post.publishedAt).toLocaleDateString()
-                                                            : ''}
-                                                    </Text>
-                                                </View>
-                                            </TouchableOpacity>
-                                        ))}
-                                    </ScrollView>
-                                </View>
-                            ) : null
-                        }
-                        ListEmptyComponent={
+                        refreshing={isLoading && notifications.length > 0}
+                        onRefresh={loadNotifications}
+                        ListFooterComponent={filter === 'all' && !error ? (
+                            <TouchableOpacity accessibilityRole="link" style={styles.newsLink}
+                                onPress={() => void WebBrowser.openBrowserAsync(EDUTU_BLOG_BASE_URL).catch(() => undefined)}>
+                                <Newspaper size={17} color={textSecondary} />
+                                <Text style={[styles.newsLinkText, { color: textPrimary }]}>
+                                    {t('notifications.newsLink', { defaultValue: 'Edutu news and guides' })}
+                                </Text>
+                                <ChevronRight size={16} color={textSecondary} />
+                            </TouchableOpacity>
+                        ) : null}
+                        ListEmptyComponent={error && !notifications.length ? (
+                            <StateView state={{ kind: 'error', cause: 'network' }} fill={false}
+                                title={t('notifications.loadError', { defaultValue: "Couldn't load notifications" })}
+                                onRetry={loadNotifications} />
+                        ) : (
                             <View style={styles.emptyState}>
                                 <Bell size={48} color={textSecondary} />
-                                <Text style={[styles.emptyTitle, { color: textPrimary }]}>{t('notifications.emptyTitle')}</Text>
+                                <Text style={[styles.emptyTitle, { color: textPrimary }]}>{filter === 'unread' ? t('notifications.emptyUnread', { defaultValue: 'No unread notifications' }) : t('notifications.emptyTitle')}</Text>
                                 <Text style={[styles.emptySubtitle, { color: textSecondary }]}>{t('notifications.emptySubtitle')}</Text>
                             </View>
-                        }
+                        )}
                     />
                 )}
             </View>
@@ -340,9 +260,7 @@ const styles = StyleSheet.create({
         flex: 1,
         paddingHorizontal: 20,
     },
-    settingsBtn: {
-        padding: 8,
-    },
+    settingsBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
     filterContainer: {
         flexDirection: 'row',
         marginVertical: 16,
@@ -351,22 +269,13 @@ const styles = StyleSheet.create({
     },
     filterTab: {
         flex: 1,
-        paddingVertical: 10,
+        minHeight: 44,
+        justifyContent: 'center',
         paddingHorizontal: 16,
         borderRadius: 8,
         alignItems: 'center',
     },
-    filterTabActive: {
-        backgroundColor: '#FFFFFF',
-    },
-    filterText: {
-        fontSize: 13,
-        fontWeight: '600',
-        color: '#64748B',
-    },
-    filterTextActive: {
-        color: '#0F172A',
-    },
+    filterText: { fontSize: 13, fontWeight: '500' },
     loadingContainer: {
         flex: 1,
         justifyContent: 'center',
@@ -375,150 +284,21 @@ const styles = StyleSheet.create({
     listContent: {
         paddingBottom: 40,
     },
-    notificationCard: {
-        flexDirection: 'row',
-        padding: 16,
-        marginBottom: 12,
-        borderRadius: 16,
-        borderWidth: 1,
-        position: 'relative',
-    },
-    unreadIndicator: {
-        position: 'absolute',
-        left: 0,
-        top: 16,
-        bottom: 16,
-        width: 3,
-        backgroundColor: '#6366F1',
-        borderRadius: 2,
-    },
-    iconContainer: {
-        width: 44,
-        height: 44,
-        borderRadius: 12,
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginRight: 12,
-    },
-    contentContainer: {
-        flex: 1,
-    },
-    headerRow: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'flex-start',
-        marginBottom: 4,
-    },
-    title: {
-        fontSize: 14,
-        fontWeight: '700',
-        flex: 1,
-        marginRight: 8,
-    },
-    date: {
-        fontSize: 11,
-        color: '#64748B',
-        fontWeight: '500',
-    },
-    body: {
-        fontSize: 13,
-        lineHeight: 18,
-        marginBottom: 8,
-    },
-    actions: {
-        flexDirection: 'row',
-        justifyContent: 'flex-end',
-        alignItems: 'center',
-        gap: 10,
-    },
-    actionBtn: {
-        paddingHorizontal: 12,
-        paddingVertical: 7,
-        borderRadius: 999,
-        backgroundColor: '#2563EB',
-    },
-    actionText: {
-        color: '#FFFFFF',
-        fontSize: 12,
-        fontWeight: '800',
-    },
-    deleteBtn: {
-        padding: 6,
-    },
-    emptyState: {
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingVertical: 60,
-    },
-    newsSection: {
-        marginBottom: 16,
-    },
-    newsHeader: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        marginBottom: 10,
-    },
-    newsHeaderLeft: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-    },
-    newsHeaderTitle: {
-        fontSize: 15,
-        fontWeight: '800',
-    },
-    newsSeeAll: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 2,
-    },
-    newsSeeAllText: {
-        color: '#6366F1',
-        fontSize: 12,
-        fontWeight: '700',
-    },
-    newsScroll: {
-        gap: 12,
-        paddingRight: 8,
-    },
-    newsCard: {
-        width: 220,
-        borderRadius: 16,
-        borderWidth: 1,
-        overflow: 'hidden',
-    },
-    newsImage: {
-        width: '100%',
-        height: 100,
-    },
-    newsImageFallback: {
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: 'rgba(99,102,241,0.12)',
-    },
-    newsCardBody: {
-        padding: 12,
-    },
-    newsCategory: {
-        color: '#6366F1',
-        fontSize: 10,
-        fontWeight: '800',
-        letterSpacing: 0.6,
-        marginBottom: 4,
-    },
-    newsTitle: {
-        fontSize: 13,
-        fontWeight: '700',
-        lineHeight: 18,
-    },
-    newsDate: {
-        fontSize: 11,
-        marginTop: 6,
-    },
+    notificationCard: { flexDirection: 'row', alignItems: 'center', marginBottom: 8, borderRadius: 13, borderWidth: 1 },
+    notificationTarget: { flexDirection: 'row', flex: 1, padding: 12, alignItems: 'flex-start' },
+    unreadIndicator: { position: 'absolute', left: 0, top: 12, bottom: 12, width: 3, borderRadius: 2 },
+    iconContainer: { width: 32, height: 32, borderRadius: 9, alignItems: 'center', justifyContent: 'center', marginRight: 10 },
+    contentContainer: { flex: 1, gap: 4 },
+    title: { fontSize: 14, lineHeight: 19, fontWeight: '500' },
+    date: { fontSize: 11, fontWeight: '500' },
+    body: { fontSize: 13, lineHeight: 18 },
+    deleteBtn: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+    emptyState: { alignItems: 'center', justifyContent: 'center', paddingVertical: 48 },
+    newsLink: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 48, paddingHorizontal: 12 },
+    newsLinkText: { fontSize: 13, fontWeight: '500', flex: 1 },
     emptyTitle: {
         fontSize: 18,
-        fontWeight: 'bold',
+        fontWeight: '500',
         marginTop: 16,
     },
     emptySubtitle: {

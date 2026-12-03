@@ -1,10 +1,11 @@
-import { groupPlanDeadlines } from '../../lib/deadlinePresentation';
-import { useLocalSearchParams as usePlanParams , useRouter } from 'expo-router';
-import { PlanWorkspaceHeader } from '../../components/opportunity-path/PlanWorkspaceHeader';
-import { View, Text, FlatList, TouchableOpacity, StyleSheet, RefreshControl } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { deadlineDayKey, groupPlanDeadlines } from '../../lib/deadlinePresentation';
+import { DeadlineMonthGrid } from '../../components/opportunity-path/DeadlineMonthGrid';
+import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
+import { PlanRefresh } from '../../components/opportunity-path/PlanRefresh';
+import { View, Text, FlatList, Pressable, TouchableOpacity, StyleSheet } from "react-native";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Bookmark, CheckCircle, ChevronRight } from "lucide-react-native";
-import { useState, useMemo, useCallback, useEffect } from "react";
+import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { useTheme } from "../../components/context/ThemeContext";
 import { supabase } from "../../lib/supabase";
 import { useAuth, useUser } from "@clerk/clerk-expo";
@@ -13,6 +14,7 @@ import { StateView, useScreenState } from "../../components/state";
 import { BrandedLoader } from "../../components/ui/BrandedLoader";
 import { DeadlineItem, fetchOpportunityDeadlines } from "../../packages/core/src/services/deadlines";
 import { useTranslation } from "react-i18next";
+import { readBoundedCache, writeBoundedCache } from '../../packages/core/src/services/boundedCache';
 
 const DeadlineSection = ({
     title,
@@ -52,9 +54,9 @@ const DeadlineSection = ({
                             <Text style={[styles.cardTitle, { color: colors.foreground }]} numberOfLines={2}>
                                 {item.title}
                             </Text>
-                            <Text style={[styles.cardOrg, { color: colors.textSecondary }]}>
-                                {item.organization}
-                            </Text>
+                            {!!item.organization && item.organization !== 'Unknown' && (
+                                <Text style={[styles.cardOrg, { color: colors.textSecondary }]}>{item.organization}</Text>
+                            )}
                         </View>
                         <View style={[
                             styles.deadlineBadge,
@@ -104,47 +106,72 @@ const DeadlineSection = ({
 };
 
 export default function DeadlinesScreen() {
-    const { planNav } = usePlanParams<{ planNav?: string }>();
+  const { planNav } = useLocalSearchParams<{ planNav?: string }>();
+  if (planNav === '1') {
+    return <Redirect href={{ pathname: '/my-plan', params: { section: 'deadlines' } }} />;
+  }
+  return <DeadlinesPanel />;
+}
+
+export function DeadlinesPanel({ workspace = false }: { workspace?: boolean }) {
     const { t } = useTranslation('home');
     const { isDark, colors } = useTheme();
+    const insets = useSafeAreaInsets();
     const router = useRouter();
     const { user, isLoaded } = useUser();
     const { getToken } = useAuth();
 
-    const [deadlines, setDeadlines] = useState<DeadlineItem[]>([]);
+    const userId = user?.id;
+    const [snapshot, setSnapshot] = useState<{ userId: string; items: DeadlineItem[] } | null>(null);
+    const deadlines = useMemo(() => snapshot && snapshot.userId === userId ? snapshot.items : [], [snapshot, userId]);
     const [rawLoading, setLoading] = useState(true);
     // Clerk finished loading with no user — nothing will ever load, so derive
     // the spinner off instead of synchronously flipping it in the effect.
     // While Clerk is still resolving, keep the spinner up.
-    const loading = user ? rawLoading : !isLoaded;
+    const loading = userId ? (rawLoading || (snapshot !== null && snapshot.userId !== userId)) && !deadlines.length : !isLoaded;
     const [refreshing, setRefreshing] = useState(false);
     const [loadError, setLoadError] = useState(false);
 
-    // Promise-chain style (not async/await) so every setState lives in an
-    // async callback — the set-state-in-effect rule treats awaited sets in a
-    // named async callee as synchronous. `loading` starts true; event-driven
-    // reloads flip it back on via retryDeadlines/onRefresh below.
+    const loadId = useRef(0);
+    const getTokenRef = useRef(getToken);
+    useEffect(() => { getTokenRef.current = getToken; }, [getToken]);
     const fetchDeadlines = useCallback(() => {
-        if (!user) return Promise.resolve();
+        if (!userId) return Promise.resolve();
+        const requestId = ++loadId.current;
+        const cacheKey = `edutu:deadline-agenda:v1:${userId}`;
+        let fresh = false;
+        void readBoundedCache<DeadlineItem[]>(cacheKey).then(cached => {
+            if (Array.isArray(cached) && !fresh && requestId === loadId.current) {
+                setSnapshot(previous => previous?.userId === userId ? previous : { userId, items: cached });
+            }
+        });
+        let timeout: ReturnType<typeof setTimeout>;
         return Promise.race([
-            fetchOpportunityDeadlines(supabase, user.id, getToken),
-            new Promise<never>((_, reject) =>
-                setTimeout(() => reject(new Error('deadlines fetch timed out')), 15000),
-            ),
+            fetchOpportunityDeadlines(supabase, userId, () => getTokenRef.current()),
+            new Promise<never>((_, reject) => {
+                timeout = setTimeout(() => reject(new Error('deadlines fetch timed out')), 15000);
+            }),
         ])
             .then((result) => {
-                setDeadlines(result);
+                if (requestId !== loadId.current) return;
+                fresh = true;
+                setSnapshot({ userId, items: result });
                 setLoadError(false);
+                void writeBoundedCache(cacheKey, result.slice(0, 120), 3_600_000);
             })
             .catch((error) => {
+                if (requestId !== loadId.current) return;
                 console.error('Error fetching deadlines:', error);
+                setSnapshot(previous => previous?.userId === userId ? previous : { userId, items: [] });
                 setLoadError(true);
             })
             .finally(() => {
+                clearTimeout(timeout);
+                if (requestId !== loadId.current) return;
                 setLoading(false);
                 setRefreshing(false);
             });
-    }, [getToken, user]);
+    }, [userId]);
 
     // Event-handler retry: re-raise the loader and clear the error banner
     // before refetching (setState in an event handler is fine).
@@ -156,6 +183,7 @@ export default function DeadlinesScreen() {
 
     useEffect(() => {
         fetchDeadlines();
+        return () => { loadId.current += 1; };
     }, [fetchDeadlines]);
 
     // Clock snapshot from mount: render (incl. useMemo) must stay pure, and
@@ -164,17 +192,20 @@ export default function DeadlinesScreen() {
     const [now, setNow] = useState(() => Date.now());
 
     const groupedDeadlines = useMemo(() => groupPlanDeadlines(deadlines, now), [deadlines, now]);
+    const calendarItems = useMemo(() => Object.values(groupedDeadlines).flat(), [groupedDeadlines]);
+    const [calendar, setCalendar] = useState(false);
+    const [selectedDay, setSelectedDay] = useState(() => new Date());
+    const selectedItems = useMemo(() => calendarItems.filter(item =>
+        deadlineDayKey(item.deadline) === deadlineDayKey(selectedDay)), [calendarItems, selectedDay]);
 
     const onRefresh = useCallback(() => {
         if (!user) return;
         setRefreshing(true);
         setNow(Date.now());
-        // Match the previous behavior where a refresh also re-raised the
-        // full-screen loader and cleared any error.
-        setLoading(true);
+        if (!workspace) setLoading(true);
         setLoadError(false);
         fetchDeadlines();
-    }, [user, fetchDeadlines]);
+    }, [user, fetchDeadlines, workspace]);
 
     // `loadError` is a boolean flag rather than the caught value, so the cause
     // resolves to `server`. Threading the real error through fetchDeadlines is
@@ -186,8 +217,8 @@ export default function DeadlinesScreen() {
 
     if (loading) {
         return (
-            <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'left', 'right']}>
-                {planNav === '1' ? <PlanWorkspaceHeader section="deadlines" /> : (<ScreenHeader title={t('deadlines.title')} showBack />)}
+            <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={workspace ? [] : ['top', 'left', 'right']}>
+                {!workspace && <ScreenHeader flat title={t('deadlines.title')} showBack />}
                 <View style={styles.loadingContainer}>
                     <BrandedLoader label={t('deadlines.loading')} />
                 </View>
@@ -199,14 +230,15 @@ export default function DeadlinesScreen() {
     const urgentCount = groupedDeadlines.thisWeek.length + groupedDeadlines.nextWeek.length;
 
     return (
-        <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'left', 'right']}>
-            {planNav === '1' ? <PlanWorkspaceHeader section="deadlines" /> : (<ScreenHeader
+        <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={workspace ? [] : ['top', 'left', 'right']}>
+            {!workspace && <ScreenHeader flat
                 title={t('deadlines.title')}
                 showBack
                 subtitle={t('deadlines.subtitle', { total: totalDeadlines, urgent: urgentCount })}
-            />)}
+            />}
 
-            <FlatList
+            <PlanRefresh workspace={workspace} refreshing={refreshing} onRefresh={onRefresh} color={colors.accent}>{(scrollProps) => (
+            <FlatList {...scrollProps}
                 data={[]}
                 renderItem={() => null}
                 ListHeaderComponent={
@@ -233,56 +265,79 @@ export default function DeadlinesScreen() {
                             />
                         ) : (
                             <>
-                                <DeadlineSection
-                                    title={t('deadlines.thisWeek')}
-                                    data={groupedDeadlines.thisWeek}
-                                    isDark={isDark}
-                                    colors={colors}
-                                    router={router}
-                                />
-                                <DeadlineSection
-                                    title={t('deadlines.nextWeek')}
-                                    data={groupedDeadlines.nextWeek}
-                                    isDark={isDark}
-                                    colors={colors}
-                                    router={router}
-                                />
-                                <DeadlineSection
-                                    title={t('deadlines.thisMonth')}
-                                    data={groupedDeadlines.thisMonth}
-                                    isDark={isDark}
-                                    colors={colors}
-                                    router={router}
-                                />
-                                <DeadlineSection
-                                    title={t('deadlines.later')}
-                                    data={groupedDeadlines.later}
-                                    isDark={isDark}
-                                    colors={colors}
-                                    router={router}
-                                />
-                                <DeadlineSection title={t('deadlines.pastDue')} data={groupedDeadlines.pastDue} isDark={isDark} colors={colors} router={router} />
+                                <View style={{ flexDirection: 'row', gap: 8, marginHorizontal: 20, marginTop: 8, marginBottom: 12 }}>
+                                    {[false, true].map(mode => (
+                                        <Pressable key={String(mode)} accessibilityRole="button"
+                                            accessibilityState={{ selected: calendar === mode }} onPress={() => setCalendar(mode)}
+                                            style={{ paddingHorizontal: 14, minHeight: 44, justifyContent: 'center', borderRadius: 10,
+                                                backgroundColor: colors.card, borderWidth: 1, borderColor: calendar === mode ? colors.accent : colors.border }}>
+                                            <Text style={{ color: calendar === mode ? colors.accent : colors.foreground, fontWeight: '500' }}>
+                                                {mode ? t('deadlines.monthView', { defaultValue: 'Calendar' }) : t('deadlines.agendaView', { defaultValue: 'Agenda' })}
+                                            </Text>
+                                        </Pressable>
+                                    ))}
+                                </View>
+                                {calendar ? (
+                                    <>
+                                        <DeadlineMonthGrid month={selectedDay} selected={selectedDay} items={calendarItems}
+                                            onSelect={setSelectedDay} onMonthChange={delta => setSelectedDay(day =>
+                                                new Date(day.getFullYear(), day.getMonth() + delta, 1))} />
+                                        {selectedItems.length ? (
+                                            <DeadlineSection title={selectedDay.toLocaleDateString()} data={selectedItems}
+                                                isDark={isDark} colors={colors} router={router} />
+                                        ) : (
+                                            <Text style={{ color: colors.textSecondary, paddingHorizontal: 20, paddingVertical: 12 }}>
+                                                {t('deadlines.noItemsOnDay', { defaultValue: 'No deadlines on this day.' })}
+                                            </Text>
+                                        )}
+                                    </>
+                                ) : (
+                                    <>
+                                        <DeadlineSection
+                                            title={t('deadlines.thisWeek')}
+                                            data={groupedDeadlines.thisWeek}
+                                            isDark={isDark}
+                                            colors={colors}
+                                            router={router}
+                                        />
+                                        <DeadlineSection
+                                            title={t('deadlines.nextWeek')}
+                                            data={groupedDeadlines.nextWeek}
+                                            isDark={isDark}
+                                            colors={colors}
+                                            router={router}
+                                        />
+                                        <DeadlineSection
+                                            title={t('deadlines.thisMonth')}
+                                            data={groupedDeadlines.thisMonth}
+                                            isDark={isDark}
+                                            colors={colors}
+                                            router={router}
+                                        />
+                                        <DeadlineSection
+                                            title={t('deadlines.later')}
+                                            data={groupedDeadlines.later}
+                                            isDark={isDark}
+                                            colors={colors}
+                                            router={router}
+                                        />
+                                        <DeadlineSection title={t('deadlines.pastDue')} data={groupedDeadlines.pastDue} isDark={isDark} colors={colors} router={router} />
+                                    </>
+                                )}
                             </>
                         )}
                     </>
                 }
-                contentContainerStyle={styles.listContent}
+                contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + (workspace ? 120 : 24) }]}
                 showsVerticalScrollIndicator={false}
-                refreshControl={
-                    <RefreshControl
-                        refreshing={refreshing}
-                        onRefresh={onRefresh}
-                        tintColor={colors.accent}
-                    />
-                }
             />
+            )}</PlanRefresh>
         </SafeAreaView>
     );
 }
 
 const styles = StyleSheet.create({
     listContent: {
-        paddingBottom: 160,
     },
     loadingContainer: {
         flex: 1,
@@ -304,7 +359,7 @@ const styles = StyleSheet.create({
     },
     sectionTitle: {
         fontSize: 16,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     sectionBadge: {
         marginLeft: 8,
@@ -315,7 +370,7 @@ const styles = StyleSheet.create({
     sectionBadgeText: {
         color: '#FFFFFF',
         fontSize: 12,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     card: {
         borderRadius: 24,
@@ -335,7 +390,7 @@ const styles = StyleSheet.create({
     },
     cardTitle: {
         fontSize: 17,
-        fontWeight: '600',
+        fontWeight: '500',
         lineHeight: 23,
     },
     cardOrg: {
@@ -350,7 +405,7 @@ const styles = StyleSheet.create({
     },
     deadlineText: {
         fontSize: 12,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     cardFooter: {
         flexDirection: 'row',
@@ -366,7 +421,7 @@ const styles = StyleSheet.create({
     },
     typeText: {
         fontSize: 12,
-        fontWeight: '600',
+        fontWeight: '500',
         color: '#64748B',
     },
     errorState: {
@@ -391,7 +446,7 @@ const styles = StyleSheet.create({
     },
     emptyTitle: {
         fontSize: 20,
-        fontWeight: 'bold',
+        fontWeight: '500',
         marginTop: 20,
         marginBottom: 8,
     },
@@ -409,6 +464,6 @@ const styles = StyleSheet.create({
     emptyBtnText: {
         color: '#FFFFFF',
         fontSize: 14,
-        fontWeight: '700',
+        fontWeight: '500',
     },
 });

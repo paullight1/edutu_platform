@@ -1,5 +1,5 @@
 import type { ReactNode, TouchEvent } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
@@ -12,7 +12,7 @@ import {
   Home,
   Compass,
   ArrowLeft,
-  Archive,
+  ArrowLeftRight,
   Bookmark,
   Calendar,
   ClipboardList,
@@ -41,6 +41,7 @@ import { useAuth } from "../hooks/useAuth";
 import { useNotifications } from "../hooks/useNotifications";
 import { usePaywall } from "../hooks/usePaywall";
 import { cn } from "../lib/cn";
+import { ShortcutIllustration, type ShortcutKind } from "./dashboard/ShortcutIllustration";
 import AiSparkGlyph from "./AiSparkGlyph";
 import CommunityAnnouncement from "./CommunityAnnouncement";
 import OfflineBanner from "./OfflineBanner";
@@ -65,6 +66,7 @@ import { OPEN_OPPORTUNITY_FILTERS_EVENT } from "./opportunitySearchEvents";
 // Communities remain available in navigation, but the promotional announcement
 // is temporarily hidden while that area is being prepared.
 const SHOW_COMMUNITY_ANNOUNCEMENT = false;
+const SWITCH_ACCOUNT_URL = "/auth?mode=sign-in&screen=full&switchAccount=1";
 
 interface AppWorkspaceShellProps {
   children: ReactNode;
@@ -88,57 +90,43 @@ const workspaceNavIcons: Record<WorkspaceNavIconKey, LucideIcon> = {
   settings: Settings,
 };
 
-const moreShortcutStyles: Partial<
-  Record<WorkspaceNavIconKey, { icon: string; card: string; active: string }>
-> = {
-  applications: {
-    icon: "bg-orange-100 text-orange-700 dark:bg-orange-400/15 dark:text-orange-300",
-    card: "border-orange-200/80 bg-orange-50/70 dark:border-orange-400/15 dark:bg-orange-400/[0.06]",
-    active: "border-orange-300 bg-orange-100/80 text-orange-800 dark:border-orange-300/30 dark:bg-orange-400/15 dark:text-orange-200",
-  },
-  saved: {
-    icon: "bg-blue-100 text-blue-700 dark:bg-blue-400/15 dark:text-blue-300",
-    card: "border-blue-200/80 bg-blue-50/70 dark:border-blue-400/15 dark:bg-blue-400/[0.06]",
-    active: "border-blue-300 bg-blue-100/80 text-blue-800 dark:border-blue-300/30 dark:bg-blue-400/15 dark:text-blue-200",
-  },
-  deadlines: {
-    icon: "bg-amber-100 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300",
-    card: "border-amber-200/80 bg-amber-50/75 dark:border-amber-400/15 dark:bg-amber-400/[0.06]",
-    active: "border-amber-300 bg-amber-100/80 text-amber-800 dark:border-amber-300/30 dark:bg-amber-400/15 dark:text-amber-200",
-  },
-  alerts: {
-    icon: "bg-violet-100 text-violet-700 dark:bg-violet-400/15 dark:text-violet-300",
-    card: "border-violet-200/80 bg-violet-50/70 dark:border-violet-400/15 dark:bg-violet-400/[0.06]",
-    active: "border-violet-300 bg-violet-100/80 text-violet-800 dark:border-violet-300/30 dark:bg-violet-400/15 dark:text-violet-200",
-  },
-  cv: {
-    icon: "bg-sky-100 text-sky-700 dark:bg-sky-400/15 dark:text-sky-300",
-    card: "border-sky-200/80 bg-sky-50/75 dark:border-sky-400/15 dark:bg-sky-400/[0.06]",
-    active: "border-sky-300 bg-sky-100/80 text-sky-800 dark:border-sky-300/30 dark:bg-sky-400/15 dark:text-sky-200",
-  },
-  documents: {
-    icon: "bg-teal-100 text-teal-700 dark:bg-teal-400/15 dark:text-teal-300",
-    card: "border-teal-200/80 bg-teal-50/75 dark:border-teal-400/15 dark:bg-teal-400/[0.06]",
-    active: "border-teal-300 bg-teal-100/80 text-teal-800 dark:border-teal-300/30 dark:bg-teal-400/15 dark:text-teal-200",
-  },
-  goals: {
-    icon: "bg-emerald-100 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300",
-    card: "border-emerald-200/80 bg-emerald-50/75 dark:border-emerald-400/15 dark:bg-emerald-400/[0.06]",
-    active: "border-emerald-300 bg-emerald-100/80 text-emerald-800 dark:border-emerald-300/30 dark:bg-emerald-400/15 dark:text-emerald-200",
-  },
-  copilot: {
-    icon: "bg-fuchsia-100 text-fuchsia-700 dark:bg-fuchsia-400/15 dark:text-fuchsia-300",
-    card: "border-fuchsia-200/80 bg-fuchsia-50/70 dark:border-fuchsia-400/15 dark:bg-fuchsia-400/[0.06]",
-    active: "border-fuchsia-300 bg-fuchsia-100/80 text-fuchsia-800 dark:border-fuchsia-300/30 dark:bg-fuchsia-400/15 dark:text-fuchsia-200",
-  },
+const moreShortcutPalette: Record<ShortcutKind, string> = {
+  pursuing: "applications", discover: "saved", applied: "documents", outcome: "deadlines",
+  goals: "documents", applications: "applications", deadlines: "deadlines",
+  saved: "saved", cv: "saved", documents: "documents",
 };
 
-const planStageStyles: Record<string, string> = {
-  pursuing: "border-blue-200/80 bg-blue-50/75 dark:border-blue-400/15 dark:bg-blue-400/[0.06]",
-  discover: "border-violet-200/80 bg-violet-50/75 dark:border-violet-400/15 dark:bg-violet-400/[0.06]",
-  applied: "border-teal-200/80 bg-teal-50/75 dark:border-teal-400/15 dark:bg-teal-400/[0.06]",
-  outcome: "border-amber-200/80 bg-amber-50/75 dark:border-amber-400/15 dark:bg-amber-400/[0.06]",
-};
+const planStageShortcuts = [
+  { stage: "pursuing", label: "Pursuing" },
+  { stage: "discover", label: "Shortlist" },
+  { stage: "applied", label: "Applied" },
+  { stage: "outcome", label: "Closed" },
+] as const;
+
+function isIllustratedShortcut(icon: WorkspaceNavIconKey): icon is Extract<WorkspaceNavIconKey, ShortcutKind> {
+  return Object.prototype.hasOwnProperty.call(moreShortcutPalette, icon);
+}
+
+function MoreShortcutCard({ to, kind, label, active }: {
+  to: string;
+  kind: ShortcutKind;
+  label: string;
+  active?: boolean;
+}) {
+  return (
+    <NavLink
+      to={to}
+      replace={false}
+      state={{ workspaceBack: "previous-entry" }}
+      aria-current={active ? "page" : undefined}
+      className={cn("more-shortcut", `dashboard-shortcut--${moreShortcutPalette[kind]}`, active && "more-shortcut-active")}
+    >
+      <ShortcutIllustration kind={kind} className="more-shortcut-art" />
+      <ChevronRight size={14} className="more-shortcut-arrow" aria-hidden="true" />
+      <span>{label}</span>
+    </NavLink>
+  );
+}
 
 function getFirstName(name: string) {
   return name.trim().split(/\s+/)[0] || "";
@@ -245,12 +233,20 @@ export default function AppWorkspaceShell({
     if (typeof window === "undefined") return true;
     return window.innerWidth >= 1280;
   });
-  const [isMobileMoreOpen, setIsMobileMoreOpen] = useState(false);
+  const isMobileMoreOpen = location.state?.mobileMoreOpen === true;
+  const openMobileMore = () => {
+    navigate({ pathname, search: location.search, hash: location.hash }, {
+      state: { ...location.state, mobileMoreOpen: true },
+    });
+  };
   const [isOpportunitySearchOpen, setIsOpportunitySearchOpen] = useState(false);
+  const searchTriggerRef = useRef<HTMLButtonElement>(null);
   const opportunitySearchInputRef = useRef<HTMLInputElement>(null);
   const [opportunitySearchDraft, setOpportunitySearchDraft] = useState("");
   const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
-  const [isSigningOut, setIsSigningOut] = useState(false);
+  const [accountAction, setAccountAction] = useState<"switch" | "logout" | null>(null);
+  const [accountError, setAccountError] = useState<"switch" | "logout" | null>(null);
+  const accountPanelId = useId();
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const moreDialogRef = useRef<HTMLDivElement>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
@@ -274,32 +270,31 @@ export default function AppWorkspaceShell({
   const isHomeRoute = pathname === "/dashboard" || pathname === "/app/home";
   const isOpportunityDetailRoute = pathname.startsWith("/app/opportunity/");
   const isCommunityRoute = pathname.startsWith("/app/community");
-  const showMobileBottomNav = !isCommunityRoute && !isOpportunityDetailRoute;
+  const isProfileEditor = (pathname === "/app/profile" || pathname === "/profile") &&
+    new URLSearchParams(location.search).get("edit") === "matches";
+  const showMobileBottomNav = !isCommunityRoute && !isOpportunityDetailRoute && !isProfileEditor;
   const moreNavGroups = [
     {
       label: "Applications & saved",
+      titleKey: "workspace.appsSaved",
       items: mobileMoreWorkspaceNavItems.filter((item) =>
         ["applications", "saved", "deadlines", "goals"].includes(item.icon),
       ),
     },
     {
       label: "Documents & tools",
+      titleKey: "workspace.docsTools",
       items: mobileMoreWorkspaceNavItems.filter((item) =>
-        ["cv", "documents", "coach"].includes(item.icon),
+        ["cv", "documents"].includes(item.icon),
       ),
     },
     {
       label: "Account",
+      titleKey: "settings.account",
       items: mobileMoreWorkspaceNavItems.filter((item) =>
         ["wallet", "settings"].includes(item.icon),
       ),
     },
-  ];
-  const planStageShortcuts = [
-    { stage: "pursuing", label: "Pursuing", icon: Target, iconClass: "bg-blue-100 text-blue-700 dark:bg-blue-400/15 dark:text-blue-300" },
-    { stage: "discover", label: "Shortlist", icon: Bookmark, iconClass: "bg-violet-100 text-violet-700 dark:bg-violet-400/15 dark:text-violet-300" },
-    { stage: "applied", label: "Applied", icon: Send, iconClass: "bg-teal-100 text-teal-700 dark:bg-teal-400/15 dark:text-teal-300" },
-    { stage: "outcome", label: "Closed", icon: Archive, iconClass: "bg-amber-100 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300" },
   ];
   const isOpportunitiesRoute =
     pathname === "/opportunities" || pathname.startsWith("/app/opportunities");
@@ -313,6 +308,10 @@ export default function AppWorkspaceShell({
       setIsOpportunitySearchOpen(true);
     });
     opportunitySearchInputRef.current?.focus({ preventScroll: true });
+  };
+  const closeOpportunitySearch = () => {
+    flushSync(() => setIsOpportunitySearchOpen(false));
+    searchTriggerRef.current?.focus({ preventScroll: true });
   };
   const updateOpportunitySearch = (value: string) => {
     setOpportunitySearchDraft(value);
@@ -338,7 +337,7 @@ export default function AppWorkspaceShell({
   const contextualAction = (() => {
     if (isOpportunitiesRoute) {
       return {
-        label: "Search opportunities",
+        label: t("workspace.find", { defaultValue: "Search opportunities" }),
         Icon: Search,
         onClick: openOpportunitySearch,
       };
@@ -411,7 +410,7 @@ export default function AppWorkspaceShell({
     const keys = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        setIsMobileMoreOpen(false);
+        navigate(-1);
       }
       if (event.key !== "Tab" || !dialog) return;
       const items = [
@@ -430,34 +429,109 @@ export default function AppWorkspaceShell({
         first?.focus();
       }
     };
+    // The mobile-only dialog must release its scroll lock and focus trap
+    // if the viewport switches to the desktop sidebar while it is open.
+    const desktop = window.matchMedia("(min-width: 1024px)");
+    const closeOnDesktop = () => { if (desktop.matches) navigate(-1); };
+    closeOnDesktop();
+    desktop.addEventListener("change", closeOnDesktop);
     document.addEventListener("keydown", keys);
     return () => {
       document.body.style.overflow = previousOverflow;
+      desktop.removeEventListener("change", closeOnDesktop);
       document.removeEventListener("keydown", keys);
       trigger?.focus();
     };
-  }, [isMobileMoreOpen]);
+  }, [isMobileMoreOpen, navigate]);
 
   const goBack = () => {
     if (isMobilePrimaryWorkspaceRoute(pathname)) return;
-    const target = getWorkspaceBackTarget(pathname, location.state);
+    if (isProfileEditor) {
+      if (location.state?.profileEditorFromOverview) {
+        navigate(-1);
+      } else {
+        const params = new URLSearchParams(location.search);
+        params.delete("edit");
+        navigate({ pathname, search: params.toString(), hash: location.hash }, { replace: true, state: location.state });
+      }
+      return;
+    }
     const origin = location.state?.workspaceBack;
-    if (target) navigate(target, { replace: true, state: origin && typeof origin === "object" ? origin.state : undefined });
-    else setIsMobileMoreOpen(true);
+    if (origin === "previous-entry") {
+      navigate(-1);
+      return;
+    }
+    const target = getWorkspaceBackTarget(pathname, location.state);
+    navigate(target ?? "/dashboard", {
+      replace: true,
+      state: target && origin && typeof origin === "object" ? origin.state : undefined,
+    });
   };
 
-  const handleSignOut = async () => {
-    if (isSigningOut) return;
-    setIsSigningOut(true);
+  const handleAccountExit = async (action: "switch" | "logout") => {
+    if (accountAction) return;
+    setAccountAction(action);
+    setAccountError(null);
     try {
-      await signOut();
-      setIsMobileMoreOpen(false);
-      setIsAccountMenuOpen(false);
-      navigate("/");
+      if (action === "switch") {
+        await signOut(SWITCH_ACCOUNT_URL);
+      } else {
+        await signOut();
+        setIsAccountMenuOpen(false);
+        navigate("/");
+      }
+    } catch {
+      setAccountError(action);
     } finally {
-      setIsSigningOut(false);
+      setAccountAction(null);
     }
   };
+
+  const accountAvatar = (
+    <span aria-hidden="true" className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-brand text-sm font-semibold text-white">
+      {initials}
+      {user?.avatarUrl ? (
+        <img
+          src={user.avatarUrl}
+          alt=""
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 h-full w-full object-cover"
+          onError={(event) => { event.currentTarget.style.display = "none"; }}
+        />
+      ) : null}
+    </span>
+  );
+
+  const renderSwitchAccountButton = (compact: boolean) => (
+    <button
+      type="button"
+      onClick={() => void handleAccountExit("switch")}
+      disabled={accountAction !== null}
+      className={cn(
+        "flex min-h-12 w-full items-center rounded-xl text-start text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 disabled:opacity-60",
+        compact ? "gap-2.5 px-2 hover:bg-surface-elevated" : "gap-3 bg-brand/10 px-3 py-2.5 hover:bg-brand/20",
+      )}
+    >
+      <ArrowLeftRight size={18} className="shrink-0 text-brand" aria-hidden="true" />
+      <span className={compact ? "min-w-0" : "min-w-0 flex-1"}>
+        <span className="block text-sm font-semibold">
+          {accountAction === "switch" ? t("navigation.switchingAccount") : t("navigation.switchAccount")}
+        </span>
+        {!compact && (
+          <span className="mt-0.5 block text-xs leading-4 text-text-secondary">
+            {t("navigation.switchAccountDescription")}
+          </span>
+        )}
+      </span>
+      {compact && <ChevronRight size={16} className="ms-auto text-text-muted" aria-hidden="true" />}
+    </button>
+  );
+
+  const accountErrorMessage = accountError ? (
+    <p role="alert" className="px-3 py-2 text-xs font-medium text-danger">
+      {t(accountError === "switch" ? "navigation.switchAccountError" : "navigation.logOutError")}
+    </p>
+  ) : null;
 
   const handleTouchStart = (event: TouchEvent<HTMLDivElement>) => {
     const touch = event.touches[0];
@@ -542,7 +616,7 @@ export default function AppWorkspaceShell({
                   aria-label="Edutu dashboard"
                 >
                   <img
-                    src="/edutu-logo-mark.png"
+                    src="/edutu-logo-mark-small.webp"
                     alt=""
                     className="h-10 w-10 shrink-0 object-contain"
                   />
@@ -686,55 +760,6 @@ export default function AppWorkspaceShell({
                   )
                 ) : null}
                 <div ref={accountMenuRef} className="relative space-y-1.5">
-                  {isAccountMenuOpen ? (
-                    <div
-                      role="menu"
-                      aria-label="Account options"
-                      className="mb-2 rounded-xl border border-subtle bg-surface-layer p-1.5 shadow-elevated"
-                    >
-                      <NavLink
-                        to="/app/profile"
-                        role="menuitem"
-                        onClick={() => setIsAccountMenuOpen(false)}
-                        className="flex h-10 items-center gap-3 rounded-lg px-3 text-sm font-semibold text-text-secondary transition hover:bg-surface-elevated hover:text-text-primary"
-                        aria-current={
-                          isRouteActive(pathname, "/app/profile")
-                            ? "page"
-                            : undefined
-                        }
-                      >
-                        <UserCheck size={17} className="text-brand-500" />
-                        {t("navigation.profile")}
-                      </NavLink>
-                      <NavLink
-                        to="/app/settings"
-                        role="menuitem"
-                        onClick={() => setIsAccountMenuOpen(false)}
-                        className="flex h-10 items-center gap-3 rounded-lg px-3 text-sm font-semibold text-text-secondary transition hover:bg-surface-elevated hover:text-text-primary"
-                        aria-current={
-                          isRouteActive(pathname, "/app/settings")
-                            ? "page"
-                            : undefined
-                        }
-                      >
-                        <Settings size={17} className="text-brand-500" />
-                        {t("navigation.settings")}
-                      </NavLink>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => void handleSignOut()}
-                        disabled={isSigningOut}
-                        className="flex h-10 w-full items-center gap-3 rounded-lg px-3 text-sm font-semibold text-danger transition hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        <LogOut size={17} />
-                        {isSigningOut
-                          ? t("navigation.signingOut")
-                          : t("navigation.logOut")}
-                      </button>
-                    </div>
-                  ) : null}
-
                   <NavLink
                     to="/app/notifications"
                     state={{ workspaceBack: { pathname, search: location.search, hash: location.hash, state: location.state } }}
@@ -772,17 +797,16 @@ export default function AppWorkspaceShell({
                       if (!isSidebarOpen) setIsSidebarOpen(true);
                       setIsAccountMenuOpen((open) => !open);
                     }}
-                    aria-label={`Account options for ${displayName}`}
-                    aria-haspopup="menu"
+                    aria-label={t("navigation.accountOptionsFor", { name: displayName })}
+                    aria-controls={isAccountMenuOpen ? accountPanelId : undefined}
                     aria-expanded={isAccountMenuOpen}
                     className={cn(
-                      "flex h-12 w-full items-center rounded-xl text-left transition hover:bg-surface-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500",
+                      "flex h-12 w-full items-center rounded-xl text-start transition hover:bg-surface-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500",
+                      isAccountMenuOpen && "bg-surface-elevated",
                       isSidebarOpen ? "gap-3 px-1.5" : "justify-center",
                     )}
                   >
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand text-sm font-semibold text-white">
-                      {initials}
-                    </span>
+                    {accountAvatar}
                     {isSidebarOpen ? (
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-1.5 truncate text-sm font-semibold">
@@ -810,6 +834,57 @@ export default function AppWorkspaceShell({
                       />
                     ) : null}
                   </button>
+                  {isAccountMenuOpen ? (
+                    <div
+                      id={accountPanelId}
+                      role="region"
+                      aria-label={t("navigation.accountOptions")}
+                      className="absolute inset-x-0 bottom-14 z-10 max-h-[min(22rem,65dvh)] overflow-y-auto rounded-2xl border border-subtle bg-surface-layer p-2 shadow-elevated"
+                    >
+                      <NavLink
+                        to="/app/profile"
+                        onClick={() => setIsAccountMenuOpen(false)}
+                        className="flex h-10 items-center gap-3 rounded-lg px-3 text-sm font-semibold text-text-secondary transition hover:bg-surface-elevated hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                        aria-current={
+                          isRouteActive(pathname, "/app/profile")
+                            ? "page"
+                            : undefined
+                        }
+                      >
+                        <UserCheck size={17} className="text-brand-500" />
+                        {t("navigation.profile")}
+                      </NavLink>
+                      <NavLink
+                        to="/app/settings"
+                        onClick={() => setIsAccountMenuOpen(false)}
+                        className="flex h-10 items-center gap-3 rounded-lg px-3 text-sm font-semibold text-text-secondary transition hover:bg-surface-elevated hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                        aria-current={
+                          isRouteActive(pathname, "/app/settings")
+                            ? "page"
+                            : undefined
+                        }
+                      >
+                        <Settings size={17} className="text-brand-500" />
+                        {t("navigation.settings")}
+                      </NavLink>
+                      <div className="my-1.5 border-t border-subtle pt-1.5">
+                        {renderSwitchAccountButton(false)}
+                        {accountError === "switch" ? accountErrorMessage : null}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleAccountExit("logout")}
+                        disabled={accountAction !== null}
+                        className="flex h-10 w-full items-center gap-3 rounded-lg px-3 text-sm font-semibold text-danger transition hover:bg-danger/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        <LogOut size={17} />
+                        {accountAction === "logout"
+                          ? t("navigation.signingOut")
+                          : t("navigation.logOut")}
+                      </button>
+                      {accountError === "logout" ? accountErrorMessage : null}
+                    </div>
+                  ) : null}
                 </div>
               </div>
             </div>
@@ -819,7 +894,7 @@ export default function AppWorkspaceShell({
         <div
           aria-hidden={isMobileMoreOpen}
           className={cn(
-            "min-w-0 transition-[padding] duration-300 lg:pb-0 lg:pt-0",
+            "workspace-page-frame min-w-0 transition-[padding] duration-300 lg:pb-0 lg:pt-0",
             isCommunityRoute
               ? "pb-0 pt-0 lg:pl-0"
               : "pt-[calc(4rem+env(safe-area-inset-top))]",
@@ -849,14 +924,14 @@ export default function AppWorkspaceShell({
                       className={cn(
                         "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-text-secondary transition hover:bg-surface-elevated",
                       )}
-                      aria-label="Go back"
+                      aria-label={t("common.back", { defaultValue: "Go back" })}
                     >
                       <ChevronLeft size={22} />
                     </button>
                   ) : null}
                   {isHomeRoute || isOpportunitiesRoute ? (
                     <img
-                      src="/edutu-logo-mark.png"
+                      src="/edutu-logo-mark-small.webp"
                       alt=""
                       aria-hidden="true"
                       className="h-8 w-8 shrink-0 object-contain"
@@ -933,11 +1008,11 @@ export default function AppWorkspaceShell({
                           </span>
                         ) : null}
                       </NavLink>
-                      {!showMobileBottomNav ? (
+                      {!showMobileBottomNav && !isProfileEditor ? (
                         <button
                           ref={moreButtonRef}
                           type="button"
-                          onClick={() => setIsMobileMoreOpen(true)}
+                          onClick={openMobileMore}
                           aria-label="Open more workspace pages"
                           aria-expanded={isMobileMoreOpen}
                           aria-haspopup="dialog"
@@ -973,8 +1048,8 @@ export default function AppWorkspaceShell({
               <div className="flex min-h-16 items-center gap-2.5 sm:gap-3">
                 <button
                   type="button"
-                  onClick={() => setIsMobileMoreOpen(false)}
                   className="flex h-11 w-11 min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl text-text-secondary transition hover:bg-surface-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50"
+                  onClick={() => navigate(-1)}
                   aria-label="Close menu"
                 >
                   <ArrowLeft size={21} strokeWidth={1.8} />
@@ -983,7 +1058,6 @@ export default function AppWorkspaceShell({
                   <h2 id="mobile-workspace-menu-title" className="truncate text-lg font-semibold tracking-tight">
                     {t("navigation.more", { defaultValue: "More" })}
                   </h2>
-                  <p className="truncate text-[11px] leading-4 text-text-muted sm:text-xs">Your plan, tools, and account</p>
                 </div>
               </div>
             </div>
@@ -991,25 +1065,12 @@ export default function AppWorkspaceShell({
             <div className="mx-auto flex w-full max-w-xl flex-1 flex-col gap-6 px-4 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-5">
               <NavLink
                 to="/app/profile"
-                state={{ workspaceBack: "menu" }}
-                onClick={() => setIsMobileMoreOpen(false)}
+                replace={false}
+                state={{ workspaceBack: "previous-entry" }}
                 className="group flex min-h-[76px] items-center gap-3 rounded-[18px] border border-brand/15 bg-brand/5 p-3.5 transition hover:bg-brand/10 active:scale-[0.99]"
                 aria-current={isRouteActive(pathname, "/app/profile") ? "page" : undefined}
               >
-                <span className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-brand text-sm font-semibold text-white">
-                  <span>{initials}</span>
-                  {user?.avatarUrl ? (
-                    <img
-                      src={user.avatarUrl}
-                      alt=""
-                      referrerPolicy="no-referrer"
-                      className="absolute inset-0 h-full w-full object-cover"
-                      onError={(event) => {
-                        event.currentTarget.style.display = "none";
-                      }}
-                    />
-                  ) : null}
-                </span>
+                {accountAvatar}
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-semibold text-text-primary">
                     {displayName}
@@ -1022,28 +1083,15 @@ export default function AppWorkspaceShell({
               </NavLink>
 
               <section aria-labelledby="more-plan-heading">
-                <div className="mb-3">
-                    <h3 id="more-plan-heading" className="font-display text-lg font-semibold tracking-tight text-text-primary">My Plan</h3>
-                    <p className="mt-0.5 text-sm text-text-muted">Jump to a stage in your opportunity journey.</p>
-                </div>
+                <h3 id="more-plan-heading" className="mb-3 text-sm font-semibold text-text-primary">{t("navigation.myPlan")}</h3>
                 <div className="grid grid-cols-2 gap-2">
-                  {planStageShortcuts.map(({ stage, label, icon: Icon, iconClass }) => (
-                    <NavLink
+                  {planStageShortcuts.map(({ stage, label }) => (
+                    <MoreShortcutCard
                       key={stage}
                       to={`/app/my-plan/stage/${stage}`}
-                      state={{ workspaceBack: "menu" }}
-                      onClick={() => setIsMobileMoreOpen(false)}
-                      className={cn(
-                        "flex min-h-[52px] min-w-0 items-center gap-2 rounded-xl border px-2.5 text-xs font-semibold text-text-secondary transition hover:border-brand/25 hover:text-brand active:scale-[0.99]",
-                        planStageStyles[stage],
-                      )}
-                    >
-                      <span className={cn("flex h-7 w-7 shrink-0 items-center justify-center rounded-lg", iconClass)}>
-                        <Icon size={16} aria-hidden="true" />
-                      </span>
-                      <span className="min-w-0 flex-1">{t(`myPlan.stages.${stage}`, { defaultValue: label })}</span>
-                      <ChevronRight size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
-                    </NavLink>
+                      kind={stage}
+                      label={t(`myPlan.stages.${stage}`, { defaultValue: label })}
+                    />
                   ))}
                 </div>
               </section>
@@ -1053,65 +1101,69 @@ export default function AppWorkspaceShell({
                 return (
                   <section key={group.label} aria-labelledby={`more-${group.label.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`}>
                     <h3 id={`more-${group.label.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`} className="mb-3 px-0.5 text-sm font-semibold text-text-primary">
-                      {group.label}
+                      {t(group.titleKey)}
                     </h3>
                     <div className={isAccountGroup ? "flex flex-col" : "grid grid-cols-2 gap-2"}>
-                    {group.items.map((item) => {
-                    const Icon = workspaceNavIcons[item.icon];
-                    const active = isRouteActive(pathname, item.to, item.exact);
-                    const style = moreShortcutStyles[item.icon];
-                    return (
-                      <NavLink
-                        key={item.to}
-                        to={item.to}
-                        state={item.to === "/app/coach" ? { coachBackground: location } : { workspaceBack: "menu" }}
-                        onClick={() => setIsMobileMoreOpen(false)}
-                        className={cn(
-                          isAccountGroup
-                            ? "flex min-h-14 min-w-0 items-center gap-3 border-b border-subtle px-2 py-3 text-left text-text-primary transition hover:text-brand active:scale-[0.99] last:border-b-0"
-                            : "flex min-h-[76px] min-w-0 items-center gap-2.5 rounded-xl border p-3 text-left text-text-secondary transition hover:-translate-y-0.5 hover:shadow-soft active:scale-[0.99]",
-                          !isAccountGroup && (style?.card ?? "border-subtle bg-surface-layer"),
-                          active && (isAccountGroup ? "text-brand" : (style?.active ?? "border-brand/30 bg-brand/5 text-brand")),
-                        )}
-                        aria-current={active ? "page" : undefined}
-                      >
-                        <span className={cn(
-                          "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl",
-                          isAccountGroup ? "text-text-secondary" : (style?.icon ?? "bg-brand/10 text-brand"),
-                        )}>
-                          <Icon size={18} />
-                        </span>
-                        <span className={cn("min-w-0 flex-1 font-semibold leading-tight", isAccountGroup ? "text-sm" : "line-clamp-2 text-[13px]")}>
-                          {item.icon === "documents"
-                            ? t("navigation.documentShort", { defaultValue: "Document" })
-                            : item.icon === "alerts"
-                              ? t("navigation.alertsShort", { defaultValue: "Alerts" })
-                              : t(item.label)}
-                        </span>
-                        <ChevronRight size={15} className="shrink-0 text-text-muted" />
-                      </NavLink>
-                    );
-                    })}
+                      {group.items.map((item) => {
+                        const active = isRouteActive(pathname, item.to, item.exact);
+                        if (isIllustratedShortcut(item.icon)) {
+                          return (
+                            <MoreShortcutCard
+                              key={item.to}
+                              to={item.to}
+                              kind={item.icon}
+                              active={active}
+                              label={item.icon === "documents"
+                                ? t("navigation.documentShort", { defaultValue: "Document" })
+                                : t(item.label)}
+                            />
+                          );
+                        }
+
+                        const Icon = workspaceNavIcons[item.icon];
+                        return (
+                          <NavLink
+                            key={item.to}
+                            to={item.to}
+                            replace={false}
+                            state={{ workspaceBack: "previous-entry" }}
+                            className={cn(
+                              "flex min-h-14 items-center gap-3 border-b border-subtle px-2 py-3 text-sm font-semibold text-text-primary transition last:border-b-0 hover:text-brand",
+                              active && "text-brand",
+                            )}
+                            aria-current={active ? "page" : undefined}
+                          >
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center text-text-secondary">
+                              <Icon size={18} aria-hidden="true" />
+                            </span>
+                            <span className="min-w-0 flex-1">{t(item.label)}</span>
+                            <ChevronRight size={15} className="shrink-0 text-text-muted" aria-hidden="true" />
+                          </NavLink>
+                        );
+                      })}
                     </div>
                   </section>
                 );
               })}
 
               <div className="border-t border-subtle pt-4">
+                {renderSwitchAccountButton(true)}
+                {accountError === "switch" ? accountErrorMessage : null}
                 <button
                   type="button"
-                  onClick={() => void handleSignOut()}
-                  disabled={isSigningOut}
+                  onClick={() => void handleAccountExit("logout")}
+                  disabled={accountAction !== null}
                   className="flex min-h-12 w-full items-center justify-between rounded-xl px-2 text-sm font-semibold text-danger transition hover:bg-danger/5 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <span className="flex items-center gap-2.5">
                     <LogOut size={18} />
-                    {isSigningOut
+                    {accountAction === "logout"
                       ? t("navigation.signingOut")
                       : t("navigation.logOut")}
                   </span>
                   <ChevronRight size={16} className="text-danger/60" />
                 </button>
+                {accountError === "logout" ? accountErrorMessage : null}
               </div>
             </div>
           </div>
@@ -1122,7 +1174,7 @@ export default function AppWorkspaceShell({
           <div
             data-keyboard-hide={!isOpportunitySearchOpen ? "" : undefined}
             data-keyboard-avoid={isOpportunitySearchOpen ? "" : undefined}
-            className={cn("pointer-events-none fixed inset-x-0 bottom-0 z-50 px-3 pb-[max(env(safe-area-inset-bottom),0.5rem)] lg:hidden", isOpportunitySearchOpen && "workspace-search-dock")}
+            className={cn("workspace-mobile-dock pointer-events-none fixed inset-x-0 bottom-0 z-50 px-3 pb-[max(env(safe-area-inset-bottom),0.5rem)] lg:hidden", isOpportunitySearchOpen && "workspace-search-dock")}
           >
             <nav
               className={cn(
@@ -1174,7 +1226,7 @@ export default function AppWorkspaceShell({
                 <button
                   ref={moreButtonRef}
                   type="button"
-                  onClick={() => setIsMobileMoreOpen(true)}
+                  onClick={openMobileMore}
                   aria-label={t("navigation.more", { defaultValue: "More" })}
                   aria-expanded={isMobileMoreOpen}
                   aria-haspopup="dialog"
@@ -1192,25 +1244,14 @@ export default function AppWorkspaceShell({
                 </button>
               </div>
               </LiquidGlass> : null}
-              <LiquidGlass
-                className={cn(
-                  "workspace-nav-glass h-[60px] shrink-0 overflow-hidden",
-                  isOpportunitySearchOpen
-                    ? "workspace-nav-glass--search min-w-0 flex-1"
-                    : "workspace-nav-glass--action workspace-nav-glass--action-circle w-[60px]",
-                )}
-                style={{ width: isOpportunitySearchOpen ? "calc(100% - 68px)" : 60, transition: "width 360ms cubic-bezier(0.22, 1, 0.36, 1)" }}
-                radius={30} strength={18} blur={10} tint={12} chroma={0.15} mode="frost"
-              >
-              <div className="ps-glass__content h-full">
               {isOpportunitySearchOpen ? (
                 <form
                   role="search"
                   onSubmit={(event) => event.preventDefault()}
-                  className="workspace-search-form flex h-full min-w-0 items-center gap-1 rounded-full ps-4 pe-2"
+                  className="workspace-search-form flex h-[52px] min-w-0 flex-1 items-center gap-1 ps-4 pe-1"
                 >
                   <Search size={19} strokeWidth={2} className="me-1 shrink-0 text-text-muted" aria-hidden="true" />
-                  <label className="sr-only" htmlFor="glass-opportunity-search">Search opportunities</label>
+                  <label className="sr-only" htmlFor="glass-opportunity-search">{t("workspace.find", { defaultValue: "Search opportunities" })}</label>
                   <input
                     ref={opportunitySearchInputRef}
                     id="glass-opportunity-search"
@@ -1219,8 +1260,13 @@ export default function AppWorkspaceShell({
                     autoCapitalize="none"
                     value={opportunitySearchDraft}
                     onChange={(event) => updateOpportunitySearch(event.target.value)}
-                    onKeyDown={(event) => { if (event.key === "Escape") setIsOpportunitySearchOpen(false); }}
-                    placeholder="Search"
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") {
+                        event.preventDefault();
+                        closeOpportunitySearch();
+                      }
+                    }}
+                    placeholder={t("common.search")}
                     className="workspace-search-input min-w-0 flex-1 appearance-none rounded-full border-0 bg-transparent text-[17px] text-text-primary shadow-none outline-none ring-0 placeholder:text-text-muted focus:border-0 focus:outline-none focus:ring-0 [color-scheme:light] dark:[color-scheme:dark] [&::-webkit-search-cancel-button]:hidden"
                   />
                   <button
@@ -1235,48 +1281,53 @@ export default function AppWorkspaceShell({
                     <SlidersHorizontal size={20} strokeWidth={1.8} aria-hidden="true" />
                   </button>
                 </form>
-              ) : contextualAction ? (
-                <button
-                  type="button"
-                  onClick={contextualAction.onClick}
-                  aria-label={contextualAction.label}
-                  title={contextualAction.label}
-                  className="flex h-[60px] w-[60px] items-center justify-center rounded-full text-white transition hover:bg-white/10 active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white"
+              ) : (
+                <LiquidGlass
+                  className="workspace-nav-glass workspace-nav-glass--action workspace-nav-glass--action-circle h-[60px] w-[60px] shrink-0 overflow-hidden"
+                  radius={30} strength={18} blur={10} tint={12} chroma={0.15} mode="frost"
                 >
-                  <contextualAction.Icon size={28} strokeWidth={2.2} aria-hidden="true" />
-                </button>
-              ) : mobilePrimaryWorkspaceNavItems
-                .filter((item) => item.icon === "coach")
-                .map((item) => {
-                  const active = isWorkspaceTabActive(pathname, item);
-                  return (
-                    <Link
-                      key={item.to}
-                      to={item.to}
-                      aria-label={t(item.label)}
-                      title={t(item.label)}
-                      state={{ coachBackground: location }}
-                      aria-current={active ? (pathname === item.to ? "page" : "location") : undefined}
-                      className={cn(
-                        "flex h-[60px] w-[60px] items-center justify-center rounded-full text-white transition hover:bg-white/10 active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white",
-                        active && "bg-white/10",
-                      )}
-                    >
-                      <AiSparkGlyph size={28} color="#FFFFFF" filled />
-                    </Link>
-                  );
-                })}
-              </div>
-              </LiquidGlass>
+                  <div className="ps-glass__content h-full">
+                    {contextualAction ? (
+                      <button
+                        ref={isOpportunitiesRoute ? searchTriggerRef : undefined}
+                        type="button"
+                        onClick={contextualAction.onClick}
+                        aria-label={contextualAction.label}
+                        title={contextualAction.label}
+                        className="flex h-[60px] w-[60px] items-center justify-center rounded-full text-white transition hover:bg-white/10 active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white"
+                      >
+                        <contextualAction.Icon size={28} strokeWidth={2.2} aria-hidden="true" />
+                      </button>
+                    ) : mobilePrimaryWorkspaceNavItems
+                      .filter((item) => item.icon === "coach")
+                      .map((item) => {
+                        const active = isWorkspaceTabActive(pathname, item);
+                        return (
+                          <Link
+                            key={item.to}
+                            to={item.to}
+                            aria-label={t(item.label)}
+                            title={t(item.label)}
+                            state={{ coachBackground: location }}
+                            aria-current={active ? (pathname === item.to ? "page" : "location") : undefined}
+                            className={cn(
+                              "flex h-[60px] w-[60px] items-center justify-center rounded-full text-white transition hover:bg-white/10 active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white",
+                              active && "bg-white/10",
+                            )}
+                          >
+                            <AiSparkGlyph size={28} color="#FFFFFF" filled />
+                          </Link>
+                        );
+                      })}
+                  </div>
+                </LiquidGlass>
+              )}
               {isOpportunitySearchOpen ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    opportunitySearchInputRef.current?.blur();
-                    setIsOpportunitySearchOpen(false);
-                  }}
-                  aria-label="Close search"
-                  className="workspace-search-dismiss grid h-[60px] w-[60px] shrink-0 place-items-center rounded-full text-text-primary transition active:scale-95"
+                  onClick={closeOpportunitySearch}
+                  aria-label={t("common.close", { defaultValue: "Close search" })}
+                  className="workspace-search-dismiss grid h-[52px] w-[52px] shrink-0 place-items-center rounded-full text-text-primary transition active:scale-95"
                 >
                   <X size={25} strokeWidth={1.8} aria-hidden="true" />
                 </button>

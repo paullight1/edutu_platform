@@ -5,11 +5,12 @@ import { CvService } from "./cv.service";
 import { LinkedInImportService } from "./linkedin-import.service";
 import { AiModule } from "../ai";
 import { MonetizationModule } from "../monetization/monetization.module";
+import { UploadsModule } from "../uploads/uploads.module";
 
 @Module({
-  imports: [AiModule, MonetizationModule],
+  imports: [AiModule, MonetizationModule, UploadsModule],
   controllers: [CvController],
   providers: [CvEditorService, CvService, LinkedInImportService],
-  exports: [CvService],
+  exports: [CvService, CvEditorService],
 })
 export class CvModule {}

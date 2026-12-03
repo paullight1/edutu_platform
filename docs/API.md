@@ -55,6 +55,7 @@ Run commands from that directory.
 ### Public and Catalog Routes
 
 - `GET /opportunities`
+- `GET /opportunities/search` with `q` and optional `mode`. Use `mode=lexical` for keyword and typo-tolerant search without an embedding request. The default `hybrid` mode also uses semantic ranking when available.
 - `GET /opportunities/:id`
 - `GET /opportunities/apify-sync`
 - `GET /blog`
@@ -143,6 +144,7 @@ Run commands from that directory.
 - `POST /ai/routes`
 - `POST /ai/test`
 - `POST /api/scraper/run`
+- `POST /api/scraper/backfill` accepts `{"eligibilityOnly":true,"limit":40}` to recheck active scraped listings that lack an eligibility review. This mode updates only their eligibility and modification time. A provider rule the engine cannot evaluate leaves the listing available for browsing.
 - `GET /api/scraper/sources`
 - `POST /api/scraper/sources`
 - `PATCH /api/scraper/sources/:id`

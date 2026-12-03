@@ -3,7 +3,7 @@
  * Centralized HTTP client with error handling, retry logic, and TypeScript support
  */
 
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { readBoundedCache, writeBoundedCache } from '../packages/core/src/services/boundedCache';
 import { getConfig } from './config';
 
 export interface ApiError {
@@ -28,8 +28,11 @@ export interface RequestConfig {
   params?: Record<string, string>;
 }
 
-const DEFAULT_TIMEOUT = 15000;
-const DEFAULT_RETRIES = 3;
+// Mobile screens should fail over to their cache quickly. The old defaults
+// could block one request for ~64 seconds (4 × 15s plus backoff), which made a
+// healthy-but-slow backend look like a frozen app.
+const DEFAULT_TIMEOUT = 8000;
+const DEFAULT_RETRIES = 1;
 const API_CACHE_PREFIX = 'edutu_api_cache:';
 
 class ApiClient {
@@ -45,13 +48,15 @@ class ApiClient {
 
   private buildCacheKey(endpoint: string, params?: Record<string, string>): string {
     const query = params ? new URLSearchParams(params).toString() : '';
-    return `${API_CACHE_PREFIX}${endpoint}${query ? `?${query}` : ''}`;
+    const owner = this.defaultHeaders['x-user-id'];
+    // Authenticated data without a provable owner must never be persisted.
+    return `${API_CACHE_PREFIX}v2:${owner || 'public'}:${endpoint}${query ? `?${query}` : ''}`;
   }
 
   private async readCachedResponse<T>(endpoint: string, params?: Record<string, string>): Promise<T | null> {
     try {
-      const cached = await AsyncStorage.getItem(this.buildCacheKey(endpoint, params));
-      return cached ? (JSON.parse(cached) as T) : null;
+      if (this.defaultHeaders.Authorization && !this.defaultHeaders['x-user-id']) return null;
+      return await readBoundedCache<T>(this.buildCacheKey(endpoint, params));
     } catch {
       return null;
     }
@@ -59,7 +64,8 @@ class ApiClient {
 
   private async cacheResponse<T>(endpoint: string, data: T, params?: Record<string, string>): Promise<void> {
     try {
-      await AsyncStorage.setItem(this.buildCacheKey(endpoint, params), JSON.stringify(data));
+      if (this.defaultHeaders.Authorization && !this.defaultHeaders['x-user-id']) return;
+      await writeBoundedCache(this.buildCacheKey(endpoint, params), data);
     } catch {
       // Ignore cache write failures.
     }
@@ -77,6 +83,7 @@ class ApiClient {
    */
   clearAuthToken(): void {
     delete this.defaultHeaders['Authorization'];
+    delete this.defaultHeaders['x-user-id'];
   }
 
   /**
@@ -136,10 +143,12 @@ class ApiClient {
 
     let lastError: ApiError | null = null;
 
-    for (let attempt = 0; attempt <= retries; attempt++) {
+    const retryCount = method === 'GET' ? retries : 0;
+    for (let attempt = 0; attempt <= retryCount; attempt++) {
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), timeout);
+        timeoutId = setTimeout(() => controller.abort(), timeout);
 
         const response = await fetch(url, {
           method,
@@ -147,8 +156,6 @@ class ApiClient {
           body: body ? JSON.stringify(body) : undefined,
           signal: controller.signal,
         });
-
-        clearTimeout(timeoutId);
 
         if (!response.ok) {
           const errorData = await response.json().catch(() => ({}));
@@ -164,13 +171,13 @@ class ApiClient {
         }
 
         const data = await response.json().catch(() => ({} as T));
-        if (method === 'GET') {
-          await this.cacheResponse(endpoint, data, params);
+        if (method === 'GET' && !mergedHeaders.Authorization && !mergedHeaders.authorization && !mergedHeaders['x-user-id']) {
+          void this.cacheResponse(endpoint, data, params);
         }
         return { ok: true, data };
 
       } catch (error) {
-        const isLastAttempt = attempt === retries;
+        const isLastAttempt = attempt === retryCount;
         
         if (error instanceof Error) {
           if (error.name === 'AbortError') {
@@ -186,13 +193,15 @@ class ApiClient {
         }
 
         if (!isLastAttempt) {
-          const delay = Math.pow(2, attempt) * 500;
+          const delay = Math.pow(2, attempt) * 250;
           await this.sleep(delay);
         }
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
       }
     }
 
-    if (method === 'GET') {
+    if (method === 'GET' && !mergedHeaders.Authorization && !mergedHeaders.authorization && !mergedHeaders['x-user-id']) {
       const cachedData = await this.readCachedResponse<T>(endpoint, params);
       if (cachedData) {
         return {

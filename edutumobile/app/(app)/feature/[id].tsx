@@ -90,7 +90,7 @@ export default function WebFeatureScreen() {
                 style={[styles.container, { backgroundColor: colors.background }]}
                 edges={['top', 'left', 'right']}
             >
-                <ScreenHeader title="" showBack onBack={goBack} />
+                <ScreenHeader flat title="" showBack onBack={goBack} />
                 <View style={styles.centered}>
                     <ActivityIndicator color={colors.accent} />
                 </View>
@@ -104,7 +104,7 @@ export default function WebFeatureScreen() {
                 style={[styles.container, { backgroundColor: colors.background }]}
                 edges={['top', 'left', 'right']}
             >
-                <ScreenHeader title="Not available" showBack onBack={goBack} />
+                <ScreenHeader flat title="Not available" showBack onBack={goBack} />
                 <View style={styles.centered}>
                     <Text style={[styles.message, { color: colors.foreground }]}>
                         This feature isn&apos;t available right now.
@@ -140,7 +140,7 @@ export default function WebFeatureScreen() {
             style={[styles.container, { backgroundColor: colors.background }]}
             edges={['top', 'left', 'right']}
         >
-            <ScreenHeader
+            <ScreenHeader flat
                 title={feature.title}
                 subtitle={feature.subtitle || undefined}
                 showBack
@@ -202,7 +202,7 @@ const styles = StyleSheet.create({
     },
     buttonText: {
         color: '#FFFFFF',
-        fontWeight: '700',
+        fontWeight: '500',
         fontSize: 15,
     },
 });

@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 
 import type { DeadlineItem } from '../packages/core/src/services/deadlines';
-import { getDeadlineBadge } from '../packages/core/src/utils/deadline';
+import { getDeadlineBadge, parseDeadline } from '../packages/core/src/utils/deadline';
 import {
   updateDeadlineWidgetTimeline,
   type DeadlineWidgetItem,
@@ -31,6 +31,7 @@ import {
 } from './opportunityWidgetSync';
 import { updateOpportunityWidgetTimeline } from '../widgets/OpportunityWidget';
 import { getWidgetImageUri } from './widgetImageCache';
+import { hasWidgetsNativeModule } from './widgetsNative';
 import { getWidgetLogoUri } from './widgetLogo';
 import { getWidgetMascotUri } from './widgetMascot';
 import { updateNextStepWidget, type NextStepWidgetProps } from '../widgets/NextStepWidget';
@@ -48,13 +49,15 @@ import { selectNextSteps } from './nextStepWidget';
  */
 
 const ANDROID_NEXT_STEP_FILE = 'edutu_widget_next_step.json';
+const ANDROID_TOP_MATCHES_LEGACY_FILE = 'edutu_widget_items.json';
+const ANDROID_TOP_MATCHES_FILE = 'edutu_widget_top_matches_v2.json';
 let widgetDataGeneration = 0;
 let nextStepOwner: string | null = null;
 
 const ANDROID_DEADLINES_FILE = 'edutu_widget_deadlines.json';
 const ANDROID_TRENDING_FILE = 'edutu_widget_trending.json';
 const ANDROID_NEWS_FILE = 'edutu_widget_news.json';
-const DEADLINES_CACHE_KEY = 'edutu-widget-deadlines-cache-v1';
+const DEADLINES_CACHE_KEY = 'edutu-widget-deadlines-cache-v2';
 
 // Matches the opportunity widget: enough midnights that every relative label
 // ("Closes today" … "14 days left") ticks over before the next sync.
@@ -77,14 +80,10 @@ export async function clearWidgetSuiteData(): Promise<void> {
   lastWidgetSyncOwner = null;
   lastWidgetSyncAt = 0;
   publishNextStepWidget({ items: [], state: 'signed_out' });
-  await Promise.all([
-    AsyncStorage.removeItem(DEADLINES_CACHE_KEY),
-    AsyncStorage.removeItem('@edutu_opportunity_widget_snapshot:v1'),
-  ]);
   try {
     if (Platform.OS === 'android') {
       const { File, Paths } = require('expo-file-system') as typeof import('expo-file-system');
-      for (const fileName of ['edutu_widget_items.json', ANDROID_DEADLINES_FILE, ANDROID_TRENDING_FILE, ANDROID_NEWS_FILE]) {
+      for (const fileName of [ANDROID_TOP_MATCHES_LEGACY_FILE, ANDROID_TOP_MATCHES_FILE, ANDROID_DEADLINES_FILE, ANDROID_TRENDING_FILE, ANDROID_NEWS_FILE]) {
         const file = new File(Paths.document, fileName);
         if (file.exists) file.delete();
       }
@@ -99,6 +98,11 @@ export async function clearWidgetSuiteData(): Promise<void> {
   updateTrendingGridWidgetTimeline([]);
   updateTrendingTickerWidgetTimeline([]);
   updateTrendingThumbListWidgetTimeline([]);
+  await Promise.allSettled([
+    AsyncStorage.removeItem(DEADLINES_CACHE_KEY),
+    AsyncStorage.removeItem('edutu-widget-deadlines-cache-v1'),
+    AsyncStorage.removeItem('@edutu_opportunity_widget_snapshot:v1'),
+  ]);
 }
 
 function formatCountdown(deadline?: string | null, now?: Date): string {
@@ -110,9 +114,8 @@ function formatCountdown(deadline?: string | null, now?: Date): string {
 
 /** "22" / "May" pieces for the calendar rail; empty when the deadline isn't a date. */
 function dateRailParts(deadline?: string | null): { dateDay: string; dateMonth: string } {
-  if (!deadline) return { dateDay: '', dateMonth: '' };
-  const parsed = new Date(deadline);
-  if (Number.isNaN(parsed.getTime())) return { dateDay: '', dateMonth: '' };
+  const parsed = parseDeadline(deadline);
+  if (!parsed) return { dateDay: '', dateMonth: '' };
   return { dateDay: String(parsed.getDate()), dateMonth: MONTHS_SHORT[parsed.getMonth()] };
 }
 
@@ -150,41 +153,51 @@ export interface SyncDeadlineWidgetOptions {
   now?: Date;
 }
 
-async function loadDeadlines(options: SyncDeadlineWidgetOptions): Promise<DeadlineItem[]> {
-  if (options.fetchDeadlines) {
-    return options.fetchDeadlines();
-  }
+async function loadDeadlines(
+  options: SyncDeadlineWidgetOptions,
+  generation: number,
+): Promise<DeadlineItem[] | null> {
+  if (options.fetchDeadlines) return options.fetchDeadlines();
+  const { userId, getToken } = options;
+  // An unauthenticated background run leaves the dated WidgetKit timeline in place.
+  if (!userId) return null;
 
-  if (options.userId) {
-    try {
-      // Lazily required: pulls in supabase + the product API client, neither of
-      // which should load (or crash) in headless/background contexts.
-      const { fetchOpportunityDeadlines } =
-        require('../packages/core/src/services/deadlines') as typeof import('../packages/core/src/services/deadlines');
-      const { supabase } = require('./supabase') as typeof import('./supabase');
-      const fresh = await fetchOpportunityDeadlines(supabase, options.userId, options.getToken);
-      await AsyncStorage.setItem(DEADLINES_CACHE_KEY, JSON.stringify(fresh)).catch(() => undefined);
-      return fresh;
-    } catch {
-      // fall through to cache
-    }
-  }
-
-  // Headless (background task) or fetch failure: reuse the last synced list —
-  // deadline labels still recompute correctly from raw dates.
   try {
-    const cached = await AsyncStorage.getItem(DEADLINES_CACHE_KEY);
-    const parsed = cached ? JSON.parse(cached) : null;
-    return Array.isArray(parsed) ? parsed : [];
+    const { fetchOpportunityDeadlines } =
+      require('../packages/core/src/services/deadlines') as typeof import('../packages/core/src/services/deadlines');
+    const { supabase } = require('./supabase') as typeof import('./supabase');
+    const fresh = await fetchOpportunityDeadlines(supabase, userId, getToken);
+    if (generation !== widgetDataGeneration) return null;
+    await AsyncStorage.setItem(DEADLINES_CACHE_KEY, JSON.stringify({ userId, items: fresh })).catch(() => undefined);
+    return fresh;
   } catch {
-    return [];
+    try {
+      const cached = await AsyncStorage.getItem(DEADLINES_CACHE_KEY);
+      const parsed = cached ? JSON.parse(cached) : null;
+      return parsed?.userId === userId && Array.isArray(parsed.items) ? parsed.items : null;
+    } catch {
+      return null;
+    }
   }
 }
 
-function mapDeadlineItem(item: DeadlineItem, now?: Date): DeadlineWidgetItem {
+interface DeadlineWidgetExtras {
+  logoUri?: string;
+  artwork?: ReadonlyMap<string, string | undefined>;
+}
+
+async function getDeadlineArtwork(lead: DeadlineItem): Promise<string | undefined> {
+  const { getCachedOpportunity, getOpportunity } =
+    require('../packages/core/src/services/opportunities') as typeof import('../packages/core/src/services/opportunities');
+  const opportunity = await getCachedOpportunity(lead.opportunityId) ?? await getOpportunity(lead.opportunityId);
+  return getWidgetImageUri(opportunity?.image);
+}
+
+function mapDeadlineItem(item: DeadlineItem, now?: Date, imageUri?: string): DeadlineWidgetItem {
   const badge = getDeadlineBadge(item.deadline, now);
   return {
     title: item.title,
+    imageUri,
     organization: item.organization || 'Edutu',
     deadline: formatCountdown(item.deadline, now),
     ...dateRailParts(item.deadline),
@@ -200,13 +213,13 @@ function mapDeadlineItem(item: DeadlineItem, now?: Date): DeadlineWidgetItem {
 export function getDeadlineWidgetProps(
   deadlines: DeadlineItem[],
   now: Date = new Date(),
-  extras: { logoUri?: string } = {},
+  extras: DeadlineWidgetExtras = {},
 ): DeadlineWidgetProps {
   const upcoming = deadlines
     .filter((item) => Boolean(item.title))
     .filter((item) => getDeadlineBadge(item.deadline, now).level !== 'expired')
     .slice(0, 6)
-    .map((item) => mapDeadlineItem(item, now));
+    .map((item) => mapDeadlineItem(item, now, extras.artwork?.get(item.opportunityId)));
 
   return {
     items: upcoming,
@@ -218,7 +231,7 @@ export function getDeadlineWidgetProps(
 export function getDeadlineWidgetTimeline(
   deadlines: DeadlineItem[],
   now: Date = new Date(),
-  extras: { logoUri?: string } = {},
+  extras: DeadlineWidgetExtras = {},
 ): DeadlineWidgetTimelineEntry[] {
   const entries: DeadlineWidgetTimelineEntry[] = [
     { date: now, props: getDeadlineWidgetProps(deadlines, now, extras) },
@@ -235,13 +248,15 @@ export function getDeadlineWidgetTimeline(
 
 export async function syncDeadlineWidget(options: SyncDeadlineWidgetOptions = {}): Promise<void> {
   try {
-    const deadlines = await loadDeadlines(options);
+    const generation = widgetDataGeneration;
+    const deadlines = await loadDeadlines(options, generation);
+    if (!deadlines || generation !== widgetDataGeneration) return;
     const now = options.now ?? new Date();
 
     writeAndroidWidgetFile(
       ANDROID_DEADLINES_FILE,
       deadlines
-        .filter((item) => Boolean(item.title))
+        .filter((item) => Boolean(item.title) && getDeadlineBadge(item.deadline, now).level !== 'expired')
         .slice(0, 8)
         .map((item) => ({
           title: item.title,
@@ -251,7 +266,17 @@ export async function syncDeadlineWidget(options: SyncDeadlineWidgetOptions = {}
           opportunityId: item.opportunityId || '',
         })),
     );
-    updateDeadlineWidgetTimeline(getDeadlineWidgetTimeline(deadlines, now, { logoUri: options.logoUri }));
+    const extras = { logoUri: options.logoUri };
+    updateDeadlineWidgetTimeline(getDeadlineWidgetTimeline(deadlines, now, extras));
+    if (!hasWidgetsNativeModule()) return;
+    const lead = deadlines.find((item) => item.opportunityId && item.title && getDeadlineBadge(item.deadline, now).level !== 'expired');
+    if (!lead) return;
+
+    const imageUri = await getDeadlineArtwork(lead);
+    if (imageUri && generation === widgetDataGeneration) {
+      const artwork = new Map([[lead.opportunityId, imageUri]]);
+      updateDeadlineWidgetTimeline(getDeadlineWidgetTimeline(deadlines, now, { ...extras, artwork }));
+    }
   } catch {
     // Best effort.
   }
@@ -419,9 +444,9 @@ async function syncTrendingImageWidgets(
 
   const top = rows.slice(0, 6);
   const base = await Promise.all(
-    top.map(async (row, index) => ({
+    top.map(async (row) => ({
       row,
-      imageUri: await getWidgetImageUri(row.imageUrl, `trend-${index}`),
+      imageUri: await getWidgetImageUri(row.imageUrl),
     })),
   );
   if (!base.length) return;
@@ -559,6 +584,7 @@ let lastWidgetSyncAt = 0;
 export async function syncWidgetSuite(options: SyncWidgetSuiteOptions = {}): Promise<void> {
   const owner = options.userId ?? 'guest';
   if (options.getToken && nextStepOwner !== owner) {
+    if (nextStepOwner !== null) updateDeadlineWidgetTimeline([]);
     nextStepOwner = owner;
     widgetDataGeneration += 1;
     publishNextStepWidget({ items: [], state: options.userId ? 'unavailable' : 'signed_out' });

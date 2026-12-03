@@ -1,8 +1,8 @@
 {
   "header": {
-    "title": "CV Builder"
+    "title": "CV builder"
   },
-  "loading": "Loading CV Builder...",
+  "loading": "Loading CV builder...",
   "defaults": {
     "myCv": "My CV",
     "untitled": "Untitled CV",
@@ -24,6 +24,10 @@
       "title": "Import from LinkedIn",
       "subtitle": "Use your profile context to draft a stronger first version with AI."
     },
+    "import": {
+      "title": "Import CV files",
+      "subtitle": "Select several PDF, Word, or text CVs. Each becomes an editable version for Auto Apply."
+    },
     "tailor": {
       "title": "Tailor to an opportunity",
       "subtitle": "Match your CV against scholarships, internships, and programs in your bank."
@@ -31,7 +35,7 @@
   },
   "sections": {
     "yourCvs": "Your CVs",
-    "chooseTemplate": "Choose a Template",
+    "chooseTemplate": "Choose a template",
     "chooseTemplateSubtitle": "Each one exports a genuinely different document — tap to see yours in it."
   },
   "alerts": {
@@ -126,7 +130,7 @@
     "badgeFallback": "Template",
     "proBadge": "Pro",
     "unlock": "Unlock Template",
-    "use": "Use Template",
+    "use": "Use template",
     "tapToPreview": "Tap to preview sample",
     "tapToPreviewOwn": "Tap to preview with your CV",
     "sampleFallback": "Sample data — build a CV to preview your own",
@@ -182,6 +186,20 @@
     "uploadExport": "Upload LinkedIn export (PDF or ZIP)",
     "uploadHint": "On LinkedIn: your profile → \"More → Save to PDF\", or Settings → \"Get a copy of your data\". This imports your real experience, education and skills — no third-party scraper.",
     "importedFromFile": "We imported your LinkedIn export. Review each section and add measurable results."
+  },
+  "cvImport": {
+    "title": "Import CV files",
+    "description": "Edutu keeps each original in My Documents, then creates a separate editable CV. Review every version before using it for an application.",
+    "queued": "Waiting",
+    "uploading": "Saving the original…",
+    "reading": "Reading facts with AI…",
+    "ready": "Ready to review",
+    "review": "Review",
+    "fileFailed": "Could not import this file. The original is still in My Documents.",
+    "parseFailed": "We could not read this file. The original is still in My Documents.",
+    "syncRequired": "Imported on this device, but it could not sync to Auto Apply. Reconnect and try again.",
+    "completed": "Imported {{count}} CVs. Review them before Auto Apply.",
+    "footnote": "AI only copies facts it can read from the file. It does not add qualifications, dates, or results."
   },
   "tailorModal": {
     "title": "AI CV Tailoring",

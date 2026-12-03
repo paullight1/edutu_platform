@@ -14,7 +14,9 @@ interface Policy {
 }
 export default function AccessSummary({
   action,
+  showWalletLink = true,
 }: {
+  showWalletLink?: boolean;
   action:
     | "chatMessage"
     | "cvAi"
@@ -32,7 +34,12 @@ export default function AccessSummary({
     setError(null);
     const refresh = () => {
       request<Policy>("/monetization/access", { signal: c.signal })
-        .then(setPolicy)
+        .then((value) => {
+          if (!c.signal.aborted) {
+            setPolicy(value);
+            setError(null);
+          }
+        })
         .catch((e) => {
           if (!c.signal.aborted) setError(errorMessage(e));
         });
@@ -72,9 +79,11 @@ export default function AccessSummary({
           {new Date(policy.resetsAt).toLocaleString()}.
         </>
       )}{" "}
-      <Link to="/app/wallet">
-        <WorkspaceText value="viewAccess" />
-      </Link>
+      {showWalletLink && (
+        <Link to="/app/wallet">
+          <WorkspaceText value="viewAccess" />
+        </Link>
+      )}
     </p>
   );
 }

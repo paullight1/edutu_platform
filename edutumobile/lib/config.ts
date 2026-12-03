@@ -81,7 +81,7 @@ export function validateEnvironment(): AppConfig {
     const supabaseAnonKey = getRequiredEnv('EXPO_PUBLIC_SUPABASE_ANON_KEY');
     const apiBaseUrl = isProduction
       ? getRequiredEnv('EXPO_PUBLIC_API_URL')
-      : getOptionalEnv('EXPO_PUBLIC_API_URL', 'https://edutu-platform.onrender.com');
+      : getOptionalEnv('EXPO_PUBLIC_API_URL', 'https://backend.edutu.org');
 
     return {
       clerkPublishableKey,

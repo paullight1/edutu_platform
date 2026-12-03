@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import type { OpportunityCatalogQueryDto } from "./dto/catalog-query.dto";
@@ -42,7 +42,8 @@ export function decodeCatalogCursor(
       parsed.sort !== expectedSort ||
       !validCursorValue ||
       typeof parsed.id !== "string" ||
-      parsed.id.length === 0
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parsed.id) ||
+      (parsed.value !== null && !Number.isFinite(Date.parse(parsed.value ?? "")))
     ) {
       throw new Error("shape");
     }
@@ -61,6 +62,7 @@ function escapeLike(term: string): string {
 
 @Injectable()
 export class OpportunityCatalogService {
+  private readonly logger = new Logger(OpportunityCatalogService.name);
   async list(
     query: OpportunityCatalogQueryDto,
   ): Promise<OpportunityCatalogPage> {
@@ -120,7 +122,12 @@ export class OpportunityCatalogService {
         ${cursorPredicate}
       order by ${order}
       limit ${limit + 1}
-    `);
+    `).catch((error: unknown) => {
+      const code = (error as { cause?: { code?: string }; code?: string })?.cause?.code ??
+        (error as { code?: string })?.code;
+      this.logger.error(`Catalogue query unavailable (${code ?? 'unknown'})`);
+      throw new ServiceUnavailableException('Opportunities are temporarily unavailable. Please try again.');
+    });
 
     const rows = (
       Array.isArray(result)

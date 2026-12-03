@@ -27,6 +27,7 @@ let tokenGetter: ClerkTokenGetter | null = null;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let flushing = false;
 let listenersBound = false;
+let queueGeneration = 0;
 
 function loadQueue(): QueuedSignal[] {
   try {
@@ -89,6 +90,7 @@ export async function flushSignalQueue(getToken?: ClerkTokenGetter): Promise<voi
   if (getToken) tokenGetter = getToken;
   if (flushing || !tokenGetter) return;
   flushing = true;
+  const generation = queueGeneration;
 
   try {
     const now = Date.now();
@@ -99,6 +101,7 @@ export async function flushSignalQueue(getToken?: ClerkTokenGetter): Promise<voi
     }
 
     const token = await getProductApiToken(tokenGetter);
+    if (generation !== queueGeneration) return;
     if (!token) {
       saveQueue(queue);
       return;
@@ -110,10 +113,12 @@ export async function flushSignalQueue(getToken?: ClerkTokenGetter): Promise<voi
         method: "POST",
         body: JSON.stringify({ signals: batch.map((entry) => entry.signal) }),
       });
+      if (generation !== queueGeneration) return;
       const remaining = queue.slice(batch.length);
       saveQueue(remaining);
       if (remaining.length > 0) scheduleFlush(250);
     } catch (error) {
+      if (generation !== queueGeneration) return;
       const status = (error as { status?: number })?.status;
       if (status === 400 || status === 422) {
         // Invalid payload would wedge the queue forever — drop the batch.
@@ -132,9 +137,9 @@ export async function flushSignalQueue(getToken?: ClerkTokenGetter): Promise<voi
 
 /** Drops all queued signals (e.g. on sign-out). */
 export function clearSignalQueue(): void {
-  try {
-    window.localStorage.removeItem(QUEUE_KEY);
-  } catch {
-    // Ignore.
-  }
+  queueGeneration += 1;
+  if (flushTimer) clearTimeout(flushTimer);
+  flushTimer = null;
+  tokenGetter = null;
+  saveQueue([]);
 }

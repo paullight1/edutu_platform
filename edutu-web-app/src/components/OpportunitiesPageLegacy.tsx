@@ -254,13 +254,6 @@ function buildSearchHaystack(opportunity: Opportunity): string {
     .toLowerCase();
 }
 
-function matchesSearchQuery(opportunity: Opportunity, query: string): boolean {
-  const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (tokens.length === 0) return true;
-  const haystack = buildSearchHaystack(opportunity);
-  return tokens.every((token) => haystack.includes(token));
-}
-
 function isRollingDeadline(deadline?: string | null): boolean {
   return typeof deadline === "string" && /rolling/i.test(deadline);
 }
@@ -811,10 +804,8 @@ export default function OpportunitiesPage({ embedded = false }: OpportunitiesPag
     setDismissedIds(getDismissedOpportunityIds(userId));
   }, [userId]);
 
-  // Always pull the freshest opportunities when the user opens this screen or
-  // returns to the tab, rather than lingering on whatever was cached earlier.
+  // The hook loads on mount. Refresh when the learner returns to this tab.
   useEffect(() => {
-    refresh();
     const onVisible = () => {
       if (document.visibilityState === "visible") {
         refresh();
@@ -966,14 +957,16 @@ export default function OpportunitiesPage({ embedded = false }: OpportunitiesPag
   // Defer the heavy filter/score pass so typing stays responsive on large lists.
   const deferredSearchTerm = useDeferredValue(searchTerm);
 
-  const filteredOpportunities = useMemo(() => {
-    const term = deferredSearchTerm.trim();
-    const dismissed = new Set(dismissedIds);
-    const rows = showClosed
-      ? [...opportunities, ...closedOpportunities.filter((closed) => !opportunities.some((row) => row.id === closed.id))]
-      : opportunities;
+  const browseRows = useMemo(() => {
+    if (!showClosed || !closedOpportunities.length) return opportunities;
+    const activeIds = new Set(opportunities.map((row) => row.id));
+    return [...opportunities, ...closedOpportunities.filter((row) => !activeIds.has(row.id))];
+  }, [opportunities, closedOpportunities, showClosed]);
 
-    return rows.filter((opportunity) => {
+  const filteredOpportunities = useMemo(() => {
+    const tokens = deferredSearchTerm.toLowerCase().split(/\s+/).filter(Boolean);
+    const dismissed = new Set(dismissedIds);
+    return browseRows.filter((opportunity) => {
       if (dismissed.has(opportunity.id)) {
         return false;
       }
@@ -989,11 +982,12 @@ export default function OpportunitiesPage({ embedded = false }: OpportunitiesPag
         return false;
       }
 
-      return matchesSearchQuery(opportunity, term);
+      if (!tokens.length) return true;
+      const text = buildSearchHaystack(opportunity);
+      return tokens.every((token) => text.includes(token));
     });
   }, [
-    opportunities,
-    closedOpportunities,
+    browseRows,
     deferredSearchTerm,
     selectedCategoryId,
     showClosed,
@@ -1040,15 +1034,6 @@ export default function OpportunitiesPage({ embedded = false }: OpportunitiesPag
     [filteredOpportunities],
   );
   useServerMatchHydration(hydrationIds);
-
-  const matchInsights = useMemo(() => {
-    if (!isPersonalized) return null;
-    const insights = new Map<string, MatchResult>();
-    filteredOpportunities.forEach((opportunity) => {
-      insights.set(opportunity.id, explainOpportunity(opportunity));
-    });
-    return insights;
-  }, [filteredOpportunities, isPersonalized, explainOpportunity]);
 
   const sortedOpportunities = useMemo(() => {
     if (sortOption === "recommended") {
@@ -1163,7 +1148,22 @@ export default function OpportunitiesPage({ embedded = false }: OpportunitiesPag
     setVisibleCount(DEFAULT_PAGE_SIZE);
   }, [searchTerm, selectedCategoryId, showClosed, sortOption]);
 
-  const visibleOpportunities = sortedOpportunities.slice(0, visibleCount);
+  const visibleOpportunities = useMemo(
+    () => sortedOpportunities.slice(0, visibleCount),
+    [sortedOpportunities, visibleCount],
+  );
+  const matchInsights = useMemo(() => {
+    if (!isPersonalized) return null;
+    const insights = new Map<string, MatchResult>();
+    const add = (opportunity: Opportunity) => {
+      if (!insights.has(opportunity.id)) {
+        insights.set(opportunity.id, explainOpportunity(opportunity));
+      }
+    };
+    visibleOpportunities.forEach(add);
+    discoveryRails.forEach((rail) => rail.items.forEach(add));
+    return insights;
+  }, [visibleOpportunities, discoveryRails, isPersonalized, explainOpportunity]);
   const hasMoreOpportunities = visibleOpportunities.length < sortedOpportunities.length;
 
   const hasActiveFilters = Boolean(

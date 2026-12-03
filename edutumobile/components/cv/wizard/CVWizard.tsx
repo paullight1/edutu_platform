@@ -225,7 +225,7 @@ export function CVWizard({
     return (
         <KeyboardAvoidingView
             style={styles.flex}
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
             {/* Header: navigation, name, template, health */}
             <View style={[styles.header, { borderBottomColor: fieldBorder }]}>
@@ -422,12 +422,12 @@ const styles = StyleSheet.create({
     },
     nameInput: {
         fontSize: 16,
-        fontWeight: '700',
+        fontWeight: '500',
         padding: 0,
     },
     saveState: {
         fontSize: 11,
-        fontWeight: '600',
+        fontWeight: '500',
         marginTop: 2,
     },
     chipRow: {
@@ -458,11 +458,11 @@ const styles = StyleSheet.create({
     templateChipText: {
         flex: 1,
         fontSize: 13,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     templateChange: {
         fontSize: 12.5,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     reportChip: {
         borderRadius: 999,
@@ -477,7 +477,7 @@ const styles = StyleSheet.create({
     },
     reportChipText: {
         fontSize: 12.5,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     body: {
         paddingHorizontal: SPACE.gutter,
@@ -504,7 +504,7 @@ const styles = StyleSheet.create({
     },
     tailorTitle: {
         fontSize: 15,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     tailorSubtitle: {
         fontSize: 12.5,

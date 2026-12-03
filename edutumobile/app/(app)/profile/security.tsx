@@ -248,7 +248,7 @@ export default function SecurityScreen() {
 
     return (
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-            <ScreenHeader title={t('security.passwordKeys')} showBack />
+            <ScreenHeader flat title={t('security.passwordKeys')} showBack />
 
             <ScrollView
                 style={styles.scrollView}
@@ -474,7 +474,7 @@ const styles = StyleSheet.create({
     scrollContent: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 120 },
 
     sectionTitle: {
-        fontSize: 11, fontWeight: '900', textTransform: 'uppercase',
+        fontSize: 11, fontWeight: '500',
         letterSpacing: 2, marginLeft: 4, marginBottom: 14, marginTop: 8,
     },
     card: { padding: 16, gap: 10, marginBottom: 12 },
@@ -491,13 +491,13 @@ const styles = StyleSheet.create({
 
     button: { height: 46, borderRadius: 999, alignItems: 'center', justifyContent: 'center', marginTop: 2 },
     buttonDisabled: { opacity: 0.55 },
-    buttonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
+    buttonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '500' },
 
     sessionsHeader: {
         flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
         marginBottom: 14, marginTop: 8,
     },
-    revokeAll: { fontSize: 12, fontWeight: '800' },
+    revokeAll: { fontSize: 12, fontWeight: '500' },
     sessionsLoading: { paddingVertical: 12, alignItems: 'center' },
 
     row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12 },
@@ -505,11 +505,11 @@ const styles = StyleSheet.create({
     iconWrap: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
     rowText: { flex: 1, gap: 2 },
     rowTitleLine: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    rowTitle: { fontSize: 14, fontWeight: '700', flexShrink: 1 },
+    rowTitle: { fontSize: 14, fontWeight: '500', flexShrink: 1 },
     rowSub: { fontSize: 12 },
     locationLine: { flexDirection: 'row', alignItems: 'center', gap: 4 },
     currentPill: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 },
-    currentPillText: { fontSize: 9, fontWeight: '900', textTransform: 'uppercase', letterSpacing: 0.5 },
+    currentPillText: { fontSize: 9, fontWeight: '500', letterSpacing: 0.5 },
 
     footnote: { fontSize: 11, lineHeight: 16, textAlign: 'center', marginTop: 6, paddingHorizontal: 12 },
 });

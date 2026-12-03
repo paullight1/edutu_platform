@@ -1,3 +1,4 @@
+import { currentFreeBudget } from "./free-chat-budget";
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "../db";
@@ -274,6 +275,20 @@ const DEFAULT_ROUTES: Record<
     responseMimeType: "application/json",
     isEnabled: true,
   },
+  "auto-apply.cv-import": {
+    provider: "openai",
+    model: "gpt-4.1-mini",
+    temperature: 0,
+    responseMimeType: "application/json",
+    isEnabled: true,
+  },
+  "auto-apply.cv-tailor": {
+    provider: "openai",
+    model: "gpt-4.1-mini",
+    temperature: 0,
+    responseMimeType: "application/json",
+    isEnabled: true,
+  },
   "cv.tailor": {
     provider: "deepseek",
     fallbackProvider: CHAT_FALLBACK_PROVIDER,
@@ -423,7 +438,7 @@ export class AiService {
     } catch (error) {
       void this.logUsage(options, route, null, Date.now() - startedAt, error);
 
-      if (isCallerCancellation(error, options.signal)) throw error;
+      if (currentFreeBudget() || isCallerCancellation(error, options.signal)) throw error;
 
       // Keep trying configured providers in order. A stale key on the first
       // fallback must not hide another adapter with a healthy credential.
@@ -628,7 +643,7 @@ export class AiService {
         { prompt: conversation },
       );
 
-      if (isCallerCancellation(error, options.signal)) throw error;
+      if (currentFreeBudget() || isCallerCancellation(error, options.signal)) throw error;
 
       const fallbackRoute = await this.resolveFallbackRoute(route);
       const fallbackAdapter = fallbackRoute
@@ -759,7 +774,7 @@ export class AiService {
         { prompt: () => serializeChatPrompt(options.messages) },
       );
 
-      if (isCallerCancellation(error, options.signal)) throw error;
+      if (currentFreeBudget() || isCallerCancellation(error, options.signal)) throw error;
 
       if (delivered) {
         // Tokens are already on the wire — re-running the round would show the
@@ -877,7 +892,7 @@ export class AiService {
           Date.now() - startedAt,
           error,
         );
-        if (isCallerCancellation(error, options.signal)) throw error;
+        if (currentFreeBudget() || isCallerCancellation(error, options.signal)) throw error;
         this.logger.warn(
           `Embedding request failed for ${options.feature} on ${candidateRoute.provider}: ${
             error instanceof Error ? error.message : String(error)
@@ -900,6 +915,7 @@ export class AiService {
     route: AiRouteConfig,
     options: AiGenerateOptions,
   ): string | null {
+    if (options.sensitiveContent) return null;
     const temperature =
       typeof options.temperature === "number"
         ? options.temperature
@@ -1114,11 +1130,9 @@ export class AiService {
       provider,
       model,
       apiKey,
-      systemPrompt:
-        storedRoute?.systemPrompt ||
-        fallback.systemPrompt ||
-        options.systemInstruction ||
-        null,
+      systemPrompt: options.systemInstructionMode === "replace"
+        ? options.systemInstruction || null
+        : storedRoute?.systemPrompt || fallback.systemPrompt || options.systemInstruction || null,
       temperature:
         typeof options.temperature === "number"
           ? options.temperature
@@ -1127,8 +1141,8 @@ export class AiService {
             null),
       maxOutputTokens:
         featureOutputTokenLimit === null
-          ? configuredMaxOutputTokens
-          : Math.min(configuredMaxOutputTokens, featureOutputTokenLimit),
+          ? Math.min(configuredMaxOutputTokens, currentFreeBudget() ? 384 : Infinity)
+          : Math.min(configuredMaxOutputTokens, featureOutputTokenLimit, currentFreeBudget() ? 384 : Infinity),
       responseMimeType:
         options.responseMimeType ||
         storedRoute?.responseMimeType ||
@@ -1377,16 +1391,20 @@ export class AiService {
      */
     content?: { prompt?: string | (() => string); response?: string | null },
   ) {
-    const sample = this.shouldSampleContent()
-      ? this.sampledContent(
-          (typeof content?.prompt === "function"
-            ? content.prompt()
-            : content?.prompt) ??
-            options.prompt ??
-            "",
-          content?.response ?? result?.text ?? null,
-        )
+    const errorMessage = error instanceof Error
+      ? options.sensitiveContent ? "Provider request failed" : error.message.slice(0, 1000)
       : null;
+    const sample =
+      !options.sensitiveContent && this.shouldSampleContent()
+        ? this.sampledContent(
+            (typeof content?.prompt === "function"
+              ? content.prompt()
+              : content?.prompt) ??
+              options.prompt ??
+              "",
+            content?.response ?? result?.text ?? null,
+          )
+        : null;
     try {
       await db.insert(aiUsageLogs).values({
         feature: options.feature,
@@ -1398,8 +1416,7 @@ export class AiService {
         promptTokens: result?.usage?.promptTokens ?? null,
         completionTokens: result?.usage?.completionTokens ?? null,
         totalTokens: result?.usage?.totalTokens ?? null,
-        errorMessage:
-          error instanceof Error ? error.message.slice(0, 1000) : null,
+        errorMessage,
         requestMetadata: { ...(options.metadata || {}), ...(sample || {}) },
       });
     } catch (logError) {
@@ -1451,7 +1468,7 @@ export class AiService {
           estimatedCostUsd === null ? null : estimatedCostUsd.toFixed(8),
         latencyMs,
         success: !error,
-        error: error instanceof Error ? error.message.slice(0, 1000) : null,
+        error: errorMessage,
       });
     } catch (eventError) {
       this.logger.warn(

@@ -54,7 +54,11 @@ export function parseDeadline(deadline?: string | null): Date | null {
     return null;
   }
 
-  const parsed = new Date(deadline);
+  // Treat date-only deadlines as local calendar dates in every time zone.
+  const value = /^\d{4}-\d{2}-\d{2}$/.test(deadline)
+    ? `${deadline}T00:00:00`
+    : deadline;
+  const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 

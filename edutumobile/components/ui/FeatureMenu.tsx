@@ -3,7 +3,6 @@ import {
     PanResponder,
     View,
     Text,
-    TouchableOpacity,
     ScrollView,
     StyleSheet,
     Dimensions,
@@ -16,27 +15,27 @@ import {
     Bookmark,
     CheckCircle2,
     Clock,
+    CalendarDays,
     Wallet,
     SearchCheck,
     Newspaper,
     HelpCircle,
 } from 'lucide-react-native';
+import { AnimatedPressable } from './AnimatedPressable';
+import { controlMotion } from '../../lib/visualTokens';
 import { EdutuLogo } from '../branding/EdutuLogo';
 import { shouldCloseFeatureMenuOnSwipe } from './featureMenuGesture';
 
 type FeatureItem = {
     key: string;
     label: string;
-    description: string;
     route: string;
     Icon: typeof Bookmark;
-    tint: string;
 };
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 // The foreground page moves by this amount, revealing the fixed menu beneath.
 export const FEATURE_MENU_WIDTH = Math.min(Math.round(SCREEN_WIDTH * 0.84), 420);
-export const FEATURE_MENU_ANIM_MS = 260;
 
 /**
  * Fixed left-side underlay menu. The app page animates right above it,
@@ -45,21 +44,21 @@ export const FEATURE_MENU_ANIM_MS = 260;
 export function FeatureMenu({
     visible,
     onClose,
-    isDark,
     colors,
+    reducedMotion = false,
 }: {
     visible: boolean;
     onClose: () => void;
-    isDark: boolean;
     colors: any;
+    reducedMotion?: boolean;
 }) {
     const router = useRouter();
     const insets = useSafeAreaInsets();
     const { t } = useTranslation('home');
 
     const textPrimary = colors.foreground;
-    const textSecondary = isDark ? '#94A3B8' : '#64748B';
-    const cardBg = isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.03)';
+    const textSecondary = colors.textSecondary;
+    const exitDuration = reducedMotion ? 0 : controlMotion.menuExit;
 
     const swipeResponder = useMemo(() => {
         const shouldSetSwipeResponder = (_event: unknown, gesture: { dx: number; dy: number }) => (
@@ -96,24 +95,25 @@ export function FeatureMenu({
 
     useEffect(() => {
         if (visible) return;
-        const timeout = setTimeout(() => setRendered(false), FEATURE_MENU_ANIM_MS);
+        const timeout = setTimeout(() => setRendered(false), exitDuration);
         return () => clearTimeout(timeout);
-    }, [visible]);
+    }, [visible, exitDuration]);
 
     const items: FeatureItem[] = [
-        { key: 'saved', label: t('menu.saved', { defaultValue: 'Saved' }), description: t('menu.savedDesc', { defaultValue: 'Your bookmarked opportunities' }), route: '/saved', Icon: Bookmark, tint: '#F59E0B' },
-        { key: 'applied', label: t('menu.applied', { defaultValue: 'Applications' }), description: t('menu.appliedDesc', { defaultValue: 'Track what you applied to' }), route: '/applied', Icon: CheckCircle2, tint: '#10B981' },
-        { key: 'deadlines', label: t('menu.deadlines', { defaultValue: 'Deadlines' }), description: t('menu.deadlinesDesc', { defaultValue: 'Never miss a closing date' }), route: '/deadlines', Icon: Clock, tint: '#EF4444' },
-        { key: 'savedSearches', label: t('menu.savedSearches', { defaultValue: 'Alerts' }), description: t('menu.savedSearchesDesc', { defaultValue: 'Saved searches & new-match alerts' }), route: '/saved-searches', Icon: SearchCheck, tint: '#F97316' },
-        { key: 'news', label: t('menu.news', { defaultValue: 'News' }), description: t('menu.newsDesc', { defaultValue: 'Trending opportunity news' }), route: '/notifications', Icon: Newspaper, tint: '#3B82F6' },
-        { key: 'wallet', label: t('menu.wallet', { defaultValue: 'Wallet' }), description: t('menu.walletDesc', { defaultValue: 'Credits and billing' }), route: '/wallet', Icon: Wallet, tint: '#22C55E' },
-        { key: 'help', label: t('menu.help', { defaultValue: 'Help & support' }), description: t('menu.helpDesc', { defaultValue: 'FAQs and contact' }), route: '/help', Icon: HelpCircle, tint: '#64748B' },
+        { key: 'saved', label: t('menu.saved', { defaultValue: 'Saved' }), route: '/saved', Icon: Bookmark },
+        { key: 'applied', label: t('menu.applied', { defaultValue: 'Applications' }), route: '/applied', Icon: CheckCircle2 },
+        { key: 'deadlines', label: t('menu.deadlines', { defaultValue: 'Deadlines' }), route: '/deadlines', Icon: Clock },
+        { key: 'events', label: t('menu.events', { defaultValue: 'Events' }), route: '/events', Icon: CalendarDays },
+        { key: 'savedSearches', label: t('menu.savedSearches', { defaultValue: 'Alerts' }), route: '/saved-searches', Icon: SearchCheck },
+        { key: 'news', label: t('menu.news', { defaultValue: 'News' }), route: '/notifications', Icon: Newspaper },
+        { key: 'wallet', label: t('menu.wallet', { defaultValue: 'Wallet' }), route: '/wallet', Icon: Wallet },
+        { key: 'help', label: t('menu.help', { defaultValue: 'Help & support' }), route: '/help', Icon: HelpCircle },
     ];
 
     const openFeature = (route: string) => {
         onClose();
         // Let the page cover the underlay before navigating.
-        setTimeout(() => router.push(route as never), FEATURE_MENU_ANIM_MS);
+        setTimeout(() => router.push(route as never), exitDuration);
     };
 
     if (!rendered) return null;
@@ -131,7 +131,7 @@ export function FeatureMenu({
                     width: FEATURE_MENU_WIDTH,
                     backgroundColor: colors.background,
                     paddingTop: insets.top + 8,
-                    borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
+                    borderColor: colors.border,
                 },
             ]}
         >
@@ -142,37 +142,33 @@ export function FeatureMenu({
                             {t('menu.title', { defaultValue: 'Explore Edutu' })}
                         </Text>
                     </View>
-                    <TouchableOpacity
+                    <AnimatedPressable
                         onPress={onClose}
+                        focusColor={colors.accent}
                         accessibilityRole="button"
                         accessibilityLabel={t('menu.close', { defaultValue: 'Close menu' })}
-                        style={[styles.closeBtn, { backgroundColor: cardBg }]}
+                        style={styles.closeBtn}
                     >
                         <X size={20} color={textSecondary} />
-                    </TouchableOpacity>
+                    </AnimatedPressable>
                 </View>
 
                 <ScrollView
                     showsVerticalScrollIndicator={false}
                     contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + 24 }]}
                 >
-                    {items.map(({ key, label, description, route, Icon, tint }) => (
-                        <TouchableOpacity
+                    {items.map(({ key, label, route, Icon }) => (
+                        <AnimatedPressable
                             key={key}
                             onPress={() => openFeature(route)}
-                            activeOpacity={0.7}
-                            style={[styles.item, { backgroundColor: cardBg }]}
+                            accessibilityRole="button"
+                            accessibilityLabel={label}
+                            focusColor={colors.accent}
+                            style={styles.item}
                         >
-                            <View style={[styles.itemIcon, { backgroundColor: `${tint}1F` }]}>
-                                <Icon size={19} color={tint} />
-                            </View>
-                            <View style={styles.itemBody}>
-                                <Text style={[styles.itemLabel, { color: textPrimary }]}>{label}</Text>
-                                <Text style={[styles.itemDesc, { color: textSecondary }]} numberOfLines={1}>
-                                    {description}
-                                </Text>
-                            </View>
-                        </TouchableOpacity>
+                            <Icon size={19} color={textSecondary} />
+                            <Text style={[styles.itemLabel, { color: textPrimary }]}>{label}</Text>
+                        </AnimatedPressable>
                     ))}
                 </ScrollView>
         </View>
@@ -201,7 +197,7 @@ const styles = StyleSheet.create({
     },
     sheetTitle: {
         fontSize: 18,
-        fontWeight: '800',
+        fontWeight: '500',
     },
     closeBtn: {
         width: 38,
@@ -217,26 +213,12 @@ const styles = StyleSheet.create({
     item: {
         flexDirection: 'row',
         alignItems: 'center',
-        padding: 12,
-        borderRadius: 14,
-    },
-    itemIcon: {
-        width: 40,
-        height: 40,
-        borderRadius: 12,
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginRight: 12,
-    },
-    itemBody: {
-        flex: 1,
+        minHeight: 44,
+        gap: 12,
+        padding: 10,
     },
     itemLabel: {
         fontSize: 14,
-        fontWeight: '700',
-    },
-    itemDesc: {
-        fontSize: 12,
-        marginTop: 2,
+        fontWeight: '500',
     },
 });

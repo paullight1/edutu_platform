@@ -62,3 +62,24 @@ describe('server fulfillment polling', () => {
     expect(check).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('three-tier store offerings', () => {
+  it('loads tier products from all offerings and keeps the targeted package first', async () => {
+    jest.resetModules();
+    const previousKey = process.env.EXPO_PUBLIC_REVENUECAT_API_KEY_IOS;
+    process.env.EXPO_PUBLIC_REVENUECAT_API_KEY_IOS = 'test_tiers';
+    const Purchases = require('react-native-purchases').default;
+    const { getPlanPackages, initRevenueCat } = require('../packages/core/src/services/payments');
+    await initRevenueCat('user_tiers');
+    if (previousKey === undefined) delete process.env.EXPO_PUBLIC_REVENUECAT_API_KEY_IOS;
+    else process.env.EXPO_PUBLIC_REVENUECAT_API_KEY_IOS = previousKey;
+    const targeted = { product: { identifier: 'pro_monthly' }, identifier: 'targeted' };
+    const lite = { product: { identifier: 'lite_monthly' }, identifier: 'lite' };
+    const scholar = { product: { identifier: 'scholar_monthly' }, identifier: 'scholar' };
+    Purchases.getOfferings.mockResolvedValueOnce({
+      current: { availablePackages: [targeted] },
+      all: { lite: { availablePackages: [lite] }, scholar: { availablePackages: [scholar] }, old: { availablePackages: [{ ...targeted, identifier: 'old' }] } },
+    });
+    await expect(getPlanPackages()).resolves.toEqual([targeted, lite, scholar]);
+  });
+});

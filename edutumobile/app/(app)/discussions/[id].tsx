@@ -11,6 +11,7 @@ import {
   FlatList,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   StyleSheet,
   Text,
   TextInput,
@@ -773,21 +774,38 @@ function GroupChatPostsScreen() {
           }
         />
       ) : (
-        <MessageBubble
-          message={item}
-          own={!!userId && item.userId === userId}
-          pending={item.pending}
-          canDelete={(!!userId && item.userId === userId) || canModerate}
-          onReport={handleReport}
-          onBlock={handleBlock}
-          onDelete={handleDelete}
-          // Without this the bubble calls `removeMember` itself and the screen
-          // never learns the roster changed.
-          onRemoveMember={handleRemoveMember}
-          onReply={(message) => setReplyTo(message as LocalMessage)}
-          onPin={togglePin}
-          pinned={pinnedIds.includes(item.id)}
-        />
+        <View>
+          <MessageBubble
+            message={item}
+            own={!!userId && item.userId === userId}
+            pending={item.pending}
+            canDelete={(!!userId && item.userId === userId) || canModerate}
+            onReport={handleReport}
+            onBlock={handleBlock}
+            onDelete={handleDelete}
+            // Without this the bubble calls `removeMember` itself and the screen
+            // never learns the roster changed.
+            onRemoveMember={handleRemoveMember}
+            onReply={(message) => setReplyTo(message as LocalMessage)}
+            onPin={togglePin}
+            pinned={pinnedIds.includes(item.id)}
+          />
+          {!item.pending && !item.deletedAt && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push({
+                pathname: '/discussions/[id]/posts/[postId]',
+                params: { id: groupId, postId: item.id },
+              } as never)}
+              style={{ alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}
+            >
+              <Text style={{ color: colors.accent, fontSize: 12 }}>
+                {t('community:post.open', { defaultValue: 'View comments' })}
+                {!!item.commentCount && ` (${item.commentCount})`}
+              </Text>
+            </Pressable>
+          )}
+        </View>
       );
     },
     [
@@ -803,6 +821,8 @@ function GroupChatPostsScreen() {
       adminRole,
       router,
       groupId,
+      colors.accent,
+      t,
     ],
   );
 
@@ -899,7 +919,7 @@ function GroupChatPostsScreen() {
 
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
         keyboardVerticalOffset={0}
       >
         {/* Loading is skeleton bubbles in place — never a spinner floating over

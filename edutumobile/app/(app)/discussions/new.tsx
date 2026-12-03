@@ -1,3 +1,4 @@
+import { SearchField } from '../../../components/ui/SearchField';
 import React, {
   useCallback,
   useEffect,
@@ -28,7 +29,6 @@ import {
   Link2,
   Lock,
   Plus,
-  Search,
   X,
 } from 'lucide-react-native';
 import {
@@ -320,7 +320,7 @@ export default function CreateGroupScreen() {
       <ScreenHeader title={t('community:screens.createTitle')} showBack />
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <ScrollView
           testID="create-group-scroll"
@@ -570,27 +570,10 @@ export default function CreateGroupScreen() {
                     },
                   ]}
                 >
-                  <View
-                    style={[
-                      styles.searchBox,
-                      {
-                        backgroundColor: colors.muted,
-                        borderColor: colors.border,
-                      },
-                    ]}
-                  >
-                    <Search size={17} color={colors.textSecondary} />
-                    <TextInput
-                      testID="create-group-opportunity-input"
-                      value={opportunityQuery}
-                      onChangeText={setOpportunityQuery}
-                      editable={!submitting}
-                      autoCorrect={false}
-                      placeholder="Search opportunities"
-                      placeholderTextColor={colors.textSecondary}
-                      style={[styles.searchInput, { color: colors.foreground }]}
-                    />
-                  </View>
+                  <SearchField testID="create-group-opportunity-input" value={opportunityQuery}
+                    onChangeText={setOpportunityQuery} editable={!submitting}
+                    placeholder="Search opportunities"
+                    onClear={!submitting && opportunityQuery ? () => setOpportunityQuery('') : undefined} />
 
                   {opportunityLoading && opportunityOptions.length === 0 ? (
                     <View
@@ -1037,20 +1020,6 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     padding: 10,
     gap: 8,
-  },
-  searchBox: {
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 11,
-    paddingHorizontal: 11,
-  },
-  searchInput: {
-    flex: 1,
-    minHeight: 42,
-    fontSize: 14,
   },
   opportunityResults: {
     overflow: 'hidden',

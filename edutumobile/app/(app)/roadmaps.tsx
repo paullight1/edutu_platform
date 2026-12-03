@@ -1,13 +1,16 @@
-import { useLocalSearchParams as usePlanParams , useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { PlanWorkspaceHeader } from '../../components/opportunity-path/PlanWorkspaceHeader';
+import { visualTokens } from '../../lib/visualTokens';
+import { SearchField } from '../../components/ui/SearchField';
+import { Redirect, useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { PlanRefresh } from '../../components/opportunity-path/PlanRefresh';
+import { MOBILE_COMMUNITY_ENABLED } from '@edutu/core/src/utils/communityVisibility';
 import {
     View, Text, FlatList, TextInput,
-    StyleSheet, Image, TouchableOpacity, ActivityIndicator, Modal, ScrollView, RefreshControl,
+    StyleSheet, Image, TouchableOpacity, ActivityIndicator, Modal, ScrollView,
     Alert
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import {
-    Search, BookOpen, Star, Users, Rocket, Wand2,
+    BookOpen, Star, Users, Rocket, Wand2,
     X, Clock, ChevronRight, CalendarDays,
     ShieldCheck, CheckCircle, Zap, GraduationCap,
     ThumbsUp, Pencil, Plus, CalendarPlus, MessagesSquare, ArrowRight
@@ -18,14 +21,13 @@ import { useTranslation } from "react-i18next";
 import { useTheme } from "../../components/context/ThemeContext";
 import { useAuth, useUser } from "@clerk/clerk-expo";
 import { ScreenHeader } from "../../components/ui/ScreenHeader";
-import { LinearGradient } from "expo-linear-gradient";
 import { LoadState } from "../../components/ui/LoadState";
 import { SuccessDialog } from "../../components/ui/SuccessDialog";
 import { shareIcsString } from "../../lib/roadmapCalendar";
 import { swr } from "../../packages/core/src/services/swrCache";
 import { urgencyColor, type UrgencyLevel } from "../../packages/core/src/utils/deadline";
 
-const API_URL = (process.env.EXPO_PUBLIC_API_URL || 'https://edutu-platform.onrender.com').replace(/\/$/, '');
+const API_URL = (process.env.EXPO_PUBLIC_API_URL || 'https://backend.edutu.org').replace(/\/$/, '');
 const API_RETRY_COOLDOWN_MS = 30 * 1000;
 // Set when the user skips the intent intake, so the modal never nags.
 // Submitting stores the intent server-side, which also stops future prompts.
@@ -201,9 +203,17 @@ function deadlineUrgency(deadline?: string | null): UrgencyLevel {
 }
 
 export default function RoadmapsScreen() {
-    const { planNav } = usePlanParams<{ planNav?: string }>();
+  const { planNav, open } = useLocalSearchParams<{ planNav?: string; open?: string }>();
+  if (planNav === '1') {
+    return <Redirect href={{ pathname: '/my-plan', params: { section: 'roadmaps', ...(open ? { open } : {}) } }} />;
+  }
+  return <RoadmapsPanel />;
+}
+
+export function RoadmapsPanel({ workspace = false }: { workspace?: boolean }) {
     const { t, i18n } = useTranslation('goals');
     const { isDark, colors } = useTheme();
+    const insets = useSafeAreaInsets();
     const router = useRouter();
     // `edutu://roadmap/<id>` redirects here carrying the id, so a shared link
     // opens the roadmap it names instead of an unfiltered catalog.
@@ -628,7 +638,7 @@ export default function RoadmapsScreen() {
         if (adoption.calendar?.enabled && adoption.calendar.eventCount > 0) {
             parts.push(t('roadmaps.adoption.calendarEvents', { count: adoption.calendar.eventCount }));
         }
-        if (communityAction?.communityId) {
+        if (MOBILE_COMMUNITY_ENABLED && communityAction?.communityId) {
             parts.push(t('roadmaps.adoption.community'));
         }
 
@@ -798,7 +808,7 @@ export default function RoadmapsScreen() {
 
         return (
             <TouchableOpacity
-                style={[styles.card, planNav === '1' && styles.planCard, { backgroundColor: cardBg, borderColor }]}
+                style={[styles.card, workspace && styles.planCard, { backgroundColor: cardBg, borderColor }]}
                 onPress={() => setSelectedItem(item)}
                 activeOpacity={0.85}
                 accessibilityRole="button"
@@ -813,7 +823,7 @@ export default function RoadmapsScreen() {
                 }
                 accessibilityHint={t('roadmaps.a11y.cardHint')}
             >
-                <View style={[styles.imageContainer, planNav === '1' && styles.planImage]}>
+                <View style={[styles.imageContainer, workspace && styles.planImage]}>
                     {item.cover_image ? (
                         <Image source={{ uri: item.cover_image }} style={styles.cardImage} resizeMode="cover" />
                     ) : (
@@ -834,8 +844,8 @@ export default function RoadmapsScreen() {
                         </View>
                     )}
                 </View>
-                <View style={[styles.cardBody, planNav === '1' && { flex: 1, padding: 16 }]}>
-                    <Text style={[styles.cardTitle, planNav === '1' && { fontSize: 18, lineHeight: 24 }, { color: textPrimary }]} numberOfLines={2}>{item.title}</Text>
+                <View style={[styles.cardBody, workspace && { flex: 1, padding: 16 }]}>
+                    <Text style={[styles.cardTitle, workspace && { fontSize: 18, lineHeight: 24 }, { color: textPrimary }]} numberOfLines={2}>{item.title}</Text>
                     <Text style={[styles.cardSummary, { color: textSecondary }]} numberOfLines={2}>
                         {item.description || t('roadmaps.noDescription')}
                     </Text>
@@ -881,29 +891,30 @@ export default function RoadmapsScreen() {
                 </View>
             </TouchableOpacity>
         );
-    }, [cardBg, borderColor, textPrimary, textSecondary, t, formatTargetDeadline, formatRelativeDueDay, enrollments, colors.primary, planNav]);
+    }, [cardBg, borderColor, textPrimary, textSecondary, t, formatTargetDeadline, formatRelativeDueDay, enrollments, colors.primary, workspace]);
 
     return (
-        <SafeAreaView style={{ flex: 1, backgroundColor }} edges={['top', 'left', 'right']}>
-            {planNav === '1' ? <PlanWorkspaceHeader section="roadmaps" /> : (<ScreenHeader
+        <SafeAreaView style={{ flex: 1, backgroundColor }} edges={workspace ? [] : ['top', 'left', 'right']}>
+            {!workspace && <ScreenHeader flat
                 title={t('roadmaps.title')}
                 subtitle={t('roadmaps.subtitle')}
                 showBack
-            />)}
+            />}
 
             {/*
               The whole screen scrolls as one: the creator/template banners, search box,
               and category filters live in the FlatList header (not pinned above it), so
               they scroll away with the cards while the grid stays virtualized.
             */}
-            <FlatList
+            <PlanRefresh workspace={workspace} refreshing={refreshing} onRefresh={handleRefresh} color={colors.primary}>{(scrollProps) => (
+            <FlatList {...scrollProps}
                 data={filteredRoadmaps}
                 keyExtractor={(item) => item.id}
                 renderItem={renderCard}
-                key={planNav === '1' ? 'plan-list' : 'catalogue-grid'}
-                numColumns={planNav === '1' ? 1 : 2}
-                columnWrapperStyle={planNav === '1' ? undefined : styles.row}
-                contentContainerStyle={styles.listContent}
+                key={workspace ? 'plan-list' : 'catalogue-grid'}
+                numColumns={workspace ? 1 : 2}
+                columnWrapperStyle={workspace ? undefined : styles.row}
+                contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + (workspace ? 120 : 24) }]}
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode="on-drag"
@@ -911,9 +922,6 @@ export default function RoadmapsScreen() {
                 maxToRenderPerBatch={8}
                 windowSize={7}
                 removeClippedSubviews
-                refreshControl={
-                    <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={colors.primary} />
-                }
                 ListHeaderComponent={
                     <>
                         {/*
@@ -922,17 +930,12 @@ export default function RoadmapsScreen() {
                         */}
                         <View style={styles.headerBleed}>
                             {/* Creator Banner → Creator Studio (anyone can build a roadmap now) */}
-                            {planNav !== '1' && (<TouchableOpacity
+                            {!workspace && (<TouchableOpacity
                                 style={[styles.creatorBanner, { borderColor }]}
                                 onPress={() => router.push('/creator-dashboard')}
                                 activeOpacity={0.85}
                             >
-                                <LinearGradient
-                                    colors={['#F59E0B', '#EA580C', '#DC2626']}
-                                    start={{ x: 0, y: 0 }}
-                                    end={{ x: 1, y: 1 }}
-                                    style={StyleSheet.absoluteFill}
-                                />
+                                <View style={[StyleSheet.absoluteFill, { backgroundColor: visualTokens.imageScrim }]} />
                                 <View style={styles.creatorBannerContent}>
                                     <View style={styles.creatorBannerLeft}>
                                         <View style={styles.creatorBannerIcon}>
@@ -969,16 +972,8 @@ export default function RoadmapsScreen() {
                             </TouchableOpacity>
 
                             <View style={styles.header}>
-                                <View style={[styles.searchBox, { backgroundColor: inputBg, borderColor }]}>
-                                    <Search color={textSecondary} size={18} />
-                                    <TextInput
-                                        placeholder={t('roadmaps.searchPlaceholder')}
-                                        placeholderTextColor={textSecondary}
-                                        style={[styles.searchInput, { color: textPrimary }]}
-                                        value={search}
-                                        onChangeText={setSearch}
-                                    />
-                                </View>
+                                <SearchField placeholder={t('roadmaps.searchPlaceholder')} value={search} onChangeText={setSearch}
+                                    onClear={search ? () => setSearch('') : undefined} />
 
                                 <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={styles.filterScroll} contentContainerStyle={{ gap: 8 }}>
                                     {CATEGORY_FILTERS.map(cat => (
@@ -1067,6 +1062,7 @@ export default function RoadmapsScreen() {
                     )
                 }
             />
+            )}</PlanRefresh>
 
             {/* Roadmap Detail Modal */}
             <Modal visible={!!selectedItem} transparent animationType="slide" onRequestClose={closeSheet}>
@@ -1266,7 +1262,7 @@ export default function RoadmapsScreen() {
                                                         </Text>
                                                     </TouchableOpacity>
 
-                                                    {communityAction?.route ? (
+                                                    {MOBILE_COMMUNITY_ENABLED && communityAction?.route ? (
                                                         <TouchableOpacity
                                                             style={[styles.feedbackBtn, { borderColor }]}
                                                             onPress={() => openCommunity(communityAction)}
@@ -1356,7 +1352,7 @@ export default function RoadmapsScreen() {
                                                         style={[styles.optionBtn, { backgroundColor: inputBg, borderColor }, intentAnswers[q.id] === opt && { borderColor: colors.primary, backgroundColor: `${colors.primary}10` }]}
                                                         onPress={() => setIntentAnswers({ ...intentAnswers, [q.id]: opt })}
                                                     >
-                                                        <Text style={[styles.optionText, { color: textSecondary }, intentAnswers[q.id] === opt && { color: colors.primary, fontWeight: '600' }]}>{opt}</Text>
+                                                        <Text style={[styles.optionText, { color: textSecondary }, intentAnswers[q.id] === opt && { color: colors.primary, fontWeight: '500' }]}>{opt}</Text>
                                                     </TouchableOpacity>
                                                 ))}
                                             </View>
@@ -1534,7 +1530,7 @@ const styles = StyleSheet.create({
     creatorBannerTitle: {
         color: '#FFFFFF',
         fontSize: 15,
-        fontWeight: '700',
+        fontWeight: '500',
         marginBottom: 2,
     },
     creatorBannerSubtitle: {
@@ -1572,7 +1568,7 @@ const styles = StyleSheet.create({
     },
     templateBannerTitle: {
         fontSize: 15,
-        fontWeight: '800',
+        fontWeight: '500',
         marginBottom: 2,
     },
     templateBannerSubtitle: {
@@ -1580,61 +1576,59 @@ const styles = StyleSheet.create({
         lineHeight: 17,
     },
     header: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 16 },
-    searchBox: { flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingVertical: 12, borderRadius: 16, borderWidth: 1, marginBottom: 16, gap: 10 },
-    searchInput: { flex: 1, fontSize: 15, fontWeight: '500' },
     filterScroll: { marginBottom: 4 },
     filterChip: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12, borderWidth: 1 },
     filterChipActive: { backgroundColor: '#6366F1', borderColor: '#6366F1' },
-    filterChipText: { fontSize: 13, fontWeight: '600' },
+    filterChipText: { fontSize: 13, fontWeight: '500' },
     filterChipTextActive: { color: 'white' },
-    listContent: { paddingHorizontal: 14, paddingBottom: 160, flexGrow: 1 },
+    listContent: { paddingHorizontal: 14, flexGrow: 1 },
     headerBleed: { marginHorizontal: -14 },
     row: { justifyContent: 'space-between', marginBottom: 16 },
     mySection: { marginBottom: 4 },
     myHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, paddingRight: 2 },
     myTitleGroup: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    myTitle: { fontSize: 16, fontWeight: '800' },
+    myTitle: { fontSize: 16, fontWeight: '500' },
     myCountPill: { minWidth: 22, height: 20, borderRadius: 10, paddingHorizontal: 7, alignItems: 'center', justifyContent: 'center' },
-    myCountText: { fontSize: 11, fontWeight: '800' },
+    myCountText: { fontSize: 11, fontWeight: '500' },
     myCreateBtn: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-    myCreateText: { fontSize: 13, fontWeight: '700' },
+    myCreateText: { fontSize: 13, fontWeight: '500' },
     myScroll: { gap: 12, paddingRight: 14, paddingBottom: 4 },
     myCard: { width: 150, borderRadius: 18, borderWidth: 1, padding: 14, justifyContent: 'space-between', minHeight: 130 },
     myCardIcon: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginBottom: 10 },
-    myCardTitle: { fontSize: 13.5, fontWeight: '700', lineHeight: 18, flex: 1 },
+    myCardTitle: { fontSize: 13.5, fontWeight: '500', lineHeight: 18, flex: 1 },
     myCardBadge: { alignSelf: 'flex-start', marginTop: 10, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
-    myCardBadgeText: { fontSize: 10.5, fontWeight: '800' },
-    mySectionLabel: { fontSize: 15, fontWeight: '800', marginTop: 20, marginBottom: 12 },
+    myCardBadgeText: { fontSize: 10.5, fontWeight: '500' },
+    mySectionLabel: { fontSize: 15, fontWeight: '500', marginTop: 20, marginBottom: 12 },
     centerState: { flex: 1, alignItems: 'center', justifyContent: 'center' },
     loadingText: { marginTop: 12, fontSize: 14 },
     emptyWrap: { alignItems: 'center', paddingTop: 48, paddingHorizontal: 24, gap: 10 },
-    emptyTitle: { fontSize: 17, fontWeight: '800', textAlign: 'center' },
+    emptyTitle: { fontSize: 17, fontWeight: '500', textAlign: 'center' },
     emptyText: { textAlign: 'center', fontSize: 14, lineHeight: 20 },
     emptyAction: { marginTop: 6, borderWidth: 1, borderRadius: 999, paddingHorizontal: 18, paddingVertical: 10 },
-    emptyActionText: { fontSize: 13, fontWeight: '800' },
+    emptyActionText: { fontSize: 13, fontWeight: '500' },
     card: { width: '47.5%', borderRadius: 20, borderWidth: 1, overflow: 'hidden' },
     imageContainer: { position: 'relative', width: '100%', height: 100 },
     cardImage: { width: '100%', height: '100%' },
     cardImagePlaceholder: { width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center' },
     featuredBadge: { position: 'absolute', top: 8, left: 8, backgroundColor: 'rgba(180,83,9,0.94)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, flexDirection: 'row', alignItems: 'center', gap: 4 },
-    featuredText: { color: 'white', fontSize: 11, fontWeight: '800' },
+    featuredText: { color: 'white', fontSize: 11, fontWeight: '500' },
     startedBadge: { position: 'absolute', top: 8, right: 8, backgroundColor: 'rgba(4,120,87,0.94)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, flexDirection: 'row', alignItems: 'center', gap: 4 },
-    startedText: { color: 'white', fontSize: 11, fontWeight: '800' },
+    startedText: { color: 'white', fontSize: 11, fontWeight: '500' },
     cardBody: { padding: 14 },
-    cardTitle: { fontSize: 14, fontWeight: '700', marginBottom: 8, lineHeight: 18 },
+    cardTitle: { fontSize: 14, fontWeight: '500', marginBottom: 8, lineHeight: 18 },
     cardSummary: { fontSize: 12, lineHeight: 16, marginBottom: 10 },
     progressBlock: { marginBottom: 10, gap: 5 },
     progressTrack: { height: 5, borderRadius: 3, overflow: 'hidden' },
     progressFill: { height: '100%', borderRadius: 3 },
-    progressLabel: { fontSize: 11, fontWeight: '700' },
+    progressLabel: { fontSize: 11, fontWeight: '500' },
     cardDeadlineRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 10, paddingHorizontal: 7, paddingVertical: 5, borderRadius: 8 },
-    cardDeadlineText: { flex: 1, fontSize: 11, fontWeight: '700' },
+    cardDeadlineText: { flex: 1, fontSize: 11, fontWeight: '500' },
     cardFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     badgeRow: { flexDirection: 'row', gap: 6 },
     difficultyBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
-    badgeText: { fontSize: 11, fontWeight: '700' },
+    badgeText: { fontSize: 11, fontWeight: '500' },
     userCount: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-    userCountText: { fontSize: 11, fontWeight: '600' },
+    userCountText: { fontSize: 11, fontWeight: '500' },
     modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.8)', justifyContent: 'flex-end' },
     modalSheet: { borderTopLeftRadius: 32, borderTopRightRadius: 32, maxHeight: '85%', borderWidth: 1 },
     // 44×44 minimum: the old 18px icon in 10px padding gave a ~38pt target in
@@ -1647,41 +1641,41 @@ const styles = StyleSheet.create({
     modalBody: { padding: 24 },
     modalHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
     categoryBadge: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
-    categoryBadgeText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
+    categoryBadgeText: { fontSize: 10, fontWeight: '500', letterSpacing: 0.5 },
     modalRating: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-    modalRatingText: { fontSize: 16, fontWeight: 'bold' },
-    modalRatingCount: { fontSize: 13, fontWeight: '600' },
-    modalTitle: { fontSize: 24, fontWeight: 'bold', marginBottom: 12 },
+    modalRatingText: { fontSize: 16, fontWeight: '500' },
+    modalRatingCount: { fontSize: 13, fontWeight: '500' },
+    modalTitle: { fontSize: 24, fontWeight: '500', marginBottom: 12 },
     modalDescription: { fontSize: 15, lineHeight: 22, marginBottom: 16 },
     infoRow: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 12, marginBottom: 16 },
     infoText: { flex: 1, fontSize: 14, fontWeight: '500', lineHeight: 20 },
     statsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
     statBox: { flex: 1, minWidth: '45%', padding: 12, borderRadius: 12 },
-    statLabel: { fontSize: 10, fontWeight: '600', marginBottom: 4, textTransform: 'uppercase' },
-    statValue: { fontSize: 16, fontWeight: 'bold' },
+    statLabel: { fontSize: 10, fontWeight: '500', marginBottom: 4 },
+    statValue: { fontSize: 16, fontWeight: '500' },
     section: { marginBottom: 24 },
-    sectionTitle: { fontSize: 18, fontWeight: 'bold', marginBottom: 12 },
+    sectionTitle: { fontSize: 18, fontWeight: '500', marginBottom: 12 },
     stepCard: { padding: 16, borderRadius: 12, marginBottom: 8 },
     stepHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
     stepNumber: { width: 24, height: 24, borderRadius: 12, backgroundColor: '#6366F1', alignItems: 'center', justifyContent: 'center' },
-    stepNumberText: { color: 'white', fontSize: 12, fontWeight: 'bold' },
+    stepNumberText: { color: 'white', fontSize: 12, fontWeight: '500' },
     stepDuration: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(99,102,241,0.1)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
-    stepDurationText: { color: '#6366F1', fontSize: 10, fontWeight: '600' },
-    stepTitle: { fontSize: 14, fontWeight: '600', marginBottom: 4 },
+    stepDurationText: { color: '#6366F1', fontSize: 10, fontWeight: '500' },
+    stepTitle: { fontSize: 14, fontWeight: '500', marginBottom: 4 },
     stepDescription: { fontSize: 13, lineHeight: 18 },
     stepMetaText: { fontSize: 12, lineHeight: 17, marginTop: 8 },
     adoptedNotice: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 12, marginBottom: 14 },
-    adoptedNoticeText: { flex: 1, fontSize: 13.5, fontWeight: '700', lineHeight: 19 },
+    adoptedNoticeText: { flex: 1, fontSize: 13.5, fontWeight: '500', lineHeight: 19 },
     enrollHint: { fontSize: 12.5, lineHeight: 18, marginBottom: 10, textAlign: 'center' },
     enrollBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, paddingVertical: 18, borderRadius: 16, backgroundColor: '#6366F1' },
-    enrollBtnText: { color: 'white', fontWeight: 'bold', fontSize: 16 },
+    enrollBtnText: { color: 'white', fontWeight: '500', fontSize: 16 },
     feedbackBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 14, borderRadius: 16, borderWidth: 1, marginTop: 12 },
-    feedbackBtnText: { fontWeight: '600', fontSize: 14 },
+    feedbackBtnText: { fontWeight: '500', fontSize: 14 },
     intentSheet: { marginHorizontal: 20, marginTop: 60, borderRadius: 24, maxHeight: '80%', borderWidth: 1 },
     intentHeader: { padding: 24, alignItems: 'center', borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.1)' },
-    intentTitle: { fontSize: 20, fontWeight: 'bold', marginTop: 12, textAlign: 'center' },
+    intentTitle: { fontSize: 20, fontWeight: '500', marginTop: 12, textAlign: 'center' },
     intentSubtitle: { fontSize: 14, textAlign: 'center', marginTop: 8, lineHeight: 20 },
-    questionText: { fontSize: 16, fontWeight: '600' },
+    questionText: { fontSize: 16, fontWeight: '500' },
     optionBtn: { padding: 14, borderRadius: 12, borderWidth: 1 },
     optionText: { fontSize: 14, fontWeight: '500' },
     answerInput: { padding: 14, borderRadius: 12, borderWidth: 1, minHeight: 80, fontSize: 14, marginTop: 8 },
@@ -1689,12 +1683,12 @@ const styles = StyleSheet.create({
     intentSkipBtn: { padding: 12 },
     intentSkipText: { fontSize: 14, fontWeight: '500' },
     intentSubmitBtn: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 14, borderRadius: 12 },
-    intentSubmitText: { color: 'white', fontSize: 15, fontWeight: '700' },
+    intentSubmitText: { color: 'white', fontSize: 15, fontWeight: '500' },
     feedbackSheet: { marginHorizontal: 20, marginTop: 100, borderRadius: 24, borderWidth: 1 },
-    feedbackTitle: { fontSize: 20, fontWeight: 'bold', textAlign: 'center', marginBottom: 8 },
+    feedbackTitle: { fontSize: 20, fontWeight: '500', textAlign: 'center', marginBottom: 8 },
     feedbackSubtitle: { fontSize: 14, textAlign: 'center', marginBottom: 24, lineHeight: 20 },
     starRating: { flexDirection: 'row', justifyContent: 'center', gap: 12, marginBottom: 24 },
     feedbackInput: { padding: 16, borderRadius: 12, borderWidth: 1, minHeight: 100, fontSize: 14, marginBottom: 16 },
     submitFeedbackBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, padding: 16, borderRadius: 16 },
-    submitFeedbackText: { color: 'white', fontSize: 16, fontWeight: '700' },
+    submitFeedbackText: { color: 'white', fontSize: 16, fontWeight: '500' },
 });

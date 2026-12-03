@@ -1,3 +1,4 @@
+import "../../i18n";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,7 +14,7 @@ describe("EventsHomeSection", () => {
     vi.mocked(fetchEvents).mockResolvedValue([]);
   });
 
-  it("keeps calendar and upcoming dates one tap away when no events exist", async () => {
+  it("keeps calendar & upcoming dates one tap away when no events exist", async () => {
     render(
       <MemoryRouter>
         <EventsHomeSection variant="app" />
@@ -21,7 +22,7 @@ describe("EventsHomeSection", () => {
     );
 
     expect(
-      await screen.findByRole("link", { name: /calendar and upcoming/i }),
+      await screen.findByRole("link", { name: /calendar & upcoming/i }),
     ).toHaveAttribute("href", "/app/deadlines");
   });
 });

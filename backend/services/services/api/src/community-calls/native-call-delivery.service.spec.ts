@@ -16,6 +16,27 @@ const payload: NativeCallPayload = {
 };
 
 describe("NativeCallDeliveryService", () => {
+  const previousFlag = process.env.MOBILE_COMMUNITY_PUSH_ENABLED;
+  beforeEach(() => {
+    process.env.MOBILE_COMMUNITY_PUSH_ENABLED = "true";
+  });
+  afterEach(() => {
+    if (previousFlag === undefined) delete process.env.MOBILE_COMMUNITY_PUSH_ENABLED;
+    else process.env.MOBILE_COMMUNITY_PUSH_ENABLED = previousFlag;
+  });
+
+  it("skips native and fallback delivery while mobile Community is hidden", async () => {
+    delete process.env.MOBILE_COMMUNITY_PUSH_ENABLED;
+    const store = fakeStore([token("1", "user", "expo")]);
+    const notifications = { broadcast: jest.fn() };
+    const service = new NativeCallDeliveryService(notifications as any, store, []);
+    await expect(service.ring(["user"], payload, 30)).resolves.toEqual({
+      outcomes: [], retryableUserIds: [], telemetry: { muted: 1 },
+    });
+    expect(store.listForUsers).not.toHaveBeenCalled();
+    expect(notifications.broadcast).not.toHaveBeenCalled();
+  });
+
   it("combines native acceptance, stale cleanup, Expo fallback and unreachable outcomes", async () => {
     const rows = [
       token("1", "native-user", "apns-voip"),

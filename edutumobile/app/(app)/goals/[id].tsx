@@ -25,7 +25,7 @@ import {
     Edit3,
     ChevronRight,
 } from 'lucide-react-native';
-import { useUser } from '@clerk/clerk-expo';
+import { useUser, useAuth } from '@clerk/clerk-expo';
 import { useTranslation } from 'react-i18next';
 import { ScreenHeader } from "../../../components/ui/ScreenHeader";
 import { useTheme } from '../../../components/context/ThemeContext';
@@ -34,6 +34,7 @@ import { useGoals } from '@edutu/core/src/hooks/useGoals';
 import { useCreditRewards } from '@edutu/core/src/hooks/useCreditRewards';
 import { useToast } from '../../../components/context/ToastContext';
 import { PRIORITY_OPTIONS, PRIORITY_CONFIG } from '../../../components/goals';
+import { StateView } from '../../../components/state';
 import { ProgressBar } from '../../../components/ui/ProgressBar';
 
 export default function GoalDetailScreen() {
@@ -42,9 +43,11 @@ export default function GoalDetailScreen() {
     const { id } = useLocalSearchParams<{ id: string }>();
     const router = useRouter();
     const { user } = useUser();
-    const { goals, updateGoal, deleteGoal, toggleReminder } = useGoals(supabase, user?.id || null);
+    const { getToken } = useAuth();
+    const { goals, isLoading, loadFailed, loadGoals, updateGoal, deleteGoal, toggleReminder } = useGoals(supabase, user?.id || null);
     const { show: showToast } = useToast();
     const { award } = useCreditRewards(supabase, user?.id || null, {
+        getAuthToken: getToken,
         onEarned: (amount) => {
             showToast({
                 emoji: '🎉',
@@ -68,10 +71,24 @@ export default function GoalDetailScreen() {
     // navigation.
     const [mountedAt] = useState(() => Date.now());
 
+    if (!goal && (isLoading || loadFailed)) {
+        return (
+            <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
+                <ScreenHeader flat title={t('dashboard.title')} showBack />
+                <StateView
+                    state={isLoading ? { kind: 'loading' } : { kind: 'error', cause: 'server' }}
+                    flow="goals"
+                    title={loadFailed ? t('detail.loadError', { defaultValue: "Couldn't load this goal" }) : undefined}
+                    onRetry={() => void loadGoals()}
+                />
+            </SafeAreaView>
+        );
+    }
+
     if (!goal) {
         return (
             <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-                <ScreenHeader title={t('detail.notFound.title')} showBack />
+                <ScreenHeader flat title={t('detail.notFound.title')} showBack />
                 <View style={styles.notFoundContainer}>
                     <AlertCircle size={48} color={isDark ? '#64748B' : '#94a3b8'} />
                     <Text style={[styles.notFoundTitle, { color: colors.foreground }]}>{t('detail.notFound.title')}</Text>
@@ -203,7 +220,7 @@ export default function GoalDetailScreen() {
 
     return (
         <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-            <ScreenHeader
+            <ScreenHeader flat
                 title={isEditing ? t('detail.editTitle') : t('detail.title')}
                 showBack
                 right={
@@ -483,7 +500,7 @@ const styles = StyleSheet.create({
     },
     notFoundTitle: {
         fontSize: 20,
-        fontWeight: 'bold',
+        fontWeight: '500',
         marginTop: 16,
         marginBottom: 8,
     },
@@ -500,7 +517,7 @@ const styles = StyleSheet.create({
     },
     notFoundBtnText: {
         color: 'white',
-        fontWeight: 'bold',
+        fontWeight: '500',
         fontSize: 15,
     },
     headerActionBtn: {
@@ -551,7 +568,7 @@ const styles = StyleSheet.create({
     },
     oppTitle: {
         fontSize: 12,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     priorityBadge: {
         flexDirection: 'row',
@@ -568,12 +585,11 @@ const styles = StyleSheet.create({
     },
     priorityText: {
         fontSize: 11,
-        fontWeight: 'bold',
-        textTransform: 'uppercase',
+        fontWeight: '500',
     },
     title: {
         fontSize: 22,
-        fontWeight: 'bold',
+        fontWeight: '500',
         marginBottom: 12,
         lineHeight: 28,
     },
@@ -582,7 +598,7 @@ const styles = StyleSheet.create({
         paddingHorizontal: 16,
         paddingVertical: 14,
         fontSize: 18,
-        fontWeight: '600',
+        fontWeight: '500',
         borderWidth: 1,
         marginBottom: 12,
     },
@@ -613,7 +629,7 @@ const styles = StyleSheet.create({
         fontSize: 13,
     },
     progressValue: {
-        fontWeight: 'bold',
+        fontWeight: '500',
         fontSize: 14,
     },
     progressButtons: {
@@ -631,7 +647,7 @@ const styles = StyleSheet.create({
     },
     progressBtnText: {
         fontSize: 12,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     detailsCard: {
         borderRadius: 20,
@@ -641,7 +657,7 @@ const styles = StyleSheet.create({
     },
     detailsTitle: {
         fontSize: 16,
-        fontWeight: '700',
+        fontWeight: '500',
         marginBottom: 16,
     },
     detailRow: {
@@ -675,7 +691,7 @@ const styles = StyleSheet.create({
     },
     deadlineMain: {
         fontSize: 14,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     deadlineSub: {
         fontSize: 12,
@@ -694,7 +710,7 @@ const styles = StyleSheet.create({
     },
     reminderToggleText: {
         fontSize: 13,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     statusBadge: {
         paddingHorizontal: 12,
@@ -703,7 +719,7 @@ const styles = StyleSheet.create({
     },
     statusText: {
         fontSize: 13,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     priorityEditRow: {
         flexDirection: 'row',
@@ -726,7 +742,7 @@ const styles = StyleSheet.create({
     },
     priorityEditLabel: {
         fontSize: 12,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     actionsContainer: {
         marginBottom: 16,
@@ -742,7 +758,7 @@ const styles = StyleSheet.create({
     },
     primaryActionText: {
         color: 'white',
-        fontWeight: 'bold',
+        fontWeight: '500',
         fontSize: 15,
     },
     secondaryActionBtn: {
@@ -756,7 +772,7 @@ const styles = StyleSheet.create({
         marginBottom: 10,
     },
     secondaryActionText: {
-        fontWeight: '600',
+        fontWeight: '500',
         fontSize: 15,
     },
     dangerActionBtn: {
@@ -770,7 +786,7 @@ const styles = StyleSheet.create({
     },
     dangerActionText: {
         color: '#ef4444',
-        fontWeight: '600',
+        fontWeight: '500',
         fontSize: 15,
     },
 });

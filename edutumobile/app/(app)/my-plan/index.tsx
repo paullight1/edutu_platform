@@ -1,13 +1,23 @@
-import { RefreshControl, ScrollView, StyleSheet, Text, View, Pressable } from 'react-native';
+import { ScrollView, StyleSheet, Text, View, Pressable } from 'react-native';
 import { useAuth } from '@clerk/clerk-expo';
-import { useRouter } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useState } from 'react';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
-import { ArrowRight, Bookmark, CalendarDays, CheckCircle2, FolderClosed, GraduationCap } from 'lucide-react-native';
+import { CalendarDays } from 'lucide-react-native';
 import { StateView } from '../../../components/state';
 import { Skeleton } from '../../../components/ui/Skeleton';
 import { PlanWorkspaceHeader } from '../../../components/opportunity-path/PlanWorkspaceHeader';
+import { PlanPager } from '../../../components/opportunity-path/PlanPager';
+import { PLAN_SECTIONS, planSectionIndex, type PlanSection } from '../../../components/opportunity-path/planSections';
+import { PlanRefresh } from '../../../components/opportunity-path/PlanRefresh';
+import { useMotion } from '../../../hooks/useMotion';
+import { ApplicationsPanel } from '../applied';
+import { DeadlinesPanel } from '../deadlines';
+import { GoalsPanel } from '../goals';
+import { RoadmapsPanel } from '../roadmaps';
 import { PlanGoalPreview } from '../../../components/opportunity-path/PlanGoalPreview';
+import { withAlpha } from '../../../components/ui/BottomScrim';
 import { useTheme } from '../../../components/context/ThemeContext';
 import JourneyCard from '../../../components/opportunity-path/JourneyCard';
 import { PLAN_STAGES, planPalette } from '../../../components/opportunity-path/planPresentation';
@@ -16,53 +26,95 @@ import { getDeadlineBadge } from '@edutu/core/src/utils/deadline';
 import type { OpportunityJourneyView } from '@edutu/core/src/types/opportunityJourney';
 
 const STAGES = PLAN_STAGES.map(({ key }) => key);
-const ICONS = [GraduationCap, Bookmark, CheckCircle2, FolderClosed];
+const STAT_ROWS = [PLAN_STAGES.slice(0, 2), PLAN_STAGES.slice(2)];
+const STAGE_COLOR = {
+  blue: 'accent',
+  violet: 'primary',
+  mint: 'success',
+  peach: 'warning',
+} as const;
 
 export default function MyPlanScreen() {
+  const { colors } = useTheme();
+  const { section } = useLocalSearchParams<{ section?: string }>();
+  const motion = useMotion();
+  const routePage = planSectionIndex(section);
+  const [selection, setSelection] = useState(() => ({ routePage, page: routePage }));
+  const page = selection.routePage === routePage ? selection.page : routePage;
+  if (selection.routePage !== routePage) setSelection({ routePage, page: routePage });
+  const selectPage = (next: number) => setSelection((current) =>
+    current.routePage === routePage && current.page === next ? current : { routePage, page: next });
+  const selectSection = (next: PlanSection) => selectPage(planSectionIndex(next));
+
+  return (
+    <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
+      <PlanWorkspaceHeader section={PLAN_SECTIONS[page]} onSelect={selectSection} reducedMotion={motion.reduced} />
+      <PlanPager page={page} onPageChange={selectPage} reducedMotion={motion.reduced} renderPage={(screen) => {
+        switch (screen) {
+          case 'applications': return <ApplicationsPanel workspace active={PLAN_SECTIONS[page] === 'applications'} />;
+          case 'deadlines': return <DeadlinesPanel workspace />;
+          case 'goals': return <GoalsPanel workspace />;
+          case 'roadmaps': return <RoadmapsPanel workspace />;
+          default: return <PlanOverview active={page === 0} onSelect={selectSection} />;
+        }
+      }} />
+    </SafeAreaView>
+  );
+}
+
+function PlanOverview({ active, onSelect }: { active: boolean; onSelect: (section: PlanSection) => void }) {
   const { colors, isDark } = useTheme();
   const { t } = useTranslation('home');
   const { userId } = useAuth();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { reads, loading, signedIn, refresh } = usePlanJourneys(STAGES);
+  const { reads, loading, refreshing, signedIn, refresh } = usePlanJourneys(STAGES, active);
   const palette = planPalette(isDark);
   const pursuing = reads.pursuing?.data;
   const unavailable = !loading && STAGES.some(stage => !reads[stage]?.data);
   const stale = STAGES.some(stage => reads[stage]?.isStale);
-  const active = [...(pursuing ?? []), ...(reads.discover?.data ?? [])];
-  const deadlines = new Set(active.filter(item => {
+  const candidates = [...(pursuing ?? []), ...(reads.discover?.data ?? [])];
+  const deadlines = new Set(candidates.filter(item => {
     const deadline = getDeadlineBadge(typeof item.opportunity.deadline === 'string' ? item.opportunity.deadline : null);
     return deadline.daysLeft !== null && deadline.daysLeft >= 0 && deadline.daysLeft <= 7;
   }).map(item => item.journey.id)).size;
+  const deadlineLabel = deadlines === 1
+    ? t('myPlan.deadlineWithinWeek', { defaultValue: '1 deadline in the next 7 days' })
+    : t('myPlan.deadlinesWithinWeek', { defaultValue: '{{count}} deadlines in the next 7 days', count: deadlines });
   const openJourney = (item: OpportunityJourneyView) =>
     router.push({ pathname: '/my-plan/[id]', params: { id: item.journey.id } });
 
   return (
-    <View style={[styles.screen, { backgroundColor: colors.background }]}>
-      <View style={{ paddingTop: insets.top }}><PlanWorkspaceHeader section="overview" compact /></View>
-      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 120 }]}
-        refreshControl={<RefreshControl refreshing={loading && Boolean(pursuing)} onRefresh={refresh} tintColor={colors.accent} />}>
-        <View style={styles.stats}>
-          {PLAN_STAGES.map(({ key, label, tone }, index) => {
-            const count = reads[key]?.data?.length;
-            const swatch = palette[tone];
-            const Icon = ICONS[index];
-            return (
-              <Pressable key={key} accessibilityRole="button"
-                accessibilityLabel={`${t(`myPlan.stages.${key}`, { defaultValue: label })}, ${count ?? (loading ? 'loading' : 'count unavailable')}`}
-                accessibilityHint="Opens this list of opportunities"
-                onPress={() => router.push({ pathname: '/my-plan/stage/[stage]', params: { stage: key } })}
-                style={[styles.stat, { backgroundColor: swatch.background, borderColor: swatch.border }]}>
-                <Icon size={19} color={swatch.ink} />
-                <View pointerEvents="none" style={styles.art}><Icon size={50} color={swatch.ink} strokeWidth={1} /></View>
-                <Text style={[styles.statLabel, { color: swatch.ink }]}>{t(`myPlan.stages.${key}`, { defaultValue: label })}</Text>
-                <View style={styles.row}>
-                  {loading && count === undefined ? <Skeleton width={36} height={27} /> : <Text style={[styles.count, { color: swatch.ink }]}>{count ?? '—'}</Text>}
-                  <ArrowRight size={19} color={swatch.ink} />
-                </View>
-              </Pressable>
-            );
-          })}
+    <PlanRefresh workspace refreshing={refreshing} onRefresh={refresh} color={colors.accent}>{(scrollProps) => (
+      <ScrollView {...scrollProps} style={styles.screen} showsVerticalScrollIndicator={false}
+        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 76 }]}>
+        <View style={styles.stats} testID="plan-overview-cards">
+          {STAT_ROWS.map((row, rowIndex) => (
+            <View key={row[0].key} style={styles.statRow}>
+              {row.map(({ key, label, tone }, index) => {
+                const count = reads[key]?.data?.length;
+                const stageColor = colors[STAGE_COLOR[tone]];
+                const stageLabel = t(`myPlan.stages.${key}`, { defaultValue: label });
+                return (
+                  <Pressable key={key} accessibilityRole="button"
+                    accessibilityLabel={`${stageLabel}, ${count ?? (loading ? 'loading' : 'count unavailable')}`}
+                    accessibilityHint="Opens this list of opportunities"
+                    onPress={() => router.push({ pathname: '/my-plan/stage/[stage]', params: { stage: key } })}
+                    style={({ pressed }) => [styles.stat, {
+                      flex: rowIndex === 1 && index === 0 ? 1.12 : 1,
+                      backgroundColor: withAlpha(stageColor, isDark ? 0.18 : 0.10), opacity: pressed ? 0.82 : 1,
+                    }]}>
+                    <View style={styles.countSlot}>
+                      {loading && count === undefined
+                        ? <Skeleton width={42} height={34} />
+                        : <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={[styles.count, { color: colors.foreground }]}>{count ?? '—'}</Text>}
+                    </View>
+                    <Text style={[styles.statLabel, { color: colors.textSecondary }]}>{stageLabel}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ))}
         </View>
 
         {(!signedIn || unavailable || stale) && (
@@ -71,24 +123,23 @@ export default function MyPlanScreen() {
               {!signedIn ? 'Sign in to view your plan.' : unavailable ? t('myPlan.loadError') : t('myPlan.stale')}
             </Text>
             {signedIn && <Pressable accessibilityRole="button" onPress={refresh} style={styles.touch}>
-              <Text style={{ color: colors.accent, fontWeight: '600' }}>{t('myPlan.retry')}</Text>
+              <Text style={{ color: colors.accent, fontWeight: '500' }}>{t('myPlan.retry')}</Text>
             </Pressable>}
           </View>
         )}
 
-        {deadlines > 0 && <Pressable accessibilityRole="button" accessibilityLabel={`${deadlines} deadlines in the next 7 days`}
-          onPress={() => router.push({ pathname: '/deadlines', params: { planNav: '1' } })}
+        {deadlines > 0 && <Pressable accessibilityRole="button" accessibilityLabel={deadlineLabel}
+          onPress={() => onSelect('deadlines')}
           style={[styles.deadline, { backgroundColor: palette.peach.background, borderColor: palette.peach.border }]}>
           <CalendarDays size={21} color={palette.peach.ink} />
-          <Text style={[styles.deadlineLabel, { color: palette.peach.ink }]}>{deadlines} {deadlines === 1 ? 'deadline' : 'deadlines'} in the next 7 days</Text>
-          <ArrowRight size={18} color={palette.peach.ink} />
+          <Text style={[styles.deadlineLabel, { color: palette.peach.ink }]}>{deadlineLabel}</Text>
         </Pressable>}
 
         <View style={styles.row}>
           <Text accessibilityRole="header" style={[styles.heading, { color: colors.foreground }]}>Next steps</Text>
           <Pressable accessibilityRole="button" accessibilityLabel="View all pursuing opportunities" style={styles.touch}
             onPress={() => router.push({ pathname: '/my-plan/stage/[stage]', params: { stage: 'pursuing' } })}>
-            <Text style={{ color: colors.accent, fontWeight: '600' }}>View all</Text>
+            <Text style={{ color: colors.accent, fontWeight: '500' }}>View all</Text>
           </Pressable>
         </View>
         {loading && !pursuing ? <Skeleton height={100} borderRadius={16} /> :
@@ -100,28 +151,29 @@ export default function MyPlanScreen() {
           <View style={styles.row}>
             <Text accessibilityRole="header" style={[styles.heading, { color: colors.foreground }]}>Your goals</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="View all goals" style={styles.touch}
-              onPress={() => router.push({ pathname: '/goals', params: { planNav: '1' } })}>
-              <Text style={{ color: colors.accent, fontWeight: '600' }}>View all</Text>
+              onPress={() => onSelect('goals')}>
+              <Text style={{ color: colors.accent, fontWeight: '500' }}>View all</Text>
             </Pressable>
           </View>
-          <PlanGoalPreview key={userId} userId={userId} />
+          <PlanGoalPreview key={userId} userId={userId} onViewGoals={() => onSelect('goals')} />
         </>}
       </ScrollView>
-    </View>
+    )}</PlanRefresh>
   );
 }
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   content: { padding: 18, gap: 10 },
-  stats: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  stat: { flexBasis: '46%', flexGrow: 1, borderRadius: 16, padding: 13, gap: 4, minHeight: 100, borderWidth: 1, overflow: 'hidden' },
-  art: { position: 'absolute', right: 12, top: 12, opacity: 0.12 },
-  statLabel: { fontSize: 14, fontWeight: '600' },
-  count: { fontSize: 27, lineHeight: 32, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  stats: { gap: 10 },
+  statRow: { flexDirection: 'row', gap: 10 },
+  stat: { minWidth: 0, minHeight: 116, borderRadius: 16, borderCurve: 'continuous', overflow: 'hidden', padding: 11, gap: 5, justifyContent: 'space-between' },
+  countSlot: { minHeight: 44, justifyContent: 'center' },
+  statLabel: { fontSize: 13, fontWeight: '500' },
+  count: { fontSize: 40, lineHeight: 45, fontWeight: '500', letterSpacing: -0.8, fontVariant: ['tabular-nums'] },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 },
-  heading: { fontSize: 19, fontWeight: '700' },
+  heading: { fontSize: 19, fontWeight: '500' },
   touch: { minHeight: 44, justifyContent: 'center' },
   deadline: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 9, padding: 12, borderRadius: 14, borderWidth: 1 },
-  deadlineLabel: { flex: 1, fontSize: 13, fontWeight: '600' },
+  deadlineLabel: { flex: 1, fontSize: 13, fontWeight: '500' },
   notice: { gap: 4, paddingHorizontal: 2 },
 });

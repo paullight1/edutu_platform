@@ -19,7 +19,6 @@ import {
   firstValue,
   formatDate,
   isoDate,
-  opportunitySearchText,
   parsePage,
   renderBlogArchiveBody,
   renderListSection,
@@ -877,16 +876,7 @@ export class SeoController {
         "apply_url",
       ]),
     );
-    const applyUrl = safeHttpUrl(
-      firstValue(opportunity, [
-        "applicationUrl",
-        "application_url",
-        "applyUrl",
-        "apply_url",
-        "sourceUrl",
-        "source_url",
-      ]),
-    );
+    const applyUrl = safeHttpUrl(firstValue(opportunity, ["verified_provider_url", "verifiedProviderUrl"]));
     const updatedAt = firstValue(opportunity, [
       "updatedAt",
       "updated_at",
@@ -936,9 +926,9 @@ export class SeoController {
         ? `<p><strong>Last checked or updated:</strong> ${escapeHtml(formatDate(updatedAt))}</p>`
         : "",
       sourceUrl
-        ? `<p><a href="${escapeAttribute(sourceUrl)}" rel="nofollow noopener noreferrer">Review the official source</a></p>`
+        ? `<p><a href="${escapeAttribute(sourceUrl)}" rel="nofollow noopener noreferrer">Read source · ${escapeHtml(new URL(sourceUrl).hostname)}</a></p>`
         : '<p class="seo-muted">An official source link was not available in this record. Confirm the opportunity independently before sharing personal information.</p>',
-      applyUrl
+      applyUrl && !expired
         ? `<p><a href="${escapeAttribute(applyUrl)}" rel="nofollow noopener noreferrer">Open the official application page</a></p>`
         : "",
       "</section>",
@@ -1012,39 +1002,7 @@ export class SeoController {
     category: SeoCategory | null,
     page: number,
   ): Promise<{ items: SeoRecord[]; hasNext: boolean }> {
-    const offset = (page - 1) * OPPORTUNITY_PAGE_SIZE;
-    try {
-      if (category?.keywords) {
-        const candidates = (await this.opportunities.findAll(
-          100,
-          0,
-          "active",
-          category.canonicalCategory,
-        )) as unknown as SeoRecord[];
-        const filtered = candidates.filter((item) =>
-          category.keywords!.test(opportunitySearchText(item)),
-        );
-        return {
-          items: filtered.slice(offset, offset + OPPORTUNITY_PAGE_SIZE),
-          hasNext: filtered.length > offset + OPPORTUNITY_PAGE_SIZE,
-        };
-      }
-
-      const rows = (await this.opportunities.findAll(
-        OPPORTUNITY_PAGE_SIZE + 1,
-        offset,
-        "active",
-        category?.canonicalCategory,
-      )) as unknown as SeoRecord[];
-      return {
-        items: rows.slice(0, OPPORTUNITY_PAGE_SIZE),
-        hasNext: rows.length > OPPORTUNITY_PAGE_SIZE,
-      };
-    } catch (error) {
-      throw new ServiceUnavailableException(
-        `Opportunity archive unavailable: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
+    return this.opportunities.publicArchivePage(page, category?.slug);
   }
 
   private async loadAllBlogPosts(): Promise<SeoRecord[]> {

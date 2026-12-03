@@ -12,6 +12,7 @@ export type DeadlineWidgetItem = {
   daysLeft?: number | null;
   /** Whether the user applied to it or just saved it. */
   kind: 'applied' | 'saved';
+  imageUri?: string;
   deepLink?: string;
 };
 

@@ -277,7 +277,24 @@ function RichText({ text }: { text: string }) {
   );
 }
 
-export default function CoachPage() {
+type PendingTurn = {
+  clientMessageId: string;
+  threadId: string | null;
+  message: string;
+  locale: string;
+  context?: { opportunityId: string };
+};
+function readPendingTurn(key: string): PendingTurn | null {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key) || "null");
+    if (!saved || typeof saved.message !== "string" || typeof saved.clientMessageId !== "string" ||
+        !Number.isFinite(saved.timestamp) || Date.now() - saved.timestamp >= 86_400_000) return null;
+    const { timestamp: _timestamp, ...turn } = saved;
+    return turn;
+  } catch { return null; }
+}
+
+export default function CoachPage({ onReady }: { onReady?: (ready: boolean) => void } = {}) {
   const { request, token, userId } = useProductSession();
   const { i18n, t } = useTranslation();
   const { refreshBilling, handleUpgradeError } = usePaywall();
@@ -288,7 +305,15 @@ export default function CoachPage() {
   const [messages, setMessages] = useState<CoachMessageView[]>([]);
   const [draft, setDraft] = useState(params.get("prompt") || "");
   const [error, setError] = useState<string | null>(null);
-  const [pendingResend, setPendingResend] = useState<string | null>(null);
+  const [pendingResend, setPendingResend] = useState<PendingTurn | null>(null);
+  const pendingKey = `edutu.coach.pending:${userId}:${params.get("threadId") ?? ""}:${params.get("opportunityId") ?? ""}`;
+  function rememberPending(turn: PendingTurn | null) {
+    setPendingResend(turn);
+    try {
+      if (turn) sessionStorage.setItem(pendingKey, JSON.stringify({ ...turn, timestamp: Date.now() }));
+      else sessionStorage.removeItem(pendingKey);
+    } catch { /* In-memory retries still work when storage is unavailable. */ }
+  }
   const [reportingMessage, setReportingMessage] =
     useState<CoachMessageView | null>(null);
   const [reportBusy, setReportBusy] = useState(false);
@@ -309,6 +334,11 @@ export default function CoachPage() {
   const loadVersion = useRef(0);
   const utteranceId = useRef(0);
 
+  useEffect(() => {
+    onReady?.(!loading);
+    return () => onReady?.(false);
+  }, [loading, onReady]);
+
   const refreshThreads = useCallback(async () => {
     const version = loadVersion.current;
     const result = await request<{ threads: CoachThread[] }>("/chat/threads");
@@ -323,7 +353,8 @@ export default function CoachPage() {
     streamText.current = "";
     setStream("");
     setBusy(false);
-    setPendingResend(null);
+    const recovering = readPendingTurn(pendingKey);
+    setPendingResend(recovering);
     setMessages([]);
     setThread(null);
     setDraft(params.get("prompt") || "");
@@ -336,8 +367,8 @@ export default function CoachPage() {
         if (controller.signal.aborted || version !== loadVersion.current)
           return;
         setThreads(result.threads);
-        const requestedThread = params.get("threadId");
-        const latest = requestedThread ? result.threads.find((item) => item.id === requestedThread) : params.get("opportunityId") ? undefined : result.threads[0];
+        const requestedThread = recovering?.threadId || params.get("threadId");
+        const latest = requestedThread ? result.threads.find((item) => item.id === requestedThread) : recovering || params.get("opportunityId") ? undefined : result.threads[0];
         if (latest && !params.get("prompt")) {
           const history = await request<{ messages: CoachMessageView[] }>(
             `/chat/threads/${latest.id}/messages`,
@@ -363,7 +394,7 @@ export default function CoachPage() {
       abort.current = null;
       window.speechSynthesis?.cancel();
     };
-  }, [request, userId, params]);
+  }, [request, userId, params, pendingKey]);
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -458,6 +489,7 @@ export default function CoachPage() {
         `/chat/threads/${id}/messages`,
       );
       if (version !== loadVersion.current) return;
+      rememberPending(null);
       setThread(id);
       setMessages(result.messages);
     } catch (e) {
@@ -474,7 +506,7 @@ export default function CoachPage() {
     streamText.current = "";
     setBusy(false);
     setLoading(false);
-    setPendingResend(null);
+    rememberPending(null);
     window.speechSynthesis?.cancel();
     setSpeakingId(null);
     setThread(null);
@@ -485,7 +517,7 @@ export default function CoachPage() {
     setHistoryOpen(false);
   }
 
-  async function send(value = draft) {
+  async function send(value = draft, retry?: PendingTurn) {
     const input = value.trim();
     if (!input || busy || loading || abort.current) return;
     const controller = new AbortController();
@@ -493,7 +525,12 @@ export default function CoachPage() {
     const version = loadVersion.current;
     const isCurrent = () =>
       abort.current === controller && version === loadVersion.current;
-    const pendingId = `pending-${crypto.randomUUID()}`;
+    const opportunityId = params.get("opportunityId");
+    const turn: PendingTurn = retry ?? (pendingResend?.message === input ? pendingResend : {
+      clientMessageId: crypto.randomUUID(), threadId: thread, message: input,
+      locale: i18n.language, ...(opportunityId ? { context: { opportunityId } } : {}),
+    });
+    const pendingId = `pending-${turn.clientMessageId}`;
     const pendingMessage: CoachMessageView = {
       id: pendingId,
       role: "user",
@@ -501,24 +538,17 @@ export default function CoachPage() {
     };
     setBusy(true);
     setError(null);
-    setPendingResend(null);
+    rememberPending(turn);
     setDraft("");
     streamText.current = "";
     setStream("");
-    setMessages((current) => [...current, pendingMessage]);
+    setMessages((current) => [...current.filter(row => row.id !== pendingId && row.id !== `interrupted-${pendingId}`), pendingMessage]);
     try {
       const authToken = await token();
       controller.signal.throwIfAborted();
       const result = await sendCoachTurn(
         authToken,
-        {
-          threadId: thread,
-          message: input,
-          locale: i18n.language,
-          context: params.get("opportunityId")
-            ? { opportunityId: params.get("opportunityId") }
-            : undefined,
-        },
+        turn,
         controller.signal,
         (text) => {
           if (!isCurrent()) return;
@@ -527,9 +557,10 @@ export default function CoachPage() {
         },
       );
       if (!isCurrent()) return;
+      rememberPending(null);
       setThread(result.threadId);
       setMessages((current) => [
-        ...current.filter((message) => message.id !== pendingId),
+        ...current.filter((message) => ![pendingId, result.userMessage.id, result.assistantMessage.id].includes(message.id)),
         result.userMessage,
         result.assistantMessage,
       ]);
@@ -539,6 +570,7 @@ export default function CoachPage() {
     } catch (e) {
       if (!isCurrent()) return;
       if (controller.signal.aborted) {
+        rememberPending(null);
         setMessages((current) => [
           ...current,
           {
@@ -569,7 +601,9 @@ export default function CoachPage() {
           );
           setDraft((current) => current || input);
         }
-        if (handleUpgradeError(e)) setPendingResend(input);
+        handleUpgradeError(e);
+        const code = (e as { code?: string } | null)?.code;
+        if (code === "turn_finished" || code === "turn_conflict") rememberPending(null);
         setError(errorMessage(e));
       }
     } finally {
@@ -718,7 +752,7 @@ export default function CoachPage() {
       <header className="coach-page-toolbar">
         <div className="coach-toolbar-brand">
           <span className="coach-mark">
-            <img src="/edutu-logo-mark.png" alt="" />
+            <img src="/edutu-logo-mark-small.webp" alt="" />
           </span>
           <div>
             <p className="coach-kicker">
@@ -774,34 +808,27 @@ export default function CoachPage() {
           </button>
         </div>
       )}
-      {pendingResend && (
+      {pendingResend && !busy && (
         <div className="coach-retry-banner">
           <div>
             <strong>
-              {t("coachPage.savedQuestion", {
-                defaultValue: "Your question is saved",
-              })}
+              Check your last question
             </strong>
-            <p>
-              {t("coachPage.savedQuestionDetail", {
-                defaultValue:
-                  "After reviewing your access, you can send it again with one tap.",
-              })}
-            </p>
+            <p>{pendingResend.message}</p>
           </div>
           <button
             type="button"
             className="feature-button"
             disabled={busy}
-            onClick={() => void send(draft.trim() || pendingResend)}
+            onClick={() => void send(pendingResend.message, pendingResend)}
           >
             <Send size={15} />
-            {t("coachPage.resend", { defaultValue: "Resend" })}
+            Retry message
           </button>
           <button
             type="button"
             className="coach-icon-action"
-            onClick={() => setPendingResend(null)}
+            onClick={() => rememberPending(null)}
             aria-label={t("common.close", { defaultValue: "Dismiss" })}
           >
             <X size={16} />
@@ -827,7 +854,7 @@ export default function CoachPage() {
               })}
             >
               <span className="coach-mark">
-                <img src="/edutu-logo-mark.png" alt="" />
+                <img src="/edutu-logo-mark-small.webp" alt="" />
               </span>
               <span className="coach-typing">
                 <i />
@@ -839,7 +866,7 @@ export default function CoachPage() {
               0 && !busy ? (
             <div className="coach-welcome">
               <span className="coach-welcome-mark">
-                <img src="/edutu-logo-mark.png" alt="" />
+                <img src="/edutu-logo-mark-small.webp" alt="" />
               </span>
               <h2>
                 {t("coachPage.welcomeTitle", {
@@ -905,7 +932,7 @@ export default function CoachPage() {
                     >
                       {isAssistant && (
                         <span className="coach-avatar">
-                          <img src="/edutu-logo-mark.png" alt="" />
+                          <img src="/edutu-logo-mark-small.webp" alt="" />
                         </span>
                       )}
                       <div
@@ -1189,7 +1216,7 @@ export default function CoachPage() {
               {(busy || stream) && (
                 <article className="coach-message-row is-assistant">
                   <span className="coach-avatar">
-                    <img src="/edutu-logo-mark.png" alt="" />
+                    <img src="/edutu-logo-mark-small.webp" alt="" />
                   </span>
                   <div className="coach-message assistant" aria-busy="true">
                     {stream ? (

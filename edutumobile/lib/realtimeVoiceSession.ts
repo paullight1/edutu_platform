@@ -1,6 +1,7 @@
 import { streamChatMessage } from '@edutu/core/src/services/chatStream';
 import type { SendChatMessageResult } from '@edutu/core/src/types/chat';
 import { getConfig } from './config';
+import { VOICE_DAILY_LIMIT, VoiceDailyLimitError } from './voiceErrors';
 
 export type RealtimeVoiceStatus =
   | 'connecting'
@@ -132,14 +133,18 @@ export class RealtimeVoiceSession {
   private channel: DataChannelLike | null = null;
   private localStream: MediaStreamLike | null = null;
   private abortController = new AbortController();
-  private toolController: AbortController | null = null;
-  private processedCallIds = new Set<string>();
+  private turnController: AbortController | null = null;
+  private processedInputIds = new Set<string>();
   private transcriptDeltas = new Map<string, string>();
   private assistantDeltas = new Map<string, string>();
   private expirationTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
   private started = false;
   private muted = false;
+  private configured = false;
+  private awaitingAudio = false;
+  private outputPlaying = false;
+  private responseGenerating = false;
   private reconnectRequested = false;
   private threadId: string | null;
   private sessionInfo: { callId: string | null; expiresAt: string } | null = null;
@@ -194,10 +199,7 @@ export class RealtimeVoiceSession {
       });
       this.peer = peer;
       stream.getAudioTracks().forEach((track) => {
-        // Mute may have been restored before getUserMedia finished (resume,
-        // reconnect, or a tap during startup). Never attach an enabled track
-        // while the controller still presents a muted session.
-        track.enabled = !this.muted;
+        track.enabled = false;
         peer.addTrack(track, stream);
       });
 
@@ -234,6 +236,9 @@ export class RealtimeVoiceSession {
       );
       if (!response.ok) {
         const body = await response.json().catch(() => null);
+        if (response.status === 429 && body?.error === VOICE_DAILY_LIMIT) {
+          throw new VoiceDailyLimitError();
+        }
         throw new Error(body?.message || body?.error || `Live voice session responded ${response.status}`);
       }
       const answer = await response.json() as {
@@ -253,7 +258,7 @@ export class RealtimeVoiceSession {
       );
       this.scheduleExpiration(answer.expiresAt);
     } catch (error) {
-      const sessionError = new Error(
+      const sessionError = error instanceof VoiceDailyLimitError ? error : new Error(
         `Live voice session failed: ${error instanceof Error ? error.message : 'unknown error'}`,
       );
       this.reportError(sessionError);
@@ -264,25 +269,37 @@ export class RealtimeVoiceSession {
 
   setMuted(muted: boolean): void {
     this.muted = muted;
-    this.localStream?.getAudioTracks().forEach((track) => {
-      track.enabled = !muted;
-    });
-    this.options.handlers?.onStatus?.(muted ? 'muted' : 'listening');
+    this.updateMicrophone();
+    if (this.configured && !this.outputPlaying && !this.awaitingAudio && !this.turnController) {
+      this.options.handlers?.onStatus?.(muted ? 'muted' : 'listening');
+    }
+  }
+
+  private updateMicrophone(): void {
+    const enabled = this.canListen();
+    this.localStream?.getAudioTracks().forEach((track) => { track.enabled = enabled; });
+  }
+
+  private canListen(): boolean {
+    return this.configured && !this.muted && !this.turnController && !this.awaitingAudio && !this.outputPlaying;
   }
 
   interrupt(): void {
     if (this.closed) return;
-    this.toolController?.abort();
-    this.toolController = null;
-    this.send({ type: 'response.cancel' });
+    this.turnController?.abort();
+    this.turnController = null;
+    if (this.responseGenerating || this.awaitingAudio) this.send({ type: 'response.cancel' });
+    if (this.outputPlaying) this.send({ type: 'output_audio_buffer.clear' });
+    this.awaitingAudio = false;
+    this.updateMicrophone();
     this.options.handlers?.onStatus?.(this.muted ? 'muted' : 'listening');
   }
 
   close(): void {
     if (this.closed) return;
     this.closed = true;
-    this.toolController?.abort();
-    this.toolController = null;
+    this.turnController?.abort();
+    this.turnController = null;
     this.abortController.abort();
     this.releaseResources();
   }
@@ -290,10 +307,23 @@ export class RealtimeVoiceSession {
   private bindChannel(channel: DataChannelLike): void {
     channel.onopen = () => {
       if (this.closed) return;
-      this.options.handlers?.onReady?.(
-        this.sessionInfo ?? { callId: null, expiresAt: '' },
-      );
-      this.options.handlers?.onStatus?.(this.muted ? 'muted' : 'listening');
+      // Use the finalized transcript to invoke Coach. Automatic model
+      // responses can speak a preamble and feed it back into the microphone.
+      this.send({
+        type: 'session.update',
+        session: {
+          type: 'realtime',
+          audio: {
+            input: {
+              turn_detection: {
+                type: 'semantic_vad',
+                create_response: false,
+                interrupt_response: false,
+              },
+            },
+          },
+        },
+      });
     };
     channel.onmessage = (event) => {
       if (this.closed) return;
@@ -310,15 +340,34 @@ export class RealtimeVoiceSession {
 
   private async handleEvent(event: RealtimeEvent): Promise<void> {
     const type = event.type;
-    if (type === 'session.created' || type === 'session.updated') {
+    if (type === 'session.updated' && !this.configured) {
+      this.configured = true;
+      this.updateMicrophone();
+      this.options.handlers?.onReady?.(
+        this.sessionInfo ?? { callId: null, expiresAt: '' },
+      );
       this.options.handlers?.onStatus?.(this.muted ? 'muted' : 'listening');
       return;
     }
-    if (type === 'input_audio_buffer.speech_started') {
+    if (type === 'response.created') {
+      this.responseGenerating = true;
+      return;
+    }
+    if (type === 'output_audio_buffer.started') {
+      this.outputPlaying = true;
+      this.awaitingAudio = false;
+      this.updateMicrophone();
+      this.options.handlers?.onStatus?.('speaking');
+      return;
+    }
+    if (type === 'output_audio_buffer.stopped' || type === 'output_audio_buffer.cleared') {
+      this.outputPlaying = false;
+      this.updateMicrophone();
       this.options.handlers?.onStatus?.(this.muted ? 'muted' : 'listening');
       return;
     }
     if (type === 'conversation.item.input_audio_transcription.delta') {
+      if (!this.canListen()) return;
       const itemId = asString(event.item_id) || 'current-user';
       const transcript = `${this.transcriptDeltas.get(itemId) ?? ''}${asString(event.delta)}`;
       this.transcriptDeltas.set(itemId, transcript);
@@ -327,9 +376,12 @@ export class RealtimeVoiceSession {
     }
     if (type === 'conversation.item.input_audio_transcription.completed') {
       const itemId = asString(event.item_id) || 'current-user';
-      const transcript = asString(event.transcript) || this.transcriptDeltas.get(itemId) || '';
+      const transcript = (asString(event.transcript) || this.transcriptDeltas.get(itemId) || '').trim();
       this.transcriptDeltas.delete(itemId);
-      if (transcript) this.options.handlers?.onUserTranscript?.(transcript, true);
+      if (!this.canListen() || !transcript || this.processedInputIds.has(itemId)) return;
+      this.processedInputIds.add(itemId);
+      this.options.handlers?.onUserTranscript?.(transcript, true);
+      await this.answerTranscript(transcript);
       return;
     }
     if (type === 'response.output_audio_transcript.delta') {
@@ -337,7 +389,6 @@ export class RealtimeVoiceSession {
       const transcript = `${this.assistantDeltas.get(itemId) ?? ''}${asString(event.delta)}`;
       this.assistantDeltas.set(itemId, transcript);
       this.options.handlers?.onAssistantTranscript?.(transcript, false);
-      this.options.handlers?.onStatus?.('speaking');
       return;
     }
     if (type === 'response.output_audio_transcript.done') {
@@ -347,45 +398,44 @@ export class RealtimeVoiceSession {
       if (transcript) this.options.handlers?.onAssistantTranscript?.(transcript, true);
       return;
     }
-    if (type === 'response.function_call_arguments.done') {
-      await this.fulfillToolCall(event);
-      return;
-    }
     if (type === 'response.done') {
-      this.options.handlers?.onStatus?.(this.muted ? 'muted' : 'listening');
+      this.responseGenerating = false;
+      if (!this.outputPlaying && !this.turnController) {
+        const wasWaitingForAudio = this.awaitingAudio;
+        this.awaitingAudio = false;
+        this.updateMicrophone();
+        if (wasWaitingForAudio) {
+          this.reportError(new Error('Live voice did not return audio'));
+        } else {
+          this.options.handlers?.onStatus?.(this.muted ? 'muted' : 'listening');
+        }
+      }
       return;
     }
     if (type === 'error') {
       const details = event.error && typeof event.error === 'object'
         ? event.error as Record<string, unknown>
         : null;
-      this.reportError(new Error(asString(details?.message) || 'OpenAI Realtime reported an error'));
+      if (details?.code !== 'response_cancel_not_active') {
+        this.awaitingAudio = false;
+        this.updateMicrophone();
+        this.reportError(new Error(asString(details?.message) || 'OpenAI Realtime reported an error'));
+      }
     }
   }
 
-  private async fulfillToolCall(event: RealtimeEvent): Promise<void> {
-    const callId = asString(event.call_id);
-    const name = asString(event.name);
-    if (!callId || name !== 'ask_edutu' || this.processedCallIds.has(callId)) return;
-    this.processedCallIds.add(callId);
-
-    const args = parseJsonObject(event.arguments);
-    const message = asString(args?.message).trim();
-    if (!message) {
-      this.sendToolFailure(callId, 'The user message was empty.');
-      return;
-    }
-
-    this.toolController?.abort();
-    const toolController = new AbortController();
-    this.toolController = toolController;
-    const abortTool = () => toolController.abort();
-    this.abortController.signal.addEventListener('abort', abortTool, { once: true });
+  private async answerTranscript(message: string): Promise<void> {
+    this.turnController?.abort();
+    const turnController = new AbortController();
+    this.turnController = turnController;
+    this.updateMicrophone();
+    const abortTurn = () => turnController.abort();
+    this.abortController.signal.addEventListener('abort', abortTurn, { once: true });
+    this.options.handlers?.onStatus?.('thinking');
     try {
       const token = await this.options.getAuthToken();
+      if (turnController.signal.aborted) return;
       if (!token) throw new Error('Sign in to continue');
-      this.options.handlers?.onStatus?.('thinking');
-      this.options.handlers?.onUserTranscript?.(message, true);
       const result = await this.dependencies.sendMessage({
         threadId: this.threadId,
         message,
@@ -393,57 +443,48 @@ export class RealtimeVoiceSession {
         authToken: token,
         channel: 'voice',
         locale: this.options.locale,
-        signal: toolController.signal,
+        signal: turnController.signal,
         handlers: {
           onContent: (content) => {
-            if (!this.closed) this.options.handlers?.onAssistantTranscript?.(content, false);
+            if (!this.closed && !turnController.signal.aborted) {
+              this.options.handlers?.onAssistantTranscript?.(content, false);
+            }
           },
         },
       });
-      if (this.closed || toolController.signal.aborted) return;
+      if (this.closed || turnController.signal.aborted) return;
 
       this.threadId = result.threadId;
       this.options.handlers?.onThread?.(result.threadId);
-      const reply = result.assistantMessage?.content?.trim() || '';
+      const reply = result.assistantMessage?.content?.trim();
+      if (!reply) throw new Error('Edutu returned an empty reply');
       this.options.handlers?.onAssistantTranscript?.(reply, true);
-      this.send({
-        type: 'conversation.item.create',
-        item: {
-          type: 'function_call_output',
-          call_id: callId,
-          output: JSON.stringify({ threadId: result.threadId, reply }),
-        },
-      });
+      this.awaitingAudio = true;
+      this.updateMicrophone();
       this.send({
         type: 'response.create',
         response: {
           output_modalities: ['audio'],
           tool_choice: 'none',
-          instructions:
-            'Speak only the reply contained in the latest ask_edutu tool output. Preserve its meaning and language. Do not add facts.',
+          instructions: 'Read the supplied Edutu Coach answer aloud in its original language. Keep the full answer, omit Markdown formatting, and add no introductions or commentary.',
+          input: [{
+            type: 'message',
+            role: 'user',
+            content: [{ type: 'input_text', text: reply }],
+          }],
         },
       });
-      this.options.handlers?.onStatus?.('speaking');
     } catch (error) {
-      if (this.closed || this.abortController.signal.aborted || toolController.signal.aborted) return;
+      if (this.closed || this.abortController.signal.aborted || turnController.signal.aborted) return;
       const message = error instanceof Error ? error.message : 'Edutu could not answer';
-      this.sendToolFailure(callId, message);
       this.reportError(new Error(message));
     } finally {
-      this.abortController.signal.removeEventListener('abort', abortTool);
-      if (this.toolController === toolController) this.toolController = null;
+      this.abortController.signal.removeEventListener('abort', abortTurn);
+      if (this.turnController === turnController) {
+        this.turnController = null;
+        this.updateMicrophone();
+      }
     }
-  }
-
-  private sendToolFailure(callId: string, message: string): void {
-    this.send({
-      type: 'conversation.item.create',
-      item: {
-        type: 'function_call_output',
-        call_id: callId,
-        output: JSON.stringify({ error: message }),
-      },
-    });
   }
 
   private send(event: Record<string, unknown>): void {

@@ -47,8 +47,8 @@ const DashboardOpportunityCard = React.memo(function DashboardOpportunityCard({
 }: DashboardOpportunityCardProps) {
   const openLabel = `Open ${opportunity?.title ?? "opportunity"}`;
 
-  const { explainOpportunity, isPersonalized } = usePersonalization();
-  const match = isPersonalized ? explainOpportunity(opportunity) : null;
+  const { explainOpportunity } = usePersonalization();
+  const match = explainOpportunity(opportunity);
   const deadlineBadge = getDeadlineBadge(opportunity.deadline);
   const deadlineText =
     deadlineBadge.isUrgent ||
@@ -156,7 +156,7 @@ const DashboardOpportunityCard = React.memo(function DashboardOpportunityCard({
           <h4 className="min-h-[38px] text-sm font-semibold leading-snug text-text-primary line-clamp-2">
             {opportunity.title}
           </h4>
-          {match && match.score >= 40 ? (
+          {match?.reasons[0] ? (
             <TopMatchReason reason={match.reasons[0]} />
           ) : null}
           <div className="mt-2 flex items-center justify-between gap-2 text-2xs font-semibold text-text-muted">
@@ -283,7 +283,7 @@ const DashboardOpportunityCard = React.memo(function DashboardOpportunityCard({
         <h3 className="text-xs sm:text-sm font-semibold text-text-primary transition-colors line-clamp-2 leading-snug group-hover:text-brand">
           {opportunity.title}
         </h3>
-        {match && match.score >= 40 ? (
+        {match?.reasons[0] ? (
           <TopMatchReason reason={match.reasons[0]} />
         ) : null}
         <div className="mt-auto flex flex-col gap-1 pt-3 text-2xs font-medium text-text-muted sm:flex-row sm:items-center sm:justify-between">

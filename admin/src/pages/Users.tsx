@@ -1,3 +1,4 @@
+import { AutoApplyLimits } from '../components/AutoApplyLimits';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
     AlertCircle,
@@ -1057,6 +1058,8 @@ const Users = () => {
                                 <div style={{ fontWeight: 600 }}>{selectedUser.creditsBalance.toLocaleString()}</div>
                             </div>
                         </div>
+
+                        <AutoApplyLimits key={selectedUser.userId} userId={selectedUser.userId} />
 
                         <div className="card" style={{ padding: '16px', marginBottom: '20px' }}>
                             <div style={{ fontSize: '12px', color: 'var(--text-tertiary)', marginBottom: '8px' }}>Skills</div>

@@ -1,6 +1,7 @@
+import { SearchField } from '../ui/SearchField';
 import React, { useMemo, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Modal, ScrollView, ActivityIndicator, TextInput, Image } from 'react-native';
-import { X, Search, Building2 } from 'lucide-react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Modal, ScrollView, ActivityIndicator, Image } from 'react-native';
+import { X, Building2 } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../../components/context/ThemeContext';
@@ -130,34 +131,11 @@ export function AITailorModal({ visible, onClose, opportunities, isLoading, onSe
                         <ActivityIndicator color={colors.primary} size="small" />
                     ) : (
                         <>
-                            <View
-                                style={[
-                                    styles.searchBar,
-                                    {
-                                        backgroundColor: isDark ? '#0F172A' : '#F1F5F9',
-                                        borderColor: colors.border,
-                                    },
-                                ]}
-                            >
-                                <Search size={18} color={muted} />
-                                <TextInput
-                                    style={[styles.searchInput, { color: colors.foreground }]}
-                                    placeholder={t('tailorModal.searchPlaceholder')}
-                                    placeholderTextColor={muted}
-                                    value={query}
-                                    onChangeText={setQuery}
-                                    autoCapitalize="none"
-                                    autoCorrect={false}
-                                    returnKeyType="search"
-                                />
-                                {query.length > 0 && (
-                                    <TouchableOpacity onPress={() => setQuery('')} hitSlop={8}>
-                                        <X size={16} color={muted} />
-                                    </TouchableOpacity>
-                                )}
-                            </View>
-
-                            <ScrollView style={styles.opportunityList} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+                            <ScrollView style={styles.opportunityList} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+                                <View style={{ marginBottom: 10 }}>
+                                    <SearchField placeholder={t('tailorModal.searchPlaceholder')} value={query}
+                                        onChangeText={setQuery} onClear={query ? () => setQuery('') : undefined} />
+                                </View>
                             {filtered.map((opportunity) => (
                                 <TailorOpportunityRow
                                     key={opportunity.id}
@@ -193,22 +171,6 @@ const styles = StyleSheet.create({
         borderRadius: 24,
         padding: 24,
         alignItems: 'center',
-    },
-    searchBar: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        width: '100%',
-        borderWidth: 1,
-        borderRadius: 12,
-        paddingHorizontal: 12,
-        height: 44,
-        marginBottom: 12,
-    },
-    searchInput: {
-        flex: 1,
-        fontSize: 14,
-        paddingVertical: 0,
     },
     modalClose: {
         position: 'absolute',

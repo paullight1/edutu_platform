@@ -1,7 +1,11 @@
+import { publicArchivePage } from "./public-archive";
 import { PGlite } from "@electric-sql/pglite";
+import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
 import { drizzle } from "drizzle-orm/pglite";
 import * as schema from "../db/schema";
 import { OpportunitiesService } from "./opportunities.service";
+import { OpportunitiesController } from "./opportunities.controller";
+import { SearchOpportunitiesSchema } from "./dto/search-opportunities.dto";
 import { EdutuApiService } from "../edutu-api/edutu-api.service";
 import { OpportunityVerificationService } from "./opportunity-verification.service";
 import { OpportunityRankingService } from "./opportunity-ranking.service";
@@ -67,6 +71,7 @@ async function createCatalogTable(database: PGlite) {
       canonical_url text,
       content_fingerprint text,
       title_fingerprint text,
+      verified_provider_url text,
       apply_url text,
       application_url text,
       source text,
@@ -151,13 +156,67 @@ describe("persisted shared catalog visibility", () => {
   let database: PGlite;
 
   beforeAll(async () => {
-    database = new PGlite();
+    database = new PGlite({ extensions: { pg_trgm } });
     await createCatalogTable(database);
+    await database.exec(`
+      create extension pg_trgm;
+      alter table opportunities add column search_tsv tsvector
+        generated always as (to_tsvector('english', title)) stored;
+    `);
     mockRuntimeDb = drizzle(database, { schema });
   });
 
   afterAll(async () => {
     await database.close();
+  });
+
+  it("paginates public cards with stable totals and canonical category filters", async () => {
+    await database.exec(`
+      insert into opportunities (id, title, category, status, verification_status, updated_at)
+      select gen_random_uuid(), 'Archive fixture ' || i, 'grants', 'active', 'verified', now()
+      from generate_series(1, 13) i;
+    `);
+    try {
+      const first = await publicArchivePage(1, "grants", "archive fixture");
+      const second = await publicArchivePage(2, "grants", "archive fixture");
+      expect(first).toMatchObject({ total: 13, hasNext: true });
+      expect(second).toMatchObject({ total: 13, hasNext: false });
+      expect(first.items).toHaveLength(12);
+      expect(second.items).toHaveLength(1);
+      expect(first.items.map(card => card.id)).not.toContain(second.items[0].id);
+      expect(first.items[0]).not.toHaveProperty("metadata");
+      expect(first.items[0]).not.toHaveProperty("description");
+      expect((await publicArchivePage(1, "scholarships")).items.map(card => card.id)).toEqual([APPROVED_ID]);
+      expect((await publicArchivePage(1, "internships")).items.map(card => card.id)).toEqual([MISCLASSIFIED_ID]);
+      expect((await publicArchivePage(1, "grants", "%")).total).toBe(0);
+    } finally {
+      await database.exec("delete from opportunities where title like 'Archive fixture %'");
+    }
+  });
+
+  it("serves lexical catalog search without waiting for an embedding provider", async () => {
+    const embed = jest.fn().mockResolvedValue(null);
+    const service = new OpportunitiesService(
+      {} as any,
+      { embed } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    );
+    const controller = new OpportunitiesController(
+      service,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    );
+
+    const rows = await controller.search(
+      SearchOpportunitiesSchema.parse({ q: "Apprvoed scholarshp", mode: "lexical" }),
+    );
+
+    expect(rows.map((row: any) => row.id)).toEqual([APPROVED_ID]);
+    expect(embed).not.toHaveBeenCalled();
   });
 
   it("returns the same verified active persisted row through learner and /v1 service paths", async () => {

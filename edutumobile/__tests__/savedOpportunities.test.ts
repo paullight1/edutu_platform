@@ -4,7 +4,11 @@ jest.mock('../packages/core/src/services/productApi', () => ({
   requestProductApi: (...args: unknown[]) => mockRequest(...args),
 }));
 
-const { fetchSavedOpportunities } = require('../packages/core/src/services/bookmarks');
+const {
+  fetchSavedOpportunities,
+  getCachedSavedOpportunities,
+  unsaveOpportunity,
+} = require('../packages/core/src/services/bookmarks');
 
 /**
  * Builds a minimal Supabase stub whose `.select('*').in(...)` resolves to `rows`.
@@ -119,5 +123,23 @@ describe('saved opportunities hydration', () => {
     );
 
     expect(selectSpy).toHaveBeenCalledWith('*');
+  });
+
+  it('removes a successful unsave from the persistent fast-path cache', async () => {
+    mockRequest.mockResolvedValueOnce([
+      {
+        id: 'bm-cache',
+        opportunity_id: OPP_ID,
+        opportunity: { id: OPP_ID, title: 'Cached opportunity', organization: 'Org' },
+      },
+    ]);
+    await fetchSavedOpportunities(makeSupabase([]), 'cache-user');
+    expect(await getCachedSavedOpportunities('cache-user')).toHaveLength(1);
+
+    mockRequest.mockResolvedValueOnce({ ok: true });
+    await expect(
+      unsaveOpportunity(makeSupabase([]), 'cache-user', OPP_ID),
+    ).resolves.toBe(true);
+    expect(await getCachedSavedOpportunities('cache-user')).toEqual([]);
   });
 });

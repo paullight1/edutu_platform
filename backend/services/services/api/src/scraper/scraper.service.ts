@@ -1,3 +1,4 @@
+import { hasUnsupportedApplicantRequirement } from "../opportunities/eligibility.util";
 import {
   articleText,
   opportunityUrlIdentity,
@@ -79,7 +80,7 @@ import {
   isGenericOpportunityTitle,
   selectOpportunityTitle,
 } from "./scraper-opportunity-title";
-const SOURCE_CONTENT_FORMAT_VERSION = "source-content-v2";
+const SOURCE_CONTENT_FORMAT_VERSION = "source-content-v3";
 export {
   DeepSeekExtractionSchema,
   type DeepSeekExtraction,
@@ -850,7 +851,10 @@ export class ScraperService implements OnModuleInit {
    * summaries). Re-runs the full deep-fetch + og:image + LLM pipeline and
    * merges the results, never overwriting good data with worse.
    */
-  async backfillIncompleteOpportunities(limit = 40): Promise<{
+  async backfillIncompleteOpportunities(
+    limit = 40,
+    eligibilityOnly = false,
+  ): Promise<{
     success: boolean;
     scanned: number;
     updated: number;
@@ -873,17 +877,24 @@ export class ScraperService implements OnModuleInit {
     this.imageClaimsThisRun.clear();
 
     const cappedLimit = Math.min(Math.max(Number(limit) || 40, 1), 200);
-    const { data, error } = await this.supabase
+    const today = new Date().toISOString().slice(0, 10);
+    let query = this.supabase
       .from("opportunities")
       .select(
-        "id, title, summary, description, organization, location, close_date, apply_url, application_url, source_url, image_url, eligibility, funding_type, target_region, metadata, source",
+        "id, title, summary, description, organization, location, close_date, apply_url, application_url, source_url, image_url, eligibility, funding_type, target_region, metadata, source, updated_at",
       )
-      .eq("source", "scraper")
-      .or(
-        // Generated share-card fallbacks still count as "missing an image" so
-        // the backfill keeps trying to find each row a real one.
+      .eq("source", "scraper");
+    if (eligibilityOnly) {
+      query = query
+        .eq("status", "active")
+        .is("eligibility->>rules_complete", null)
+        .or(`close_date.is.null,close_date.gte.${today}`);
+    } else {
+      query = query.or(
         'image_url.is.null,image_url.like."*opportunity-share-cards*",organization.is.null,organization.eq."Program Organizer",organization.eq."the official organizer",summary.ilike."*being verified by Edutu*"',
-      )
+      );
+    }
+    const { data, error } = await query
       .order("updated_at", { ascending: true })
       .limit(cappedLimit);
 
@@ -943,6 +954,33 @@ export class ScraperService implements OnModuleInit {
             // retry=0 bypasses the enrichment cache so stale rows are truly
             // re-fetched instead of echoing their own incomplete data back.
             const enriched = await this.enrichItem(seed, undefined, 0);
+            if (eligibilityOnly) {
+              const eligibility = enriched.eligibility;
+              if (
+                enriched.enrichment_status !== "ai" ||
+                typeof eligibility?.rules_complete !== "boolean"
+              ) {
+                stillIncomplete++;
+                return;
+              }
+              // A profile-rule refresh must not republish the listing or
+              // overwrite an editor's newer assessment made during the fetch.
+              const write = this.supabase!.from("opportunities")
+                .update({ eligibility, updated_at: new Date().toISOString() })
+                .eq("id", row.id)
+                .eq("updated_at", row.updated_at)
+                .is("eligibility->>rules_complete", null);
+              const { data: saved, error: writeError } = await write
+                .select("id")
+                .maybeSingle();
+              if (writeError || !saved) {
+                stillIncomplete++;
+                return;
+              }
+              updated++;
+              if (!eligibility.rules_complete) stillIncomplete++;
+              return;
+            }
             const record = this.transformToOpportunity(
               enriched,
               meta.scrape_job_id ?? null,
@@ -970,6 +1008,10 @@ export class ScraperService implements OnModuleInit {
               close_date: record.close_date ?? row.close_date,
               image_url: record.image_url || row.image_url,
               application_url: record.application_url || row.application_url,
+              ...(enriched.enrichment_status === "ai" &&
+              typeof enriched.eligibility?.rules_complete === "boolean"
+                ? { eligibility: enriched.eligibility }
+                : {}),
               quality_score: record.quality_score,
               validation_status: record.validation_status,
               status: record.status,
@@ -2191,7 +2233,12 @@ export class ScraperService implements OnModuleInit {
             ? ai.application_process
             : (item.application_process ?? []),
         ),
-        eligibility: ai.eligibility ?? item.eligibility,
+        // A fresh source read supersedes prior eligibility evidence. If this
+        // extraction cannot establish coverage, do not carry its old verdict.
+        eligibility: {
+          ...(ai.eligibility ?? item.eligibility),
+          rules_complete: ai.eligibility?.rules_complete === true,
+        },
         application_fee: ai.application_fee ?? item.application_fee ?? null,
         red_flags: ai.red_flags ?? item.red_flags ?? [],
         funding_type: ai.funding_type ?? item.funding_type,
@@ -2317,8 +2364,13 @@ Return ONLY valid JSON matching this schema exactly:
   "application_process": ["step"],
   "eligibility": {
     "countries": ["full country name"] or null,
+    "country_basis": "residence" or "citizenship" or null,
+    "unrestricted": boolean,
+    "rules_complete": boolean,
+    "source_evidence": ["verbatim source sentences covering every eligibility condition"],
     "age_min": integer or null,
     "age_max": integer or null,
+    "fields_of_study": ["explicit accepted subject or major"] or null,
     "degree_levels": ["high school|undergraduate|graduate|doctoral|professional"] or null,
     "gender": "string if restricted, else null"
   },
@@ -2332,6 +2384,8 @@ Return ONLY valid JSON matching this schema exactly:
 Rules:
 - Do not invent amounts, deadlines, eligibility, or links.
 - eligibility.countries: full country names; use null if open to all ("international"/"worldwide"/"global" ⇒ null). age_min/age_max: integers or null. degree_levels: only from high school|undergraduate|graduate|doctoral|professional. gender: only if the opportunity is restricted to one, else null.
+- Set country_basis only for an explicit citizenship or residence rule. Keep unrestricted false unless the source explicitly states anyone can apply with no eligibility restrictions. A worldwide listing alone does not establish that.
+- Set rules_complete true only when the source gives clear eligibility and ALL mandatory applicant qualifications are fully captured by these structured rules. Use false for missing or ambiguous criteria, country exceptions, gender restrictions, GPA, work experience, institution, language, age on a specific date, or other mandatory qualifications the rules cannot represent. Use fields_of_study only for explicit alternatives; preserve unrepresentable subject exceptions by setting rules_complete false. A target degree for future study is not proof of the applicant’s current education level.
 - application_fee: whether applying costs money (is_free true/false/null, amount+currency if stated).
 - red_flags: list any of — fee required to apply or claim a prize; guaranteed selection/win language; contact only via free email or messaging apps; requests bank details or ID documents before selection; unrealistic benefit for no criteria. Empty list if none.
 - Rewrite scraped article text into clean opportunity information. Do not copy bylines, author names, dates, category labels, social/share text, navigation text, comments, or aggregator wording.
@@ -2367,6 +2421,17 @@ ${text}`;
                   type: ["array", "null"],
                   items: { type: "string" },
                 },
+                fields_of_study: {
+                  type: ["array", "null"],
+                  items: { type: "string" },
+                },
+                country_basis: {
+                  type: ["string", "null"],
+                  enum: ["residence", "citizenship", null],
+                },
+                unrestricted: { type: "boolean" },
+                rules_complete: { type: "boolean" },
+                source_evidence: { type: "array", items: { type: "string" } },
                 age_min: { type: ["integer", "null"] },
                 age_max: { type: ["integer", "null"] },
                 degree_levels: {
@@ -2411,7 +2476,22 @@ ${text}`;
         metadata: { textLength: text.length },
       });
 
-      return DeepSeekExtractionSchema.parse(parsedJSON || fallback);
+      const extraction = DeepSeekExtractionSchema.parse(parsedJSON || fallback);
+      if (extraction.eligibility?.rules_complete === true) {
+        const quotes = extraction.eligibility.source_evidence ?? [];
+        const normalizedSource = text.replace(/\s+/g, " ").trim();
+        extraction.eligibility.rules_complete =
+          text.length < DEEP_TEXT_MAX_CHARS &&
+          quotes.length > 0 &&
+          !hasUnsupportedApplicantRequirement([
+            text,
+            ...extraction.requirements,
+          ]) &&
+          quotes.every((quote) =>
+            normalizedSource.includes(quote.replace(/\s+/g, " ").trim()),
+          );
+      }
+      return extraction;
     } catch (e: any) {
       if (e instanceof z.ZodError) {
         this.logger.warn(`DeepSeek validation failed: ${e.message}`);

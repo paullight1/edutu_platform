@@ -7,14 +7,19 @@ function textValue(value: unknown): string | undefined {
 }
 
 function numberValue(value: unknown): number | undefined {
-  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value)) return undefined;
   return value >= 0 && value < 150 ? value : undefined;
 }
 
 function ageAt(dateOfBirth: string | undefined, now: Date): number | undefined {
-  if (!dateOfBirth) return undefined;
+  if (!dateOfBirth || !/^\d{4}-\d{2}-\d{2}(?:$|T)/.test(dateOfBirth))
+    return undefined;
   const born = new Date(dateOfBirth);
-  if (Number.isNaN(born.getTime()) || born.getTime() > now.getTime()) {
+  if (
+    Number.isNaN(born.getTime()) ||
+    born.toISOString().slice(0, 10) !== dateOfBirth.slice(0, 10) ||
+    born.getTime() > now.getTime()
+  ) {
     return undefined;
   }
 
@@ -63,12 +68,25 @@ export function toEligibilityProfile(
       ? (value.location as Record<string, unknown>)
       : {};
 
+  const stored =
+    value.preferences && typeof value.preferences === "object"
+      ? (value.preferences as Record<string, unknown>)
+      : {};
   const dateOfBirth = textValue(value.dateOfBirth ?? value.date_of_birth);
   const explicitAge = numberValue(value.age);
 
   return {
     country: textValue(value.country) ?? textValue(location.country),
-    age: explicitAge ?? ageAt(dateOfBirth, now),
+    fieldOfStudy:
+      textValue(value.fieldOfStudy) ??
+      textValue(value.major) ??
+      textValue(stored.fieldOfStudy),
+    citizenship:
+      textValue(value.citizenship) ??
+      textValue(value.nationality) ??
+      textValue(stored.citizenship) ??
+      textValue(stored.nationality),
+    age: ageAt(dateOfBirth, now) ?? explicitAge,
     degree: textValue(value.degree) ?? firstEducationDegree(value.education),
   };
 }

@@ -174,7 +174,7 @@ export default function MySubmissionsScreen() {
 
     return (
         <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-            <ScreenHeader
+            <ScreenHeader flat
                 title={t('submissions.title')}
                 subtitle={t('submissions.subtitle')}
                 showBack
@@ -217,25 +217,25 @@ const styles = StyleSheet.create({
     center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
     card: { borderWidth: 1, borderRadius: 16, padding: 14, marginBottom: 12 },
     cardHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 },
-    cardTitle: { flex: 1, fontSize: 15, fontWeight: '800', lineHeight: 20 },
+    cardTitle: { flex: 1, fontSize: 15, fontWeight: '500', lineHeight: 20 },
     statusPill: { flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4 },
-    statusText: { fontSize: 11, fontWeight: '800' },
-    cardOrg: { fontSize: 12.5, marginTop: 4, fontWeight: '600' },
+    statusText: { fontSize: 11, fontWeight: '500' },
+    cardOrg: { fontSize: 12.5, marginTop: 4, fontWeight: '500' },
     noteBox: { borderWidth: 1, borderRadius: 12, padding: 11, marginTop: 12 },
-    noteLabel: { fontSize: 11, fontWeight: '800', marginBottom: 3 },
+    noteLabel: { fontSize: 11, fontWeight: '500', marginBottom: 3 },
     noteText: { fontSize: 13.5, lineHeight: 19 },
     approvedNote: { fontSize: 12.5, marginTop: 10, lineHeight: 18 },
     respondBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderWidth: 1, borderRadius: 12, paddingVertical: 11, marginTop: 12 },
-    respondText: { fontSize: 13.5, fontWeight: '800' },
+    respondText: { fontSize: 13.5, fontWeight: '500' },
     replyInput: { borderWidth: 1, borderRadius: 12, padding: 11, minHeight: 72, textAlignVertical: 'top', fontSize: 14 },
     replyActions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 10, marginTop: 10 },
     cancelBtn: { paddingHorizontal: 14, paddingVertical: 10 },
-    cancelText: { fontSize: 13, fontWeight: '700' },
+    cancelText: { fontSize: 13, fontWeight: '500' },
     sendBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12 },
-    sendText: { color: '#fff', fontSize: 13.5, fontWeight: '800' },
+    sendText: { color: '#fff', fontSize: 13.5, fontWeight: '500' },
     empty: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32, gap: 10 },
-    emptyTitle: { fontSize: 17, fontWeight: '800', marginTop: 4 },
+    emptyTitle: { fontSize: 17, fontWeight: '500', marginTop: 4 },
     emptyText: { fontSize: 13.5, textAlign: 'center', lineHeight: 20 },
     emptyCta: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 14, marginTop: 8 },
-    emptyCtaText: { color: '#fff', fontSize: 14, fontWeight: '800' },
+    emptyCtaText: { color: '#fff', fontSize: 14, fontWeight: '500' },
 });

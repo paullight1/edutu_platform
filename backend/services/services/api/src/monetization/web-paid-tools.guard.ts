@@ -65,7 +65,11 @@ export class WebPaidToolsGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<GuardRequest>();
-    const route = this.resolveRoute(request.originalUrl || request.url || "");
+    return this.assertAccess(request.user?.id, request.originalUrl || request.url || "");
+  }
+
+  async assertAccess(userId: string | undefined, path: string): Promise<boolean> {
+    const route = this.resolveRoute(path);
     if (!route.moduleKey && !route.requiresPaidWebPlan) return true;
 
     const locks = await this.getModuleLocks();
@@ -83,9 +87,9 @@ export class WebPaidToolsGuard implements CanActivate {
     const requiresPaidPlan =
       route.requiresPaidWebPlan || moduleAccess === "pro";
     if (!requiresPaidPlan) return true;
-    if (!request.user?.id) throw new UnauthorizedException();
+    if (!userId) throw new UnauthorizedException();
 
-    const policy = await this.monetization.getActionPolicy(request.user.id);
+    const policy = await this.monetization.getActionPolicy(userId);
     if (policy.planTier === "none") {
       throw new HttpException(
         {

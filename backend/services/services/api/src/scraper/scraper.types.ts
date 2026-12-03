@@ -105,6 +105,11 @@ export const DeepSeekExtractionSchema = z.object({
   eligibility: z
     .object({
       countries: z.array(z.string()).nullable().optional(),
+      fields_of_study: z.array(z.string()).nullable().optional(),
+      country_basis: z.enum(["residence", "citizenship"]).nullable().optional(),
+      unrestricted: z.boolean().nullable().optional(),
+      source_evidence: z.array(z.string().trim().min(8)).nullable().optional(),
+      rules_complete: z.boolean().nullable().optional(),
       age_min: z.number().nullable().optional(),
       age_max: z.number().nullable().optional(),
       degree_levels: z.array(z.string()).nullable().optional(),

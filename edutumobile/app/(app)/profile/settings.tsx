@@ -13,30 +13,22 @@ import {
     Share,
     Platform,
     Linking,
+    KeyboardAvoidingView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Constants from 'expo-constants';
+import { withAlpha } from '../../../components/ui/BottomScrim';
+import { visualTokens } from '../../../lib/visualTokens';
 import { haptics, setHapticsEnabled } from '../../../lib/haptics';
 import {
     Moon,
-    Shield,
     ChevronRight,
-    Smartphone,
-    Mail,
     Sun,
-    Lock,
-    Vibrate,
     ExternalLink,
     MonitorSmartphone,
     Check,
-    MoonStar,
     LogOut,
-    Star,
-    Share2,
-    HelpCircle,
-    Info,
     Clock,
-    Wind,
     X,
 } from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';
@@ -184,7 +176,9 @@ export default function SettingsScreen() {
                 // Offline or signed out: keep showing the last known settings
                 // rather than snapping the switches to defaults.
                 if (!cancelled && status !== 'granted' && local.pushEnabled) {
-                    await notificationService.saveSettings({ pushEnabled: false });
+                    // OS permission is device availability, not an app opt-out.
+                    // Keep the saved intent so resume can register after the
+                    // user enables notifications in Android settings.
                     setNotifSettings((prev) => ({ ...prev, pushEnabled: false }));
                 }
                 return;
@@ -196,6 +190,11 @@ export default function SettingsScreen() {
                 ...local,
                 pushEnabled: remote.pushNotifications && status === 'granted',
                 emailEnabled: remote.emailNotifications,
+                opportunityAlerts: remote.opportunityAlerts,
+                deadlineReminders: remote.deadlineReminders,
+                goalReminders: remote.goalReminders,
+                achievementCelebrations: remote.achievementCelebrations,
+                weeklyDigest: remote.weeklyDigest,
                 quietHoursEnabled: quietOn,
                 // While quiet hours are off the stored window is 00:00–00:00,
                 // which would be meaningless in the chips — keep the last real
@@ -205,7 +204,10 @@ export default function SettingsScreen() {
             };
 
             setNotifSettings(merged);
-            await notificationService.saveSettings(merged);
+            await notificationService.saveSettings({
+                ...merged,
+                pushEnabled: remote.pushNotifications,
+            });
         })();
 
         return () => {
@@ -331,8 +333,8 @@ export default function SettingsScreen() {
     );
 
     const textPrimary = colors.foreground;
-    const textSecondary = isDark ? '#94A3B8' : '#64748B';
-    const sectionText = isDark ? '#64748B' : '#94A3B8';
+    const textSecondary = colors.textSecondary;
+    const sectionText = colors.foreground;
     const cardBg = colors.card;
     const borderColor = colors.border;
     const appVersion = Constants.expoConfig?.version ?? '1.0.0';
@@ -474,8 +476,12 @@ export default function SettingsScreen() {
 
     return (
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-            <ScreenHeader title={t('title')} showBack />
+            <ScreenHeader flat title={t('title')} showBack />
 
+            <KeyboardAvoidingView
+                style={styles.scrollView}
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            >
             <ScrollView
                 style={styles.scrollView}
                 showsVerticalScrollIndicator={false}
@@ -497,9 +503,7 @@ export default function SettingsScreen() {
                     <View style={styles.accountInfo}>
                         <Text style={[styles.accountName, { color: textPrimary }]} numberOfLines={1}>{displayName}</Text>
                         {email ? <Text style={[styles.accountEmail, { color: textSecondary }]} numberOfLines={1}>{email}</Text> : null}
-                        <View style={[styles.managePill, { backgroundColor: `${colors.accent}18` }]}>
-                            <Text style={[styles.managePillText, { color: colors.accent }]}>{t('account.manage')}</Text>
-                        </View>
+                        <Text style={[styles.manageAccountText, { color: colors.accent }]}>{t('account.manage')}</Text>
                     </View>
                     <ChevronRight size={20} color={textSecondary} />
                 </TouchableOpacity>
@@ -519,7 +523,9 @@ export default function SettingsScreen() {
                                     key={m.id}
                                     activeOpacity={0.85}
                                     onPress={() => { haptic(); setMode(m.id); }}
-                                    style={[styles.segment, active && { backgroundColor: cardBg, shadowColor: '#000', shadowOpacity: isDark ? 0.4 : 0.12, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2 }]}
+                                    accessibilityRole="radio"
+                                    accessibilityState={{ selected: active }}
+                                    style={[styles.segment, active && { backgroundColor: cardBg }]}
                                 >
                                     <Icon size={17} color={active ? colors.accent : textSecondary} />
                                     <Text style={[styles.segmentText, { color: active ? textPrimary : textSecondary }]}>
@@ -540,11 +546,12 @@ export default function SettingsScreen() {
                                 <TouchableOpacity
                                     key={id}
                                     onPress={() => { haptic(); setPackage(id); }}
+                                    accessibilityRole="radio"
+                                    accessibilityState={{ selected: isActive }}
                                     activeOpacity={0.85}
                                     style={[
                                         styles.themeCard,
                                         { backgroundColor: cardBg, borderColor: isActive ? sw.accent : borderColor },
-                                        isActive && styles.themeCardActive,
                                     ]}
                                 >
                                     <View style={[styles.themePreview, { backgroundColor: sw.bg }]}>
@@ -553,11 +560,6 @@ export default function SettingsScreen() {
                                             <View style={[styles.themePreviewChip, { backgroundColor: sw.card }]} />
                                             <View style={[styles.themePreviewDot, { backgroundColor: sw.accentLight }]} />
                                         </View>
-                                        {isActive && (
-                                            <View style={[styles.themeCheck, { backgroundColor: sw.accent }]}>
-                                                <Check size={12} color="#fff" strokeWidth={3} />
-                                            </View>
-                                        )}
                                     </View>
                                     <Text style={[styles.themeName, { color: isActive ? textPrimary : textSecondary }]} numberOfLines={1}>
                                         {t(`display.themes.${id}`)}
@@ -583,20 +585,14 @@ export default function SettingsScreen() {
                                     style={[
                                         styles.themeCard,
                                         { backgroundColor: cardBg, borderColor: active ? colors.accent : borderColor },
-                                        active && styles.themeCardActive,
                                     ]}
                                 >
                                     <View style={[styles.themePreview, { backgroundColor: colors.background }]}>
                                         <NavStylePreview
                                             id={opt.id}
-                                            accent={colors.accent || '#6366F1'}
-                                            dim={isDark ? '#475569' : '#CBD5E1'}
+                                            accent={colors.accent}
+                                            dim={colors.textSecondary}
                                         />
-                                        {active && (
-                                            <View style={[styles.themeCheck, { backgroundColor: colors.accent }]}>
-                                                <Check size={12} color="#fff" strokeWidth={3} />
-                                            </View>
-                                        )}
                                     </View>
                                     <Text style={[styles.themeName, { color: active ? textPrimary : textSecondary }]} numberOfLines={1}>
                                         {t(opt.labelKey)}
@@ -623,29 +619,55 @@ export default function SettingsScreen() {
                     <SectionLabel color={sectionText}>{t('sections.notifications')}</SectionLabel>
                     <Card variant="solid" style={[styles.card, { backgroundColor: cardBg, borderColor }]}>
                         <SettingRow
-                            icon={<Smartphone size={20} color="#3b82f6" />} iconBg="rgba(59,130,246,0.12)"
                             label={t('notifications.push')} desc={t('notifications.pushDesc')}
                             textPrimary={textPrimary} textSecondary={textSecondary} borderColor={borderColor}
-                            right={<Switch value={notifSettings.pushEnabled} disabled={notifBusy} onValueChange={handlePushToggle} trackColor={{ false: isDark ? '#334155' : '#e2e8f0', true: colors.accent }} thumbColor="white" />}
+                            right={<Switch value={notifSettings.pushEnabled} disabled={notifBusy} onValueChange={handlePushToggle} trackColor={{ false: colors.muted, true: colors.accent }} thumbColor="white" />}
                         />
                         <SettingRow
-                            icon={<Mail size={20} color="#10b981" />} iconBg="rgba(16,185,129,0.12)"
                             label={t('notifications.email')} desc={t('notifications.emailDesc')}
                             textPrimary={textPrimary} textSecondary={textSecondary} borderColor={borderColor}
-                            right={<Switch value={notifSettings.emailEnabled} disabled={notifBusy} onValueChange={(v) => { haptic(); commitNotifSettings({ emailEnabled: v }, { emailNotifications: v }); }} trackColor={{ false: isDark ? '#334155' : '#e2e8f0', true: colors.accent }} thumbColor="white" />}
+                            right={<Switch value={notifSettings.emailEnabled} disabled={notifBusy} onValueChange={(v) => { haptic(); commitNotifSettings({ emailEnabled: v }, { emailNotifications: v }); }} trackColor={{ false: colors.muted, true: colors.accent }} thumbColor="white" />}
                         />
                         <SettingRow
-                            icon={<Vibrate size={20} color="#f59e0b" />} iconBg="rgba(245,158,11,0.12)"
+                            label={t('notifications.opportunityAlerts', { defaultValue: 'Opportunity alerts' })}
+                            desc={t('notifications.opportunityAlertsDesc', { defaultValue: 'New opportunities matched to your interests' })}
+                            textPrimary={textPrimary} textSecondary={textSecondary} borderColor={borderColor}
+                            right={<Switch value={notifSettings.opportunityAlerts} disabled={notifBusy} onValueChange={(v) => { haptic(); commitNotifSettings({ opportunityAlerts: v }, { opportunityAlerts: v }); }} trackColor={{ false: colors.muted, true: colors.accent }} thumbColor="white" />}
+                        />
+                        <SettingRow
+                            label={t('notifications.deadlineReminders', { defaultValue: 'Deadline reminders' })}
+                            desc={t('notifications.deadlineRemindersDesc', { defaultValue: 'Reminders before saved opportunities close' })}
+                            textPrimary={textPrimary} textSecondary={textSecondary} borderColor={borderColor}
+                            right={<Switch value={notifSettings.deadlineReminders} disabled={notifBusy} onValueChange={(v) => { haptic(); commitNotifSettings({ deadlineReminders: v }, { deadlineReminders: v }); }} trackColor={{ false: colors.muted, true: colors.accent }} thumbColor="white" />}
+                        />
+                        <SettingRow
+                            label={t('notifications.goalReminders', { defaultValue: 'Goals and plans' })}
+                            desc={t('notifications.goalRemindersDesc', { defaultValue: 'Goal check-ins and roadmap progress' })}
+                            textPrimary={textPrimary} textSecondary={textSecondary} borderColor={borderColor}
+                            right={<Switch value={notifSettings.goalReminders} disabled={notifBusy} onValueChange={(v) => { haptic(); commitNotifSettings({ goalReminders: v }, { goalReminders: v }); }} trackColor={{ false: colors.muted, true: colors.accent }} thumbColor="white" />}
+                        />
+                        <SettingRow
+                            label={t('notifications.achievementCelebrations', { defaultValue: 'Achievements' })}
+                            desc={t('notifications.achievementCelebrationsDesc', { defaultValue: 'Celebrate milestones, streaks and completed goals' })}
+                            textPrimary={textPrimary} textSecondary={textSecondary} borderColor={borderColor}
+                            right={<Switch value={notifSettings.achievementCelebrations} disabled={notifBusy} onValueChange={(v) => { haptic(); commitNotifSettings({ achievementCelebrations: v }, { achievementCelebrations: v }); }} trackColor={{ false: colors.muted, true: colors.accent }} thumbColor="white" />}
+                        />
+                        <SettingRow
+                            label={t('notifications.weeklyDigest', { defaultValue: 'Weekly digest' })}
+                            desc={t('notifications.weeklyDigestDesc', { defaultValue: 'A weekly summary of opportunities and progress' })}
+                            textPrimary={textPrimary} textSecondary={textSecondary} borderColor={borderColor}
+                            right={<Switch value={notifSettings.weeklyDigest} disabled={notifBusy} onValueChange={(v) => { haptic(); commitNotifSettings({ weeklyDigest: v }, { weeklyDigest: v }); }} trackColor={{ false: colors.muted, true: colors.accent }} thumbColor="white" />}
+                        />
+                        <SettingRow
                             label={t('notifications.haptics')} desc={t('notifications.hapticsDesc')}
                             textPrimary={textPrimary} textSecondary={textSecondary} borderColor={borderColor}
-                            right={<Switch value={notifSettings.hapticsEnabled} onValueChange={async (v) => { setHapticsEnabled(v); await commitNotifSettings({ hapticsEnabled: v }); if (v) haptics.light(); }} trackColor={{ false: isDark ? '#334155' : '#e2e8f0', true: colors.accent }} thumbColor="white" />}
+                            right={<Switch value={notifSettings.hapticsEnabled} onValueChange={async (v) => { setHapticsEnabled(v); await commitNotifSettings({ hapticsEnabled: v }); if (v) haptics.light(); }} trackColor={{ false: colors.muted, true: colors.accent }} thumbColor="white" />}
                         />
                         <SettingRow
-                            icon={<MoonStar size={20} color="#8b5cf6" />} iconBg="rgba(139,92,246,0.12)"
                             label={t('notifications.quietHours')} desc={t('notifications.quietHoursDesc')}
                             textPrimary={textPrimary} textSecondary={textSecondary} borderColor={borderColor}
                             isLast={!notifSettings.quietHoursEnabled}
-                            right={<Switch value={notifSettings.quietHoursEnabled} disabled={notifBusy} onValueChange={handleQuietHoursToggle} trackColor={{ false: isDark ? '#334155' : '#e2e8f0', true: colors.accent }} thumbColor="white" />}
+                            right={<Switch accessibilityLabel={t('notifications.quietHours')} value={notifSettings.quietHoursEnabled} disabled={notifBusy} onValueChange={handleQuietHoursToggle} trackColor={{ false: colors.muted, true: colors.accent }} thumbColor="white" />}
                         />
                         {notifSettings.quietHoursEnabled && (
                             <View style={styles.quietRow}>
@@ -675,10 +697,9 @@ export default function SettingsScreen() {
                     <SectionLabel color={sectionText}>{t('sections.accessibility')}</SectionLabel>
                     <Card variant="solid" style={[styles.card, { backgroundColor: cardBg, borderColor }]}>
                         <SettingRow
-                            icon={<Wind size={20} color="#06b6d4" />} iconBg="rgba(6,182,212,0.12)"
                             label={t('accessibility.reduceMotion')} desc={t('accessibility.reduceMotionDesc')}
                             textPrimary={textPrimary} textSecondary={textSecondary} borderColor={borderColor} isLast
-                            right={<Switch value={reducedMotion} onValueChange={(v) => { haptic(); setReducedMotion(v); }} trackColor={{ false: isDark ? '#334155' : '#e2e8f0', true: colors.accent }} thumbColor="white" />}
+                            right={<Switch value={reducedMotion} onValueChange={(v) => { haptic(); setReducedMotion(v); }} trackColor={{ false: colors.muted, true: colors.accent }} thumbColor="white" />}
                         />
                     </Card>
                 </View>
@@ -688,7 +709,6 @@ export default function SettingsScreen() {
                     <SectionLabel color={sectionText}>{t('sections.privacySecurity')}</SectionLabel>
                     <Card variant="solid" style={[styles.card, { backgroundColor: cardBg, borderColor }]}>
                         <SettingRow
-                            icon={<Lock size={20} color="#ef4444" />} iconBg="rgba(239,68,68,0.12)"
                             label={t('security.passwordKeys')} desc={t('security.passwordKeysDesc')}
                             textPrimary={textPrimary} textSecondary={textSecondary} borderColor={borderColor}
                             onPress={() => { haptic(); router.push('/profile/security'); }}
@@ -706,7 +726,6 @@ export default function SettingsScreen() {
                             </View>
                         ) : null}
                         <SettingRow
-                            icon={<Shield size={20} color="#3b82f6" />} iconBg="rgba(59,130,246,0.12)"
                             label={t('security.privacy')} desc={t('security.privacyDesc')}
                             textPrimary={textPrimary} textSecondary={textSecondary} borderColor={borderColor} isLast
                             onPress={() => { haptic(); router.push('/privacy'); }}
@@ -720,29 +739,25 @@ export default function SettingsScreen() {
                     <SectionLabel color={sectionText}>{t('sections.support')}</SectionLabel>
                     <Card variant="solid" style={[styles.card, { backgroundColor: cardBg, borderColor }]}>
                         <SettingRow
-                            icon={<HelpCircle size={20} color="#f59e0b" />} iconBg="rgba(245,158,11,0.12)"
                             label={t('support.help')} desc={t('support.helpDesc')}
                             textPrimary={textPrimary} textSecondary={textSecondary} borderColor={borderColor}
                             onPress={() => router.push('/help')}
                             right={<ChevronRight size={16} color={textSecondary} />}
                         />
                         <SettingRow
-                            icon={<Star size={20} color="#eab308" />} iconBg="rgba(234,179,8,0.12)"
                             label={t('support.rate')} desc={t('support.rateDesc')}
                             textPrimary={textPrimary} textSecondary={textSecondary} borderColor={borderColor}
                             onPress={handleRate}
                             right={<ExternalLink size={16} color={textSecondary} />}
                         />
                         <SettingRow
-                            icon={<Share2 size={20} color="#10b981" />} iconBg="rgba(16,185,129,0.12)"
                             label={t('support.share')} desc={t('support.shareDesc')}
                             textPrimary={textPrimary} textSecondary={textSecondary} borderColor={borderColor}
                             onPress={handleShareApp}
                             right={<ChevronRight size={16} color={textSecondary} />}
                         />
                         <SettingRow
-                            icon={<Info size={20} color="#64748b" />} iconBg="rgba(100,116,139,0.12)"
-                            label={t('support.version')} desc={t('support.versionValue', { version: appVersion })}
+                            label={t('support.version')}
                             textPrimary={textPrimary} textSecondary={textSecondary} borderColor={borderColor} isLast
                             right={<Text style={[styles.versionTag, { color: textSecondary }]}>v{appVersion}</Text>}
                         />
@@ -754,14 +769,12 @@ export default function SettingsScreen() {
                     <SectionLabel color={sectionText}>{t('sections.legal')}</SectionLabel>
                     <Card variant="solid" style={[styles.card, { backgroundColor: cardBg, borderColor }]}>
                         <SettingRow
-                            icon={<Shield size={20} color="#3b82f6" />} iconBg="rgba(59,130,246,0.12)"
                             label={t('legal.privacyPolicy')} desc={t('legal.privacyPolicyDesc')}
                             textPrimary={textPrimary} textSecondary={textSecondary} borderColor={borderColor}
                             onPress={() => openUrl('https://edutu.org/privacy')}
                             right={<ExternalLink size={16} color={textSecondary} />}
                         />
                         <SettingRow
-                            icon={<Lock size={20} color="#3b82f6" />} iconBg="rgba(59,130,246,0.12)"
                             label={t('legal.terms')} desc={t('legal.termsDesc')}
                             textPrimary={textPrimary} textSecondary={textSecondary} borderColor={borderColor} isLast
                             onPress={() => openUrl('https://edutu.org/terms')}
@@ -778,16 +791,17 @@ export default function SettingsScreen() {
 
                 {/* Danger Zone */}
                 <View style={styles.section}>
-                    <SectionLabel color="#ef4444">{t('sections.dangerZone')}</SectionLabel>
+                    <SectionLabel color={colors.error}>{t('sections.dangerZone')}</SectionLabel>
                     <TouchableOpacity
-                        style={[styles.dangerBtn, { backgroundColor: isDark ? 'rgba(239,68,68,0.1)' : 'rgba(239,68,68,0.05)' }]}
+                        style={[styles.dangerBtn, { backgroundColor: withAlpha(colors.error, isDark ? 0.1 : 0.05), borderColor: withAlpha(colors.error, 0.2) }]}
                         onPress={handleDeleteAccount}
                     >
-                        <Text style={[styles.dangerBtnText, { color: '#ef4444' }]}>{t('account.deleteAccount')}</Text>
+                        <Text style={[styles.dangerBtnText, { color: colors.error }]}>{t('account.deleteAccount')}</Text>
                     </TouchableOpacity>
                     <Text style={[styles.dangerHint, { color: textSecondary }]}>{t('account.deleteHint')}</Text>
                 </View>
             </ScrollView>
+            </KeyboardAvoidingView>
 
             {/* Time picker modal */}
             <Modal visible={timePicker !== null} transparent animationType="fade" onRequestClose={() => setTimePicker(null)}>
@@ -816,7 +830,7 @@ export default function SettingsScreen() {
                                             setTimePicker(null);
                                         }}
                                     >
-                                        <Text style={[styles.timeOptionText, { color: selected ? colors.accent : textPrimary, fontWeight: selected ? '800' : '500' }]}>
+                                        <Text style={[styles.timeOptionText, { color: selected ? colors.accent : textPrimary, fontWeight: '500' }]}>
                                             {formatTimeLabel(opt)}
                                         </Text>
                                         {selected ? <Check size={18} color={colors.accent} strokeWidth={3} /> : null}
@@ -837,20 +851,15 @@ function SectionLabel({ children, color }: { children: React.ReactNode; color: s
     return <Text style={[styles.sectionTitle, { color }]}>{children}</Text>;
 }
 
-function RowIcon({ children, bg }: { children: React.ReactNode; bg: string }) {
-    return <View style={[styles.iconContainer, { backgroundColor: bg }]}>{children}</View>;
-}
-
 function SettingRow({
-    icon, iconBg, label, desc, right, onPress, isLast, textPrimary, textSecondary, borderColor,
+    label, desc, right, onPress, isLast, textPrimary, textSecondary, borderColor,
 }: {
-    icon: React.ReactNode; iconBg: string; label: string; desc?: string; right?: React.ReactNode;
+    label: string; desc?: string; right?: React.ReactNode;
     onPress?: () => void; isLast?: boolean; textPrimary: string; textSecondary: string; borderColor: string;
 }) {
     const content = (
         <View style={[styles.settingRow, !isLast && styles.borderBottom, !isLast && { borderBottomColor: borderColor }]}>
             <View style={styles.settingLeft}>
-                <RowIcon bg={iconBg}>{icon}</RowIcon>
                 <View style={styles.rowTextWrap}>
                     <Text style={[styles.settingLabel, { color: textPrimary }]}>{label}</Text>
                     {desc ? <Text style={[styles.settingDesc, { color: textSecondary }]}>{desc}</Text> : null}
@@ -877,21 +886,18 @@ const styles = StyleSheet.create({
     },
     avatar: { width: 56, height: 56, borderRadius: 18 },
     avatarFallback: { alignItems: 'center', justifyContent: 'center' },
-    avatarInitials: { color: '#fff', fontSize: 20, fontWeight: '800' },
+    avatarInitials: { color: visualTokens.onImage, fontSize: 20, fontWeight: '500' },
     accountInfo: { flex: 1, gap: 2 },
-    accountName: { fontSize: 17, fontWeight: '800' },
+    accountName: { fontSize: 17, fontWeight: '500' },
     accountEmail: { fontSize: 13 },
-    managePill: { alignSelf: 'flex-start', marginTop: 6, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
-    managePillText: { fontSize: 11, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.5 },
+    manageAccountText: { fontSize: 11, fontWeight: '500', letterSpacing: 0.5 },
 
     section: { marginBottom: 28 },
     sectionTitle: {
-        fontSize: 11, fontWeight: '900', textTransform: 'uppercase',
-        letterSpacing: 2, marginLeft: 4, marginBottom: 14,
+        fontSize: 15, fontWeight: '500', marginBottom: 12,
     },
     subTitle: {
-        fontSize: 11, fontWeight: '700', textTransform: 'uppercase',
-        letterSpacing: 1, marginLeft: 4, marginBottom: 10,
+        fontSize: 13, fontWeight: '500', marginBottom: 10,
     },
     card: { padding: 0 },
 
@@ -903,24 +909,17 @@ const styles = StyleSheet.create({
         flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
         gap: 6, paddingVertical: 10, borderRadius: 10,
     },
-    segmentText: { fontSize: 13, fontWeight: '700' },
+    segmentText: { fontSize: 13, fontWeight: '500' },
 
     /* Theme gallery */
     themeScrollContent: { paddingRight: 20, gap: 12 },
     themeCard: { width: 116, borderRadius: 16, borderWidth: 2, padding: 8, alignItems: 'center' },
-    themeCardActive: {
-        shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 3,
-    },
     themePreview: { width: '100%', height: 74, borderRadius: 10, padding: 9, justifyContent: 'space-between', overflow: 'hidden' },
     themePreviewBar: { height: 8, width: '58%', borderRadius: 4 },
     themePreviewRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     themePreviewChip: { flex: 1, height: 20, borderRadius: 6 },
     themePreviewDot: { width: 20, height: 20, borderRadius: 10 },
-    themeCheck: {
-        position: 'absolute', top: 6, right: 6, width: 20, height: 20, borderRadius: 10,
-        alignItems: 'center', justifyContent: 'center',
-    },
-    themeName: { fontSize: 12, fontWeight: '700', textAlign: 'center', marginTop: 8 },
+    themeName: { fontSize: 12, fontWeight: '500', textAlign: 'center', marginTop: 8 },
 
     /* Rows */
     settingRow: {
@@ -930,10 +929,7 @@ const styles = StyleSheet.create({
     borderBottom: { borderBottomWidth: 1 },
     settingLeft: { flexDirection: 'row', alignItems: 'center', flex: 1 },
     rowTextWrap: { flex: 1, paddingRight: 8 },
-    iconContainer: {
-        width: 40, height: 40, borderRadius: 11, alignItems: 'center', justifyContent: 'center', marginRight: 14,
-    },
-    settingLabel: { fontSize: 15, fontWeight: '600' },
+    settingLabel: { fontSize: 15, fontWeight: '500' },
     settingDesc: { fontSize: 12, marginTop: 2 },
 
     /* Quiet hours */
@@ -942,28 +938,28 @@ const styles = StyleSheet.create({
         flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6,
         paddingVertical: 12, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1,
     },
-    timeChipLabel: { fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5 },
-    timeChipValue: { fontSize: 14, fontWeight: '800', marginLeft: 'auto' },
+    timeChipLabel: { fontSize: 11, fontWeight: '500', letterSpacing: 0.5 },
+    timeChipValue: { fontSize: 14, fontWeight: '500', marginLeft: 'auto' },
 
     /* Password setup */
     passwordSetup: { paddingHorizontal: 16, paddingVertical: 14, gap: 10 },
-    passwordSetupTitle: { fontSize: 14, fontWeight: '800' },
+    passwordSetupTitle: { fontSize: 14, fontWeight: '500' },
     passwordSetupDesc: { fontSize: 12, lineHeight: 18 },
     passwordInput: { height: 48, borderRadius: 12, borderWidth: 1, paddingHorizontal: 14, fontSize: 14 },
     passwordButton: { height: 46, borderRadius: 999, alignItems: 'center', justifyContent: 'center', marginTop: 2 },
     passwordButtonDisabled: { opacity: 0.55 },
-    passwordButtonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
+    passwordButtonText: { color: visualTokens.onImage, fontSize: 14, fontWeight: '500' },
 
-    versionTag: { fontSize: 13, fontWeight: '700' },
+    versionTag: { fontSize: 13, fontWeight: '500' },
 
     /* Sign out + danger */
     signOutBtn: {
         flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
         paddingVertical: 16, borderRadius: 16, borderWidth: 1, marginBottom: 28,
     },
-    signOutText: { fontSize: 15, fontWeight: '700' },
-    dangerBtn: { paddingVertical: 16, borderRadius: 16, borderWidth: 1, borderColor: '#ef444433', alignItems: 'center' },
-    dangerBtnText: { fontSize: 15, fontWeight: '700' },
+    signOutText: { fontSize: 15, fontWeight: '500' },
+    dangerBtn: { paddingVertical: 16, borderRadius: 16, borderWidth: 1, alignItems: 'center' },
+    dangerBtnText: { fontSize: 15, fontWeight: '500' },
     dangerHint: { fontSize: 12, textAlign: 'center', marginTop: 10, lineHeight: 17, paddingHorizontal: 12 },
 
     /* Time picker modal */
@@ -976,7 +972,7 @@ const styles = StyleSheet.create({
         flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
         paddingHorizontal: 12, paddingVertical: 14,
     },
-    timeSheetTitle: { fontSize: 16, fontWeight: '800' },
+    timeSheetTitle: { fontSize: 16, fontWeight: '500' },
     timeList: { paddingHorizontal: 4 },
     timeOption: {
         flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',

@@ -20,6 +20,7 @@ interface AlertCandidate {
 
 interface ScoredOpportunity {
   id: string;
+  eligibility_status: string;
   match_score: number;
   match_reasons: string[];
 }
@@ -248,7 +249,12 @@ export class OpportunityAlertsService {
     )) as { scores: ScoredOpportunity[] };
 
     const eligible = scores
-      .filter((s) => s.match_score >= MIN_SCORE)
+      .filter(
+        (s) =>
+          s.eligibility_status === "matched" &&
+          s.match_score > 0 &&
+          s.match_score >= MIN_SCORE,
+      )
       .sort((a, b) => b.match_score - a.match_score);
     if (!eligible.length) return null;
 

@@ -61,13 +61,11 @@ describe("CollapsibleSection progressive disclosure", () => {
       maxHeight: 220,
       overflow: "hidden",
     });
-    expect(screen.getByTestId("collapsible-content-fade")).toBeTruthy();
     expect(screen.getByText("View full details")).toBeTruthy();
 
     fireEvent.press(screen.getByTestId("collapsible-view-more"));
 
     expect(screen.getByText("Show less")).toBeTruthy();
-    expect(screen.queryByTestId("collapsible-content-fade")).toBeNull();
     expect(screen.getByTestId("collapsible-content-clip")).not.toHaveStyle({
       maxHeight: 220,
     });

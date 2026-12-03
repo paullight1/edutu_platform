@@ -13,6 +13,7 @@ export interface Deadline {
   urgency: DeadlineUrgency;
   category: string;
   sourceId: string;
+  status?: string;
 }
 
 export interface GroupedDeadlines {
@@ -100,6 +101,7 @@ function normalizeDeadline(row: ApiDeadline): Deadline | null {
     daysUntil,
     urgency: normalizedUrgency,
     category: row.category ?? 'General',
+    status: row.status,
     sourceId: row.sourceId ?? row.source_id ?? row.id ?? ''
   };
 }

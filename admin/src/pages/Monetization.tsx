@@ -1,3 +1,4 @@
+import { AutoApplyLimits } from '../components/AutoApplyLimits';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
@@ -841,6 +842,8 @@ export default function Monetization() {
             </section>
           </div>
       )}
+
+      {section === 'pricing' && <AutoApplyLimits />}
 
       {section === 'pricing' && pricing && (
         <>

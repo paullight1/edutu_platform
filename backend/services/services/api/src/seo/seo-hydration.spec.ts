@@ -31,6 +31,10 @@ function makeController() {
     updated_at: "2026-08-20T00:00:00.000Z",
   }));
   const opportunities = {
+    publicArchivePage: jest.fn(async (page: number) => ({
+      items: opportunityRows.slice((page - 1) * 12, page * 12),
+      total: opportunityRows.length, hasNext: page * 12 < opportunityRows.length,
+    })),
     getPublicAppBaseUrl: jest.fn(() => "https://www.edutu.org"),
     findAll: jest.fn(async (limit: number, offset: number) =>
       opportunityRows.slice(offset, offset + limit),

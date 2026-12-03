@@ -32,7 +32,7 @@ import {
 } from "../services/bookmarks";
 import { addApplication } from "../services/applications";
 import {
-  fetchOpportunities,
+  fetchPublicArchive,
   getOpportunityDaysLeft,
   isOpportunityExpired,
   parseOpportunityDeadline,
@@ -311,14 +311,17 @@ const OpportunityDetail: React.FC<OpportunityDetailProps> = ({
   );
 
   const currencySymbol = getCurrencySymbol(opportunity.currency);
-  const applyUrl = normalizeExternalUrl(opportunity.applyUrl) ?? null;
-  // Browsing is public, but applying requires an account. For signed-out users
-  // we never put the raw external apply URL in the DOM (it would be reachable
-  // via right-click "open in new tab", bypassing the gate) — the button routes
-  // to sign-in instead. handleApply also guards on click as a second line.
+  const providerUrl = normalizeExternalUrl(opportunity.verifiedProviderUrl);
+  const sourceUrl = normalizeExternalUrl(opportunity.sourceUrl) || normalizeExternalUrl(opportunity.applyUrl);
   const isSignedIn = Boolean(userId);
-  const applyHref = isSignedIn ? applyUrl : "/auth?mode=sign-in";
-  const applyCtaLabel = isSignedIn ? "Apply now" : "Sign in to apply";
+  const providerAction = Boolean(providerUrl) && !isOpportunityExpired(opportunity);
+  const signInHref = `/auth?mode=sign-in&redirect=${encodeURIComponent(location.pathname + location.search)}`;
+  const applyHref = providerAction
+    ? (isSignedIn ? providerUrl : signInHref)
+    : sourceUrl;
+  const opensExternal = !providerAction || isSignedIn;
+  const sourceLabel = sourceUrl ? `Read source · ${new URL(sourceUrl).hostname.replace(/^www\./, "")}` : "Read source";
+  const applyCtaLabel = providerAction ? (isSignedIn ? "Apply on provider site" : "Sign in to apply") : sourceLabel;
   const matchPercentage = Math.round(
     Math.max(matchInsight?.score ?? 0, opportunity.match ?? 0),
   );
@@ -496,8 +499,10 @@ const OpportunityDetail: React.FC<OpportunityDetailProps> = ({
 
   useEffect(() => {
     let isActive = true;
-    fetchOpportunities()
-      .then((opportunities) => {
+    const category = (opportunity.category || "").toLowerCase().replace(/[ _]+/g, "-");
+    const archiveCategory = /^(scholarships?|internships?|fellowships?|grants?|graduate-programs?|bootcamps?|programs?|competitions?|events?)$/.test(category) ? category : "";
+    fetchPublicArchive(1, archiveCategory, "")
+      .then(({ data: opportunities }) => {
         if (isActive) {
           setRelatedSource(opportunities);
         }
@@ -506,7 +511,7 @@ const OpportunityDetail: React.FC<OpportunityDetailProps> = ({
     return () => {
       isActive = false;
     };
-  }, []);
+  }, [opportunity.category]);
 
   const relatedOpportunities = useMemo(() => {
     if (relatedSource.length === 0) return [];
@@ -590,7 +595,7 @@ const OpportunityDetail: React.FC<OpportunityDetailProps> = ({
 
   const handleBookmark = async () => {
     if (!userId) {
-      navigate("/auth?mode=sign-in", { state: authState });
+      navigate(signInHref, { state: authState });
       return;
     }
 
@@ -695,7 +700,7 @@ const OpportunityDetail: React.FC<OpportunityDetailProps> = ({
   const handleApply = (event?: React.MouseEvent<HTMLAnchorElement>) => {
     if (!userId) {
       event?.preventDefault();
-      navigate("/auth?mode=sign-in", { state: authState });
+      navigate(signInHref, { state: authState });
       return;
     }
 
@@ -996,12 +1001,15 @@ const OpportunityDetail: React.FC<OpportunityDetailProps> = ({
                 Actions
               </p>
               <div className="flex flex-col gap-3">
-                {applyUrl ? (
+                {providerAction && sourceUrl && (opportunity.trust?.deadlineNeedsReview || sourceUrl !== providerUrl) && (
+                  <a href={sourceUrl} target="_blank" rel="noopener noreferrer">{sourceLabel}</a>
+                )}
+                {applyHref ? (
                   <a
                     href={applyHref ?? "#"}
-                    target={isSignedIn ? "_blank" : undefined}
-                    rel={isSignedIn ? "noopener noreferrer" : undefined}
-                    onClick={handleApply}
+                    target={opensExternal ? "_blank" : undefined}
+                    rel={opensExternal ? "noopener noreferrer" : undefined}
+                    onClick={providerAction ? handleApply : undefined}
                     className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-brand px-4 py-3 text-sm font-semibold text-white shadow-elevated transition-colors hover:bg-brand-700"
                   >
                     <ExternalLink size={16} />
@@ -1086,12 +1094,12 @@ const OpportunityDetail: React.FC<OpportunityDetailProps> = ({
       {embedded ? (
         <div className="fixed inset-x-0 bottom-0 z-[60] border-t border-subtle bg-surface-layer/95 px-4 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] pt-3 shadow-[0_-18px_40px_-28px_rgba(15,23,42,0.45)] backdrop-blur-xl lg:hidden">
           <div className="mx-auto flex max-w-3xl items-center gap-3">
-            {applyUrl ? (
+            {applyHref ? (
               <a
                 href={applyHref ?? "#"}
-                target={isSignedIn ? "_blank" : undefined}
-                rel={isSignedIn ? "noopener noreferrer" : undefined}
-                onClick={handleApply}
+                target={opensExternal ? "_blank" : undefined}
+                rel={opensExternal ? "noopener noreferrer" : undefined}
+                onClick={providerAction ? handleApply : undefined}
                 className="inline-flex h-12 min-w-0 flex-1 items-center justify-center gap-2 rounded-2xl bg-brand px-4 text-sm font-semibold text-white shadow-elevated transition active:scale-[0.98]"
               >
                 <ExternalLink size={17} />

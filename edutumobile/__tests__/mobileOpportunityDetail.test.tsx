@@ -1,16 +1,17 @@
 import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { Alert, Linking, Share } from 'react-native';
+import { rememberOpportunityPreview } from '../lib/opportunityPreview';
 
 const mockPush = jest.fn();
 const mockBack = jest.fn();
 const mockGetToken = jest.fn().mockResolvedValue('token');
 const mockGetOpportunity = jest.fn();
+const mockGetCachedOpportunity = jest.fn();
 const mockFetchOpportunityRanking = jest.fn().mockResolvedValue(null);
 const mockIsOpportunitySaved = jest.fn();
 const mockSaveOpportunity = jest.fn().mockResolvedValue(undefined);
 const mockUnsaveOpportunity = jest.fn().mockResolvedValue(undefined);
-const mockTrackOpportunityApplication = jest.fn().mockResolvedValue(undefined);
 const mockRecordOpportunitySignal = jest.fn();
 const mockCreateGoal = jest.fn().mockResolvedValue(undefined);
 const mockUpdateGoal = jest.fn().mockResolvedValue(undefined);
@@ -27,12 +28,21 @@ let mockIsGuest = false;
 const mockPromptAuth = jest.fn();
 const mockCanOfferPushOptIn = jest.fn(async () => false);
 
+jest.mock('../widgets/ApplicationFocusActivity', () => ({
+  getApplicationFocusFactory: () => null,
+}));
+
+jest.mock('../lib/autoApplyActivity', () => ({
+  syncAutoApplyActivity: jest.fn(),
+}));
+
 jest.mock('../lib/pushOptIn', () => ({
   ...jest.requireActual('../lib/pushOptIn'),
   canOfferPushOptIn: () => mockCanOfferPushOptIn(),
 }));
 
 jest.mock('expo-router', () => ({
+  useFocusEffect: jest.fn(),
   useLocalSearchParams: () => ({ id: 'opp-1' }),
   useRouter: () => ({ push: mockPush, back: mockBack }),
 }));
@@ -210,6 +220,9 @@ jest.mock('../lib/supabase', () => ({
 
 jest.mock('@edutu/core/src/services/opportunities', () => ({
   getOpportunity: (...args: unknown[]) => mockGetOpportunity(...args),
+  getCachedOpportunity: (...args: unknown[]) => mockGetCachedOpportunity(...args),
+  getCachedOpportunitiesSnapshot: jest.fn(async () => []),
+  getMemoryOpportunitiesSnapshot: jest.fn(() => []),
   // The detail screen calls getOpportunityWithStatus; delegate to the same mock
   // so existing mockGetOpportunity.mockResolvedValue(...) setups keep working.
   getOpportunityWithStatus: async (...args: unknown[]) => {
@@ -223,10 +236,6 @@ jest.mock('../packages/core/src/services/bookmarks', () => ({
   isOpportunitySaved: (...args: unknown[]) => mockIsOpportunitySaved(...args),
   saveOpportunity: (...args: unknown[]) => mockSaveOpportunity(...args),
   unsaveOpportunity: (...args: unknown[]) => mockUnsaveOpportunity(...args),
-}), { virtual: true });
-
-jest.mock('../packages/core/src/services/applications', () => ({
-  trackOpportunityApplication: (...args: unknown[]) => mockTrackOpportunityApplication(...args),
 }), { virtual: true });
 
 jest.mock('@edutu/core/src/services/opportunitySignals', () => ({
@@ -330,10 +339,10 @@ describe('mobile opportunity detail route', () => {
     mockBack.mockClear();
     mockGetToken.mockClear();
     mockGetOpportunity.mockReset();
+    mockGetCachedOpportunity.mockReset().mockResolvedValue(null);
     mockIsOpportunitySaved.mockReset();
     mockSaveOpportunity.mockClear();
     mockUnsaveOpportunity.mockClear();
-    mockTrackOpportunityApplication.mockClear();
     mockRecordOpportunitySignal.mockClear();
     mockCreateGoal.mockClear();
     mockUpdateGoal.mockClear();
@@ -369,6 +378,35 @@ describe('mobile opportunity detail route', () => {
     await waitFor(() => expect(getByText('Opportunity not found')).toBeTruthy());
     fireEvent.press(getByText('Go Back'));
     expect(mockBack).toHaveBeenCalled();
+  });
+
+  it('renders the fresh record while storage is pending and ignores a late stale copy', async () => {
+    let finishCacheRead!: (value: unknown) => void;
+    mockGetCachedOpportunity.mockImplementation(
+      () => new Promise((resolve) => { finishCacheRead = resolve; }),
+    );
+    mockGetOpportunity.mockResolvedValue(makeOpportunity());
+
+    const { findByText, queryByText } = render(<OpportunityDetailScreen />);
+
+    expect(await findByText('Global Fellowship')).toBeTruthy();
+    await act(async () => {
+      finishCacheRead({ ...makeOpportunity(), title: 'Old cached title' });
+    });
+    expect(queryByText('Old cached title')).toBeNull();
+  });
+
+  it('opens a tapped card immediately and removes it after a definitive miss', async () => {
+    mockUserState = { user: { id: 'preview-reader' } };
+    rememberOpportunityPreview({ ...makeOpportunity(), title: 'Tapped preview' }, 'preview-reader');
+    let finishRequest!: (value: null) => void;
+    mockGetOpportunity.mockImplementation(() => new Promise((resolve) => { finishRequest = resolve; }));
+
+    const { getByText, findByText, queryByText } = render(<OpportunityDetailScreen />);
+    expect(getByText('Tapped preview')).toBeTruthy();
+    await act(async () => finishRequest(null));
+    expect(await findByText('Opportunity not found')).toBeTruthy();
+    expect(queryByText('Tapped preview')).toBeNull();
   });
 
   it('renders the AI summary without missing-key React warnings', async () => {
@@ -487,7 +525,7 @@ describe('mobile opportunity detail route', () => {
     await waitFor(() => expect(getByText('Global Fellowship')).toBeTruthy());
 
     const renderedText = collectRenderedText(toJSON());
-    const about = renderedText.indexOf('About This Opportunity');
+    const about = renderedText.indexOf('About this opportunity');
     const support = renderedText.indexOf('Help me apply');
 
     expect(about).toBeGreaterThan(-1);
@@ -569,6 +607,20 @@ describe('mobile opportunity detail route', () => {
     expect(mockSaveOpportunity).toHaveBeenCalledTimes(1);
   });
 
+  it.each([20, 3, null])('keeps direct Apply now primary with %s days remaining and AI optional', async (days) => {
+    mockIsSignedIn = true;
+    mockOpportunity = { ...makeOpportunity(), deadline: days === null ? null : new Date(Date.now() + days * 86400000).toISOString() };
+    mockGetOpportunity.mockResolvedValue(mockOpportunity);
+    const screen = render(<OpportunityDetailScreen />);
+    await screen.findByText('Global Fellowship');
+    expect(screen.getByRole('button', { name: 'Apply now' })).toBeTruthy();
+    const ai = screen.getByRole('button', { name: 'Prepare with Edutu AI' });
+    const text = collectRenderedText(screen.toJSON());
+    expect(text.indexOf('Apply now')).toBeLessThan(text.indexOf('Prepare with Edutu AI'));
+    fireEvent.press(ai);
+    expect(mockPush).toHaveBeenCalledWith('/copilot/opp-1');
+  });
+
   it('renders a loaded opportunity and supports save/apply actions', async () => {
     mockOpportunity = makeOpportunity();
     mockGetOpportunity.mockResolvedValue(mockOpportunity);
@@ -577,7 +629,7 @@ describe('mobile opportunity detail route', () => {
 
     await waitFor(() => expect(getByText('Global Fellowship')).toBeTruthy());
     expect(getByText('Edutu')).toBeTruthy();
-    expect(getByText('Apply Now')).toBeTruthy();
+    expect(getByText('Apply now')).toBeTruthy();
     // Exactly ONE save control on the page — the header's. It used to be
     // repeated in the quiet footer and again in the sticky bar.
     expect(queryAllByLabelText('Save')).toHaveLength(1);
@@ -591,17 +643,19 @@ describe('mobile opportunity detail route', () => {
     ));
     expect(alertSpy).toHaveBeenCalledWith('Saved', 'Opportunity saved to your list');
 
-    fireEvent.press(getByText('Apply Now'));
-    await waitFor(() => expect(mockTrackOpportunityApplication).toHaveBeenCalledWith(
-      expect.any(Object),
-      'user-1',
-      expect.objectContaining({
-        opportunityId: 'opp-1',
-        status: 'submitted',
-      }),
-      mockGetToken,
-    ));
-    expect(openUrlSpy).toHaveBeenCalledWith('https://example.com/apply');
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ id: 'application-1', status: 'draft', version: 1 }),
+    } as Response);
+    try {
+      fireEvent.press(getByText('Apply now'));
+      await waitFor(() => expect(fetchSpy).toHaveBeenCalledWith(expect.stringMatching(/\/me\/applications$/),
+        expect.objectContaining({ method: 'POST', body: expect.stringContaining('"status":"draft"') })));
+      expect(fetchSpy.mock.calls.some(([, options]) => options?.method === 'PATCH')).toBe(false);
+      expect(openUrlSpy).toHaveBeenCalledWith('https://example.com/apply');
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it('shares the opportunity and can launch AI roadmap generation', async () => {

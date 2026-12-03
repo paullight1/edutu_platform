@@ -177,7 +177,7 @@ const styles = StyleSheet.create({
     },
     stepCounter: {
         fontSize: 12,
-        fontWeight: '700',
+        fontWeight: '500',
         letterSpacing: 0.3,
     },
     track: {
@@ -234,7 +234,7 @@ const styles = StyleSheet.create({
     },
     backText: {
         fontSize: 16,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     nextBtn: {
         flex: 1,
@@ -250,7 +250,7 @@ const styles = StyleSheet.create({
     nextText: {
         color: '#FFFFFF',
         fontSize: 17,
-        fontWeight: '700',
+        fontWeight: '500',
         letterSpacing: 0.2,
     },
 });

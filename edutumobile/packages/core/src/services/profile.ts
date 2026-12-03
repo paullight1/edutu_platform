@@ -8,9 +8,14 @@ import type { SupabaseClient } from '@supabase/supabase-js';
  */
 export interface BackendProfile {
   userId?: string;
+  role?: string | null;
+  creatorStatus?: string | null;
+  mentorStatus?: string | null;
   fullName?: string | null;
   email?: string | null;
   country?: string | null;
+  citizenship?: string | null;
+  ambitions?: string[];
   school?: string | null;
   major?: string | null;
   degree?: string | null;
@@ -55,6 +60,8 @@ export interface ProfileUpdateInput {
   fullName?: string | null;
   email?: string | null;
   country?: string | null;
+  citizenship?: string | null;
+  ambitions?: string[];
   school?: string | null;
   courseOfStudy?: string | null;
   major?: string | null;

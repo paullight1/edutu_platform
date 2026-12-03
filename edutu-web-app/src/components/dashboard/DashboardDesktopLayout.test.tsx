@@ -3,6 +3,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import Dashboard from "../Dashboard";
 import type { Opportunity } from "../../types/opportunity";
+import { getDeadlines } from "../../services/deadlines";
 import { fetchBackendProfile } from "../../services/profile";
 
 const opportunity: Opportunity = {
@@ -39,7 +40,7 @@ vi.mock("@clerk/clerk-react", () => ({
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string, options?: { name?: string }) =>
+    t: (key: string, options?: { name?: string; defaultValue?: string }) =>
       ({
         "workspace.greeting": `Greetings ${options?.name ?? "there"}`,
         "dashboard.sections.exploreOpportunities": "Explore opportunities",
@@ -49,7 +50,7 @@ vi.mock("react-i18next", () => ({
         "dashboard.forYou": "For you",
         "dashboard.shuffle": "Shuffle",
         "dashboard.viewMore": "View more",
-      })[key] ?? key,
+      })[key] ?? options?.defaultValue ?? key,
   }),
 }));
 
@@ -183,7 +184,7 @@ describe("Dashboard desktop priority layout", () => {
       </MemoryRouter>,
     );
 
-    await screen.findByRole("region", { name: /explore opportunities/i });
+    await screen.findByRole("region", { name: /opportunities for you/i });
     expect(screen.queryByRole("region", { name: /edutu update/i })).toBeNull();
   });
 
@@ -213,8 +214,28 @@ describe("Dashboard desktop priority layout", () => {
       }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { name: /explore opportunities/i }),
+      screen.getByRole("heading", { name: /opportunities for you/i }),
     ).toBeInTheDocument();
+  });
+
+  it("recovers the agenda independently and links each date to its source", async () => {
+    vi.mocked(getDeadlines).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({
+      summary: { total: 4, overdue: 0, urgent: 0, soon: 0, thisWeek: 0, critical: 0 },
+      groups: [{ group: "Later", deadlines: ["goal", "bookmark", "bookmark", "bookmark"].map((type, i) => ({
+        id: String(i), title: `Deadline ${i}`, sourceId: `source-${i}`, category: "",
+        deadline: `2099-01-0${i + 1}`, daysUntil: 0, urgency: "later", type: type === "goal" ? "goal" : "bookmark",
+      })) }],
+    });
+    render(
+      <MemoryRouter>
+        <Dashboard user={{ id: "user-1" } as never} onOpportunityClick={vi.fn()} onViewAllOpportunities={vi.fn()} />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "dashboard.agenda.retry" }));
+    await waitFor(() => expect(screen.getAllByRole("link", { name: /Deadline 0/ }).map(link => link.getAttribute("href"))).toContain("/app/goals/source-0"));
+    expect(screen.getByRole("link", { name: /Deadline 1/ })).toHaveAttribute("href", "/app/opportunity/source-1");
+    expect(screen.queryByRole("link", { name: /Deadline 3/ })).toBeNull();
+    expect(screen.getByRole("link", { name: "dashboard.agenda.viewAll" })).toHaveAttribute("href", "/app/deadlines");
   });
 
   it("gives the desktop home a clear heading and task shortcuts", async () => {
@@ -235,7 +256,7 @@ describe("Dashboard desktop priority layout", () => {
       screen.getByRole("heading", { name: "Your next steps" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { name: "Explore opportunities" }),
+      screen.getByRole("heading", { name: "Opportunities for you" }),
     ).toBeInTheDocument();
   });
 
@@ -254,7 +275,7 @@ describe("Dashboard desktop priority layout", () => {
       name: /open global scholars fellowship/i,
     });
     const promotionLinks = screen.getAllByRole("link", {
-      name: /edutu is landing in your browser/i,
+      name: /edutu is now on google play/i,
     });
     const desktopOpportunity =
       opportunityButtons[opportunityButtons.length - 1];
@@ -280,9 +301,10 @@ describe("Dashboard desktop priority layout", () => {
     );
 
     const recommendations = await screen.findByRole("region", {
-      name: /explore opportunities/i,
+      name: /opportunities for you/i,
     });
 
+    expect(within(recommendations).queryByRole("link", { name: "Edit matching details" })).not.toBeInTheDocument();
     expect(
       within(recommendations).getByRole("toolbar", {
         name: /view and organize recommendations/i,

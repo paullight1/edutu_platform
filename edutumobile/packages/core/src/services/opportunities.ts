@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { writeBoundedCache, readBoundedCache } from './boundedCache';
 import { SupabaseClient } from '@supabase/supabase-js';
 import {
   MatchReason,
@@ -6,12 +7,45 @@ import {
   OpportunityDifficulty,
   OpportunityTrust,
   DeadlineConfidence,
+  OpportunityEligibilityStatus,
 } from '../types/opportunity';
 import { toSafeUUID } from '../utils/auth';
+import { isVerifiedOpportunity } from '../utils/eligibility';
 import { categorizeOpportunity } from './opportunityCategorization';
 
 const FEED_FRESH_MS = 30_000;
 const MAX_FEED_REQUESTS = 12;
+const FEED_TIMEOUT_MS = 18000;
+const FEED_TOTAL_BUDGET_MS = 20000;
+const SEARCH_TIMEOUT_MS = 6000;
+const profileRevisions = new Map<string, number>();
+const profileListeners = new Set<(userId: string) => void>();
+
+export function subscribeProfileRecommendations(listener: (userId: string) => void) {
+  profileListeners.add(listener);
+  return () => { profileListeners.delete(listener); };
+}
+
+export function invalidateProfileRecommendations(userId: string) {
+  profileRevisions.set(userId, (profileRevisions.get(userId) ?? 0) + 1);
+  void persistOpportunitiesSnapshot([], userId);
+  feedRequests = new WeakMap();
+  profileListeners.forEach(listener => listener(userId));
+}
+
+const memorySnapshots = new Map<string, Opportunity[]>();
+
+export function getMemoryOpportunitiesSnapshot(userId?: string): Opportunity[] {
+  const rows = memorySnapshots.get(getCacheKey(userId)) ?? [];
+  return sanitizeCachedRows(rows, userId);
+}
+
+function rememberSnapshot(rows: Opportunity[], userId?: string): void {
+  const key = getCacheKey(userId);
+  memorySnapshots.delete(key);
+  memorySnapshots.set(key, rows.slice(0, 40));
+  if (memorySnapshots.size > 1) memorySnapshots.delete(memorySnapshots.keys().next().value!);
+}
 interface FeedRequest {
   promise: Promise<Opportunity[]>;
   expiresAt: number;
@@ -19,7 +53,7 @@ interface FeedRequest {
 // Keep accounts, profile inputs and exclusions separate. Concurrent screens
 // share one request; quick navigation reuses its result for just 30 seconds.
 let feedRequests = new WeakMap<SupabaseClient, Map<string, FeedRequest>>();
-const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'https://edutu-platform.onrender.com';
+const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'https://backend.edutu.org';
 const OPPORTUNITIES_CACHE_KEY = 'edutu_opportunities_cache';
 const OPPORTUNITY_DETAIL_CACHE_PREFIX = 'edutu_opportunity_detail:';
 
@@ -40,10 +74,21 @@ export interface SearchOpportunitiesOptions {
   signal?: AbortSignal;
   limit?: number;
   offset?: number;
+  mode?: 'lexical' | 'hybrid';
 }
 
 function getCacheKey(userId?: string): string {
   return `${OPPORTUNITIES_CACHE_KEY}:${userId || 'guest'}`;
+}
+
+function sanitizeCachedRows(rows: Opportunity[], userId?: string): Opportunity[] {
+  if (!userId) return rows;
+  return rows.map((row) => {
+    const { eligibilityPolicy: _policy, eligibilityStatus: _status, ...browseRow } = row;
+    const sanitized = { ...browseRow, eligibilityStatus: 'unknown' as const } as Opportunity;
+    if ('eligibilityPolicy' in row) sanitized.eligibilityPolicy = undefined;
+    return sanitized;
+  });
 }
 
 function getUserLookupIds(userId: string): string[] {
@@ -59,22 +104,49 @@ function preferCurrentUserRow<T extends { user_id?: string | null }>(rows: T[] |
 }
 
 export async function getCachedOpportunitiesSnapshot(userId?: string): Promise<Opportunity[]> {
+  const memory = memorySnapshots.get(getCacheKey(userId));
+  if (memory) return sanitizeCachedRows(memory, userId);
   try {
+    const managed = await readBoundedCache<Opportunity[]>(`${getCacheKey(userId)}:v2`);
+    const refreshed = memorySnapshots.get(getCacheKey(userId));
+    if (refreshed) return sanitizeCachedRows(refreshed, userId);
+    if (Array.isArray(managed)) {
+      rememberSnapshot(sanitizeCachedRows(managed, userId), userId);
+      return getMemoryOpportunitiesSnapshot(userId);
+    }
+    // One-time migration of pre-budget snapshots. Never parse huge legacy blobs.
     const raw = await AsyncStorage.getItem(getCacheKey(userId));
     if (!raw) {
       return [];
     }
+    if (raw.length > 256 * 1024) {
+      await AsyncStorage.removeItem(getCacheKey(userId));
+      return [];
+    }
 
     const parsed = JSON.parse(raw) as Opportunity[];
-    return Array.isArray(parsed) ? parsed : [];
+    // A network response may have arrived while the disk read was pending.
+    if (memorySnapshots.has(getCacheKey(userId))) return getMemoryOpportunitiesSnapshot(userId);
+    if (Array.isArray(parsed)) {
+      const bounded = sanitizeCachedRows(parsed.slice(0, 40), userId);
+      rememberSnapshot(bounded, userId);
+      void writeBoundedCache(`${getCacheKey(userId)}:v2`, bounded)
+        .then(async written => {
+          if (written) await AsyncStorage.removeItem(getCacheKey(userId));
+        })
+        .catch(() => undefined);
+      return bounded;
+    }
+    return [];
   } catch {
     return [];
   }
 }
 
 async function persistOpportunitiesSnapshot(opportunities: Opportunity[], userId?: string): Promise<void> {
+  rememberSnapshot(opportunities, userId);
   try {
-    await AsyncStorage.setItem(getCacheKey(userId), JSON.stringify(opportunities));
+    await writeBoundedCache(`${getCacheKey(userId)}:v2`, opportunities.slice(0, 40));
   } catch {
     // Ignore cache persistence failures.
   }
@@ -94,10 +166,8 @@ function getDetailCacheKey(id: string): string {
 export async function getCachedOpportunity(id: string): Promise<Opportunity | null> {
   if (!id) return null;
   try {
-    const raw = await AsyncStorage.getItem(getDetailCacheKey(id));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Opportunity;
-    return parsed && (parsed as any).id ? parsed : null;
+    const parsed = await readBoundedCache<Opportunity>(getDetailCacheKey(id));
+    return parsed && parsed.id ? parsed : null;
   } catch {
     return null;
   }
@@ -123,8 +193,9 @@ export async function searchOpportunities(
     limit: String(Math.min(Math.max(options.limit ?? 60, 1), 60)),
     offset: String(Math.min(Math.max(options.offset ?? 0, 0), 480)),
   });
+  if (options.mode) params.set('mode', options.mode);
 
-  const response = await fetch(`${API_BASE_URL}/opportunities/search?${params.toString()}`, {
+  const response = await fetchWithTimeout(`${API_BASE_URL}/opportunities/search?${params.toString()}`, SEARCH_TIMEOUT_MS, {
     method: 'GET',
     headers: { Accept: 'application/json' },
     signal: options.signal,
@@ -142,7 +213,7 @@ export async function searchOpportunities(
 async function persistOpportunityDetail(opportunity: Opportunity): Promise<void> {
   if (!opportunity?.id) return;
   try {
-    await AsyncStorage.setItem(getDetailCacheKey(opportunity.id), JSON.stringify(opportunity));
+    await writeBoundedCache(getDetailCacheKey(opportunity.id), opportunity, 7 * 86400000);
   } catch {
     // Best-effort cache; ignore write failures.
   }
@@ -292,11 +363,49 @@ function normaliseOpportunity(row: any): Opportunity {
     stipend: row.stipend || null,
     currency: row.currency || null,
     applicationFee: toApplicationFee(meta.application_fee ?? meta.applicationFee),
-    eligibility: row.eligibility || {},
+    eligibility: row.eligibility || meta.eligibility || {},
+    eligibilityStatus: normaliseEligibilityStatus(row.eligibility_status ?? row.eligibilityStatus),
+    eligibilityPolicy: typeof (row.eligibility_policy ?? row.eligibilityPolicy) === 'string'
+      ? (row.eligibility_policy ?? row.eligibilityPolicy)
+      : undefined,
     roadmap: row.roadmap || meta.roadmap || [],
     tags: row.tags || [],
     trust: deriveTrust(row, meta),
   };
+}
+
+function normaliseEligibilityStatus(value: unknown): OpportunityEligibilityStatus | undefined {
+  return value === 'matched' || value === 'unknown' || value === 'ineligible'
+    ? value
+    : undefined;
+}
+
+export { isVerifiedOpportunity } from '../utils/eligibility';
+
+/**
+ * The client cannot establish eligibility. Citizenship versus residence,
+ * gender, uncovered rules, and source-specific requirements belong to the
+ * backend verifier. A direct/offline catalog row is therefore unknown until
+ * the profile-checked recommendation response supplies a verdict.
+ */
+function localEligibilityStatus(): OpportunityEligibilityStatus {
+  return 'unknown';
+}
+
+function recommendationRows(payload: any, userScoped: boolean): Opportunity[] {
+  const policy = payload?.eligibility_policy ?? payload?.eligibilityPolicy;
+  // A signed-in response is personalized by definition. If the server omits
+  // the version marker, fail closed for personalized surfaces and let the
+  // explicit catalog remain available separately.
+  const strict = userScoped;
+  const rows = Array.isArray(payload?.opportunities) ? payload.opportunities : [];
+  return rows.map((row: any) => normaliseOpportunity({
+    ...row,
+    ...(strict ? {
+      eligibility_policy: policy,
+      eligibility_status: normaliseEligibilityStatus(row?.eligibility_status ?? row?.eligibilityStatus) ?? 'unknown',
+    } : {}),
+  }));
 }
 
 function normaliseDeadlineConfidence(value: any): DeadlineConfidence | null {
@@ -380,11 +489,14 @@ function normaliseProfileInput(profile: Record<string, any> | null | undefined) 
     ambitions,
     skills,
     country: profile.country || profile.countryCode || '',
+    age: profile.age,
+    dateOfBirth: profile.dateOfBirth || profile.date_of_birth,
+    degree: profile.degree || profile.degreeLevel || profile.educationLevel,
     field_of_study:
       profile.field_of_study ||
-      profile.pursuit ||
-      profile.schoolName ||
-      profile.gradeLevel ||
+      profile.fieldOfStudy ||
+      profile.courseOfStudy ||
+      profile.major ||
       '',
   };
 }
@@ -611,9 +723,11 @@ export function evaluateMatch(profile: any, opportunity: any): MatchResult {
 const AUTH_TOKEN_RETRY_DELAYS_MS = [250, 750];
 
 async function resolveAuthToken(
-  getAuthToken: () => Promise<string | null | undefined>
+  getAuthToken: () => Promise<string | null | undefined>,
+  signal?: AbortSignal,
 ): Promise<string | null> {
   for (let attempt = 0; attempt <= AUTH_TOKEN_RETRY_DELAYS_MS.length; attempt += 1) {
+    if (signal?.aborted) return null;
     const token = await getAuthToken();
     if (token) return token;
     const delay = AUTH_TOKEN_RETRY_DELAYS_MS[attempt];
@@ -624,6 +738,7 @@ async function resolveAuthToken(
 }
 
 export async function fetchOpportunities(options: FetchOptions): Promise<Opportunity[]> {
+  const revision = profileRevisions.get(options.userId ?? '');
   let request: Promise<Opportunity[]>;
   // A caller-owned AbortSignal must never cancel another screen's request.
   if (options.signal) {
@@ -666,13 +781,53 @@ export async function fetchOpportunities(options: FetchOptions): Promise<Opportu
     }
   }
   const opportunities = await request;
+  if (revision !== profileRevisions.get(options.userId ?? '')) return [];
   // Each consumer still gets its own widget callback, including cache hits.
-  void syncExternalSnapshot(options.onSyncSnapshot, opportunities);
+  // Widgets and background surfaces are personalized surfaces too. Do not
+  // write an unknown or ineligible row into their snapshot.
+  void syncExternalSnapshot(
+    options.onSyncSnapshot,
+    opportunities.filter(isVerifiedOpportunity),
+  );
   return opportunities;
 }
 
 async function loadOpportunities(options: FetchOptions): Promise<Opportunity[]> {
-  const { supabase, userId, getAuthToken, profileOverride, signal, excludeOpportunityIds } = options;
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  if (options.signal?.aborted) throw new Error('Opportunity request cancelled');
+  options.signal?.addEventListener('abort', cancel, { once: true });
+  const timer = setTimeout(cancel, FEED_TOTAL_BUDGET_MS);
+  let onAbort: () => void = () => {};
+  const stopped = new Promise<Opportunity[]>((resolve, reject) => {
+    onAbort = () => {
+      const cached = getMemoryOpportunitiesSnapshot(options.userId);
+      if (!options.signal?.aborted && cached.length > 0) {
+        const excluded = new Set(options.excludeOpportunityIds ?? []);
+        resolve(cached.filter(row => !excluded.has(row.id)));
+      } else {
+        reject(new Error(options.signal?.aborted
+          ? 'Opportunity request cancelled'
+          : 'Opportunities are taking too long to load. Please try again.'));
+      }
+    };
+    controller.signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([loadOpportunitySources(options, controller.signal), stopped]);
+  } finally {
+    clearTimeout(timer);
+    options.signal?.removeEventListener('abort', cancel);
+    controller.signal.removeEventListener('abort', onAbort);
+  }
+}
+
+async function loadOpportunitySources(options: FetchOptions, signal: AbortSignal): Promise<Opportunity[]> {
+  const { supabase, userId, getAuthToken, profileOverride, excludeOpportunityIds } = options;
+  const revision = profileRevisions.get(userId ?? '');
+  const checkActive = () => {
+    if (signal.aborted || revision !== profileRevisions.get(userId ?? '')) throw new Error('Opportunity request ended');
+  };
   const hasExclusions = Array.isArray(excludeOpportunityIds) && excludeOpportunityIds.length > 0;
 
   // Prefer the authenticated backend. It can use server-side profile data,
@@ -680,22 +835,22 @@ async function loadOpportunities(options: FetchOptions): Promise<Opportunity[]> 
   const isLocalhost = API_BASE_URL.includes('localhost') || API_BASE_URL.includes('127.0.0.1');
   const shouldSkipApi = isLocalhost && typeof window !== 'undefined' && !window.location; // Simple mobile detection fallback
 
-  /** True once we know this signed-in user has no usable token right now. */
-  let authTokenUnavailable = false;
-
   if (API_BASE_URL && !shouldSkipApi && userId && getAuthToken) {
     try {
-      const token = await resolveAuthToken(getAuthToken);
-      authTokenUnavailable = !token;
+      const token = await resolveAuthToken(getAuthToken, signal);
+      checkActive();
       if (token) {
-        const response = await fetch(`${API_BASE_URL}/opportunities/recommendations`, {
+        const response = await fetchWithTimeout(`${API_BASE_URL}/opportunities/recommendations`, FEED_TIMEOUT_MS, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify({
-            limit: 1000,
+            // A phone never renders a thousand cards at once. Keeping this
+            // bounded cuts response size, JSON parsing and cache writes on
+            // low/mid-range Android devices without affecting discovery.
+            limit: 40,
             minMatchScore: 0,
             ...(hasExclusions ? { excludeOpportunityIds } : {}),
           }),
@@ -704,33 +859,37 @@ async function loadOpportunities(options: FetchOptions): Promise<Opportunity[]> 
 
         if (response.ok) {
           const payload = await response.json();
-          const apiOpportunities = (payload.opportunities || []).map((row: any) => normaliseOpportunity(row));
-          // An empty result from a healthy server is treated as a miss, not
-          // an answer — fall through to the catalog instead of caching a
-          // blank feed over whatever the user had.
-          if (apiOpportunities.length > 0) {
-            await persistOpportunitiesSnapshot(apiOpportunities, userId);
-            return apiOpportunities;
-          }
+          checkActive();
+          const apiOpportunities = recommendationRows(payload, true);
+          // A successful personalized response is authoritative, including
+          // an empty result. Clear the old snapshot so a stale match cannot
+          // reappear after the profile, dismissals, or eligibility changed.
+          void persistOpportunitiesSnapshot(apiOpportunities, userId);
+          return apiOpportunities;
         }
       }
     } catch (networkError) {
-      if (__DEV__) {
+      if (__DEV__ && !signal.aborted) {
         console.warn('Authenticated recommendations failed, falling back to local matching:', networkError);
       }
     }
   }
 
+  // Preserve a signed-in user's cached ranking when authentication or the API
+  // is unavailable, before starting slower fallback profile/catalog requests.
   // A signed-in user must never be scored anonymously. The public endpoint
   // ranks without their signals, dismissals or server-side profile, so its
   // scores sit on a different scale — swapping between the two mid-session is
   // what made Best Shots appear on one launch and vanish on the next. Their
   // last real feed is the stable answer; only a user with no cache at all
   // falls through (an anonymous feed still beats an empty screen).
-  if (authTokenUnavailable) {
+  checkActive();
+  if (userId) {
     const cached = await getCachedOpportunitiesSnapshot(userId);
+    checkActive();
     if (cached.length > 0) {
-      return cached;
+      const excluded = new Set(excludeOpportunityIds ?? []);
+      return cached.filter((row) => !excluded.has(row.id));
     }
   }
 
@@ -740,9 +899,11 @@ async function loadOpportunities(options: FetchOptions): Promise<Opportunity[]> 
   if (userId) {
     try {
       const lookupIds = getUserLookupIds(userId);
+      const profileQuery = supabase.from('profiles').select('*').in('user_id', lookupIds);
+      const preferencesQuery = supabase.from('user_opportunity_preferences').select('*').in('user_id', lookupIds);
       const [profileResult, prefsResult] = await Promise.all([
-        supabase.from('profiles').select('*').in('user_id', lookupIds),
-        supabase.from('user_opportunity_preferences').select('*').in('user_id', lookupIds)
+        profileQuery.abortSignal?.(signal) ?? profileQuery,
+        preferencesQuery.abortSignal?.(signal) ?? preferencesQuery,
       ]);
 
       const profData = preferCurrentUserRow(profileResult.data, userId) || {};
@@ -770,16 +931,20 @@ async function loadOpportunities(options: FetchOptions): Promise<Opportunity[]> 
     }
   }
 
-  if (API_BASE_URL && !shouldSkipApi) {
+  checkActive();
+  // This endpoint has no Clerk context and therefore cannot apply server-side
+  // profile, dismissal, preference, or eligibility checks for a signed-in
+  // member. It is guest discovery only.
+  if (API_BASE_URL && !shouldSkipApi && !userId) {
     try {
-      const response = await fetch(`${API_BASE_URL}/opportunities/recommendations/query`, {
+      const response = await fetchWithTimeout(`${API_BASE_URL}/opportunities/recommendations/query`, FEED_TIMEOUT_MS, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
           profile,
-          limit: 1000,
+          limit: 40,
           // Never floor by score here: the prod heuristic engine's base score
           // is 20, so any positive threshold can blank the whole guest feed.
           minMatchScore: 0,
@@ -790,9 +955,10 @@ async function loadOpportunities(options: FetchOptions): Promise<Opportunity[]> 
 
       if (response.ok) {
         const payload = await response.json();
-        let apiOpportunities = (payload.opportunities || []).map((row: any) => normaliseOpportunity(row));
+        checkActive();
+        const apiOpportunities = recommendationRows(payload, false);
         if (apiOpportunities.length > 0) {
-          await persistOpportunitiesSnapshot(apiOpportunities, userId);
+          void persistOpportunitiesSnapshot(apiOpportunities, userId);
           return apiOpportunities;
         }
       }
@@ -808,11 +974,25 @@ async function loadOpportunities(options: FetchOptions): Promise<Opportunity[]> 
     }
   }
 
-  const { data: opps, error: oppError } = await supabase
+  checkActive();
+  if (!userId) {
+    const cached = await getCachedOpportunitiesSnapshot();
+    checkActive();
+    if (cached.length > 0) {
+      const excluded = new Set(excludeOpportunityIds ?? []);
+      return cached.filter(row => !excluded.has(row.id));
+    }
+  }
+
+  const catalogueQuery = supabase
     .from('opportunities')
     .select('*')
     .eq('status', 'active')
-    .order('created_at', { ascending: false });
+    .order('created_at', { ascending: false })
+    .limit(40);
+
+  const { data: opps, error: oppError } = await (catalogueQuery.abortSignal?.(signal) ?? catalogueQuery);
+  checkActive();
 
   if (oppError) throw oppError;
 
@@ -828,6 +1008,9 @@ async function loadOpportunities(options: FetchOptions): Promise<Opportunity[]> 
     .map(row => {
     const opt = normaliseOpportunity(row);
     const result = evaluateMatch(profile, row);
+    if (userId) {
+      opt.eligibilityStatus = localEligibilityStatus();
+    }
     opt.match = result.score;
     // No behavioral term exists on this path, so fit == match by construction.
     opt.matchFit = result.score;
@@ -848,12 +1031,13 @@ async function loadOpportunities(options: FetchOptions): Promise<Opportunity[]> 
     normalised.sort((a, b) => (b.match || 0) - (a.match || 0));
   }
 
-  await persistOpportunitiesSnapshot(normalised, userId);
+  void persistOpportunitiesSnapshot(normalised, userId);
 
   return normalised;
 }
 
 const FEATURED_CACHE_KEY = 'edutu_featured_opportunities_cache';
+const MANAGED_FEATURED_CACHE_KEY = `${FEATURED_CACHE_KEY}:v2`;
 
 /**
  * Editorially featured opportunities.
@@ -869,38 +1053,46 @@ const FEATURED_CACHE_KEY = 'edutu_featured_opportunities_cache';
  */
 export async function fetchFeaturedOpportunities(limit = 10): Promise<Opportunity[]> {
   if (!API_BASE_URL) return [];
+  const pageSize = Math.min(40, Math.max(1, Math.trunc(limit) || 10));
 
   try {
     const response = await fetchWithTimeout(
-      `${API_BASE_URL}/opportunities/featured?limit=${limit}`,
+      `${API_BASE_URL}/opportunities/featured?limit=${pageSize}`,
       8000
     );
     if (response.ok) {
       const payload = await response.json();
       const rows = Array.isArray(payload) ? payload : (payload?.opportunities ?? []);
-      const featured = rows.map((row: any) => normaliseOpportunity(row));
+      const featured = Array.isArray(rows)
+        ? rows.slice(0, pageSize).map((row: any) => normaliseOpportunity(row))
+        : [];
       // Cached so a cold start paints the rail before the network answers —
       // the same reason the main feed keeps a snapshot.
-      try {
-        await AsyncStorage.setItem(FEATURED_CACHE_KEY, JSON.stringify(featured));
-      } catch {
-        // Best-effort cache.
-      }
+      void writeBoundedCache(MANAGED_FEATURED_CACHE_KEY, featured)
+        .then(async written => {
+          if (written) await AsyncStorage.removeItem(FEATURED_CACHE_KEY);
+        })
+        .catch(() => undefined);
       return featured;
     }
   } catch {
     // Fall through to the cached rail.
   }
 
-  return getCachedFeaturedOpportunities();
+  return (await getCachedFeaturedOpportunities()).slice(0, pageSize);
 }
 
 export async function getCachedFeaturedOpportunities(): Promise<Opportunity[]> {
   try {
+    const cached = await readBoundedCache<Opportunity[]>(MANAGED_FEATURED_CACHE_KEY);
+    if (Array.isArray(cached)) return cached;
     const raw = await AsyncStorage.getItem(FEATURED_CACHE_KEY);
-    if (!raw) return [];
+    if (!raw || raw.length > 256 * 1024) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    // Keep the legacy rail available until a successful refresh replaces it.
+    // Migrating here could overwrite a fresh response that arrived during the read.
+    return parsed.slice(0, 40);
   } catch {
     return [];
   }
@@ -908,11 +1100,15 @@ export async function getCachedFeaturedOpportunities(): Promise<Opportunity[]> {
 
 async function fetchWithTimeout(url: string, ms: number, init?: RequestInit): Promise<Response> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ms);
+  const abort = () => controller.abort();
+  if (init?.signal?.aborted) controller.abort();
+  else init?.signal?.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(abort, ms);
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } finally {
     clearTimeout(timer);
+    init?.signal?.removeEventListener('abort', abort);
   }
 }
 
@@ -1084,5 +1280,6 @@ export async function getOpportunityWithStatus(id: string, supabase?: SupabaseCl
 }
 
 export function clearOpportunitiesCache() {
+  memorySnapshots.clear();
   feedRequests = new WeakMap();
 }

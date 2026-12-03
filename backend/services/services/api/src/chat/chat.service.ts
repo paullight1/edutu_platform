@@ -1,6 +1,12 @@
+import { MonetizationService, type MeterCharge } from "../monetization/monetization.service";
+import { claimChatRequest, finishChatRequest } from "./chat-turn-store";
+import { withFreeChatQuota } from "./free-chat-quota";
+import { currentFreeBudget } from "../ai/free-chat-budget";
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
+  HttpException,
   InternalServerErrorException,
   NotFoundException,
   ServiceUnavailableException,
@@ -261,6 +267,53 @@ function replyLanguageLine(locale: SupportedLocale) {
   return `Reply in ${LOCALE_LANGUAGE_NAME[locale]} — that is the language the user's app is set to — unless the user clearly writes in another language, in which case match theirs.`;
 }
 
+// Explicit durable statements only. Questions and ordinary follow-ups carry no memory cost.
+export function shouldExtractCoachMemory(message: string) {
+  return /^(?:remember (?:that )?i\b|i (?:prefer|study|live in|work as|am (?:studying|interested in|a student)|want to (?:study|work))\b|my (?:major|degree|goal|school|interests?|preferred destination) (?:is|are)\b|je préfère\b|j’étudie|prefiero\b|estudio\b|eu prefiro\b|我喜欢|我的专业是|أفضّل|أفضل أن)/iu.test(message.trim()) && !/[?？؟]/u.test(message);
+}
+
+// Keep the free tool schema small and exclude expensive document and image generation.
+const freeChatTools = new Set([
+  "recommend_opportunities", "spin_opportunity", "search_opportunities", "get_user_profile", "get_upcoming_deadlines",
+  "list_applications", "get_application_status", "list_documents", "save_memory",
+]);
+
+export type ChatRequest = {
+      clientMessageId?: string;
+      threadId?: string | null;
+      message?: string;
+      channel?: "text" | "voice";
+      context?: ScreenContext;
+      intent?: WinCoachIntent;
+      /**
+       * Raw auth subject (Clerk id). Profiles are canonically keyed by it, but
+       * `userId` here is the derived DB uuid — so profile reads must resolve by
+       * both, preferring the raw-keyed row, or the agent sees an empty orphan.
+       */
+      authId?: string;
+      /**
+       * The user's UI language ("fr", "pt-BR", an Accept-Language list…).
+       * Optional and backward-compatible: absent or unrecognised → English,
+       * exactly what this endpoint has always answered in.
+       */
+      locale?: string | null;
+    };
+type ChatOptions = {
+      /** Progress sink for the SSE endpoint (tool.start / tool.result). */
+      emit?: (event: string, data: Record<string, unknown>) => void;
+      /**
+       * Token sink for the SSE endpoint. When absent (the plain POST
+       * /chat/messages path) the turn behaves exactly as before — every round
+       * is buffered and only the complete answer is returned.
+       */
+      onToken?: (delta: string) => void;
+      /** Aborts provider generation when the requesting client disconnects. */
+      signal?: AbortSignal;
+      allowedTools?: ReadonlySet<string>;
+      freeChat?: boolean;
+  messageIds?: { user_message_id: string; assistant_message_id: string };
+};
+
 @Injectable()
 export class ChatService {
   private readonly supabase: SupabaseClient | null;
@@ -283,6 +336,7 @@ export class ChatService {
     // the crisis path degrades to the baked-in default when it is absent.
     private readonly settingsService?: SettingsService,
     private readonly opportunitiesService?: OpportunitiesService,
+    private readonly monetization?: MonetizationService,
   ) {
     const url = process.env.SUPABASE_URL;
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -385,40 +439,56 @@ export class ChatService {
     return { success: true };
   }
 
+  async httpTurn(userId: string, body: ChatRequest, options: ChatOptions, start: (remaining: number | null) => void) {
+    if (typeof body.message !== "string" || !body.message.trim()) throw new BadRequestException("Message is required");
+    const claim = body.clientMessageId !== undefined ? await claimChatRequest(userId, body) : undefined;
+    if (claim?.previous) {
+      // Read from the same message store as the atomic two-row insert. This
+      // also recovers a committed reply if the worker died before finalizing.
+      const { data, error } = await this.requireSupabase().from("chat_messages")
+        .select("id, thread_id, role, content, metadata, created_at")
+        .eq("user_id", userId).in("id", claim.previous.ids);
+      if (error) throw new ServiceUnavailableException("Could not recover the reply. Try again.");
+      const userMessage = data?.find(row => row.role === "user");
+      const assistantMessage = data?.find(row => row.role === "assistant");
+      if (assistantMessage && userMessage && assistantMessage.thread_id === userMessage.thread_id) {
+        start(null);
+        return { threadId: userMessage.thread_id, userMessage, assistantMessage, usage: assistantMessage.metadata?.providerUsage ?? {} };
+      }
+      if (claim.previous.finished) throw new ConflictException({code: "turn_finished", message: "This reply is unavailable. Start a new message to ask again."});
+      throw new ConflictException({code: "turn_processing", message: "Your reply is still processing. Check again shortly."});
+    }
+    let charge: MeterCharge | undefined;
+    let started = false;
+    try {
+      if (!this.monetization) throw new ServiceUnavailableException("Chat billing is unavailable.");
+      charge = await this.monetization.meter(userId, "chatMessage");
+      const run = () => {
+        started = true;
+        start(charge!.remaining);
+        return this.generateTurn(userId, body, { ...options, messageIds: claim?.ids });
+      };
+      return charge.freeChat && !this.moderateUserMessage(body.message.trim())
+        ? await withFreeChatQuota(userId, run) : await run();
+    } catch (error) {
+      if (charge && (!started || !options.signal?.aborted)) await this.monetization!.refund(charge);
+      throw error;
+    } finally {
+      if (claim?.ids) await finishChatRequest(userId, body.clientMessageId!, !started)
+        .catch(() => console.warn("Coach turn finalization deferred"));
+    }
+  }
+
   async sendMessage(
     userId: string,
-    body: {
-      threadId?: string | null;
-      message?: string;
-      channel?: "text" | "voice";
-      context?: ScreenContext;
-      intent?: WinCoachIntent;
-      /**
-       * Raw auth subject (Clerk id). Profiles are canonically keyed by it, but
-       * `userId` here is the derived DB uuid — so profile reads must resolve by
-       * both, preferring the raw-keyed row, or the agent sees an empty orphan.
-       */
-      authId?: string;
-      /**
-       * The user's UI language ("fr", "pt-BR", an Accept-Language list…).
-       * Optional and backward-compatible: absent or unrecognised → English,
-       * exactly what this endpoint has always answered in.
-       */
-      locale?: string | null;
-    },
-    options?: {
-      /** Progress sink for the SSE endpoint (tool.start / tool.result). */
-      emit?: (event: string, data: Record<string, unknown>) => void;
-      /**
-       * Token sink for the SSE endpoint. When absent (the plain POST
-       * /chat/messages path) the turn behaves exactly as before — every round
-       * is buffered and only the complete answer is returned.
-       */
-      onToken?: (delta: string) => void;
-      /** Aborts provider generation when the requesting client disconnects. */
-      signal?: AbortSignal;
-    },
+    body: ChatRequest,
+    options?: ChatOptions,
   ) {
+    const run = () => this.generateTurn(userId, body, options);
+    return options?.freeChat && !this.moderateUserMessage(body.message?.trim() ?? "") ? withFreeChatQuota(userId, run) : run();
+  }
+
+  private async generateTurn(userId: string, body: ChatRequest, options?: ChatOptions) {
     throwIfAborted(options?.signal);
     const message = body.message?.trim();
     if (!message) {
@@ -432,7 +502,7 @@ export class ChatService {
     // rounds, the closing call, nested tool LLM calls, the memory extractor).
     // Without it the ai_usage_logs rows of a single answer cannot be joined,
     // so "why did the AI say that" is unanswerable in production.
-    const turnId = randomUUID();
+    const turnId = options?.messageIds?.assistant_message_id ?? randomUUID();
 
     const supabase = this.requireSupabase();
     await this.ensureProfile(supabase, userId);
@@ -515,11 +585,8 @@ export class ChatService {
         .eq("user_id", userId)
         .limit(5),
       needsOpportunityContext
-        ? this.loadOpportunityContext(supabase, userId, message)
-        : Promise.resolve({
-            rows: [] as OpportunityRow[],
-            personalized: false,
-          }),
+        ? this.loadOpportunityContext(userId, message)
+        : Promise.resolve([] as OpportunityRow[]),
       // The user's in-flight applications: coaching that knows what they
       // are already chasing feels like a companion, not a search box.
       supabase
@@ -530,19 +597,7 @@ export class ChatService {
         .limit(5),
     ]);
 
-    // Personalized rows arrive pre-ranked by the real engine (embeddings +
-    // signals + rules — the same scores the feed shows); the keyword ranker
-    // only runs on the newest-rows fallback.
-    const rankedOpportunities = !needsOpportunityContext
-      ? []
-      : opportunityContext.personalized
-        ? opportunityContext.rows
-        : this.rankOpportunities(
-            opportunityContext.rows.slice(0, 10),
-            (profile as Record<string, unknown> | null) ?? null,
-            message,
-          );
-    let topMatches = rankedOpportunities.slice(0, 5);
+    let topMatches = opportunityContext.slice(0, 5);
 
     // Agent turn: multi-round tool loop. Any failure degrades to the legacy
     // single-shot pipeline below — users never see a dead turn. There is no
@@ -600,10 +655,11 @@ export class ChatService {
           emit,
           onToken,
           signal: options?.signal,
+          allowedTools: options?.allowedTools,
         });
       } catch (error) {
         if (isAbort(error, options?.signal)) throw error;
-        if (streamedAnything) throw error;
+        if (streamedAnything || error instanceof HttpException) throw error;
         console.error("Agent turn failed; using legacy chat pipeline:", error);
       }
     }
@@ -616,19 +672,10 @@ export class ChatService {
       !moderationVerdict &&
       (wantsOpportunities || wantsRoadmap || mentionsOpportunityFacts)
     ) {
-      const lazyContext = await this.loadOpportunityContext(
-        supabase,
-        userId,
-        message,
+      topMatches = (await this.loadOpportunityContext(userId, message)).slice(
+        0,
+        5,
       );
-      const lazyRanked = lazyContext.personalized
-        ? lazyContext.rows
-        : this.rankOpportunities(
-            lazyContext.rows.slice(0, 10),
-            (profile as Record<string, unknown> | null) ?? null,
-            message,
-          );
-      topMatches = lazyRanked.slice(0, 5);
     }
 
     let aiResult: Awaited<ReturnType<AiService["generateText"]>> | null = null;
@@ -672,6 +719,7 @@ export class ChatService {
         });
         finalAnswer = this.parseCoachResponse(aiResult.text || "").message;
       } catch (error) {
+        if (error instanceof HttpException) throw error;
         console.error("Chat coach generation failed:", error);
       }
     }
@@ -718,6 +766,17 @@ export class ChatService {
       );
     }
 
+    const usage = agentTurn
+        ? {
+            total_tokens: agentTurn.usage.totalTokens,
+            prompt_tokens: agentTurn.usage.promptTokens,
+            completion_tokens: agentTurn.usage.completionTokens,
+          }
+        : {
+            total_tokens: aiResult?.usage?.totalTokens,
+            prompt_tokens: aiResult?.usage?.promptTokens,
+            completion_tokens: aiResult?.usage?.completionTokens,
+          };
     const { data: savedMessages, error: saveError } = await supabase
       .from("chat_messages")
       .insert([
@@ -725,6 +784,7 @@ export class ChatService {
           thread_id: threadId,
           user_id: userId,
           role: "user",
+          ...(options?.messageIds ? { id: options.messageIds.user_message_id } : {}),
           content: message,
           metadata: {},
         },
@@ -732,8 +792,10 @@ export class ChatService {
           thread_id: threadId,
           user_id: userId,
           role: "assistant",
+          ...(options?.messageIds ? { id: options.messageIds.assistant_message_id } : {}),
           content: finalAnswer,
           metadata: {
+            ...(options?.messageIds ? { providerUsage: usage } : {}),
             intent: this.isOpportunityIntent(message)
               ? "opportunity_search"
               : "general",
@@ -791,25 +853,16 @@ export class ChatService {
       .eq("id", threadId);
 
     // Learn from the exchange in the background — never blocks the reply.
-    if (agentTurn && message.length >= 12) {
-      void this.extractMemories(userId, message, turnId).catch(() => undefined);
+    if (agentTurn && !options?.allowedTools && shouldExtractCoachMemory(message)) {
+      const extraction = this.extractMemories(userId, message, turnId).catch(() => undefined);
+      if (currentFreeBudget()) await extraction;
     }
 
     return {
       threadId,
       userMessage: savedMessages.find((item) => item.role === "user"),
       assistantMessage: savedMessages.find((item) => item.role === "assistant"),
-      usage: agentTurn
-        ? {
-            total_tokens: agentTurn.usage.totalTokens,
-            prompt_tokens: agentTurn.usage.promptTokens,
-            completion_tokens: agentTurn.usage.completionTokens,
-          }
-        : {
-            total_tokens: aiResult?.usage?.totalTokens,
-            prompt_tokens: aiResult?.usage?.promptTokens,
-            completion_tokens: aiResult?.usage?.completionTokens,
-          },
+      usage,
     };
   }
 
@@ -1220,6 +1273,7 @@ ${input.message}`;
     onToken?: (delta: string) => void;
     /** Aborts provider generation when the requesting client disconnects. */
     signal?: AbortSignal;
+    allowedTools?: ReadonlySet<string>;
   }): Promise<AgentTurnOutcome> {
     throwIfAborted(input.signal);
     const memories = await this.coachTools
@@ -1279,8 +1333,14 @@ ${input.message}`;
       locale: input.locale,
     });
     const messages: AiChatMessage[] = [
-      { role: "system", content: systemPrompt },
-      ...input.history.map(
+      {
+        role: "system",
+        content: input.allowedTools
+          ? systemPrompt +
+            "\nThis is WhatsApp. Keep answers short and plain. Only claim an action happened when a tool confirms it. Account changes and paid documents use explicit chat commands. Suggest HELP if the user asks how."
+          : systemPrompt,
+      },
+      ...(currentFreeBudget() ? input.history.slice(-4).map(row => ({ ...row, content: row.content.slice(0, 400) })) : input.history).map(
         (item): AiChatMessage => ({
           role: item.role === "assistant" ? "assistant" : "user",
           content: item.content,
@@ -1320,14 +1380,21 @@ ${input.message}`;
       ...(roadmapIntent ? { roadmapIntent: true as const } : {}),
     });
 
-    const MAX_TOOL_ROUNDS = 6;
+    const freeTurn = Boolean(currentFreeBudget());
+    const canUseTool = (name: string) =>
+      (!input.allowedTools || input.allowedTools.has(name)) && (!freeTurn || freeChatTools.has(name));
+    const MAX_TOOL_ROUNDS = freeTurn ? 1 : 6;
     for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
       throwIfAborted(input.signal);
       const request = {
         feature: "chat.agent",
         userId: input.userId,
         messages,
-        tools: this.coachTools.getDefinitions(),
+        tools: this.coachTools
+          .getDefinitions()
+          .filter(
+            (tool) => canUseTool(tool.name),
+          ),
         metadata: {
           source: "chat-agent",
           round,
@@ -1340,7 +1407,7 @@ ${input.message}`;
       // reassembles `tool_calls` from their per-index deltas, so a round that
       // decides to call tools still comes back with complete, executable calls;
       // only prose ever reaches onToken.
-      const result = input.onToken
+      const result = input.onToken && !currentFreeBudget()
         ? await this.aiService.generateChatStream({
             ...request,
             onToken: input.onToken,
@@ -1406,18 +1473,24 @@ ${input.message}`;
       }
       const toolResults = await Promise.all(
         calls.map((call) =>
-          this.coachTools
-            .execute(call.name, call.arguments, ctx)
-            // execute() already encodes failures as {"error": ...}; this guard
-            // only covers a tool that rejects outright, so one bad tool can
-            // never reject the whole round.
-            .catch((error: unknown) =>
-              JSON.stringify({
-                error: `Tool ${call.name} failed: ${
-                  error instanceof Error ? error.message : String(error)
-                }`,
-              }),
-            ),
+          !canUseTool(call.name)
+            ? Promise.resolve(
+                JSON.stringify({
+                  error: "This action is unavailable in this chat.",
+                }),
+              )
+            : this.coachTools
+                .execute(call.name, call.arguments, ctx)
+                // execute() already encodes failures as {"error": ...}; this guard
+                // only covers a tool that rejects outright, so one bad tool can
+                // never reject the whole round.
+                .catch((error: unknown) =>
+                  JSON.stringify({
+                    error: `Tool ${call.name} failed: ${
+                      error instanceof Error ? error.message : String(error)
+                    }`,
+                  }),
+                ),
         ),
       );
       throwIfAborted(input.signal);
@@ -1436,7 +1509,7 @@ ${input.message}`;
         messages.push({
           role: "tool",
           toolCallId: call.id,
-          content: wrapToolResult(call.name, toolResult),
+          content: wrapToolResult(call.name, currentFreeBudget() ? toolResult.slice(0, 1800) : toolResult),
         });
       });
     }
@@ -1462,7 +1535,7 @@ ${input.message}`;
       },
     };
     throwIfAborted(input.signal);
-    const closing = input.onToken
+    const closing = input.onToken && !currentFreeBudget()
       ? await this.aiService.generateChatStream({
           ...closingRequest,
           onToken: input.onToken,
@@ -1696,13 +1769,20 @@ ${input.message}`;
           ),
       )
       .slice(0, 2);
+    const known = new Set(existing.map(memory => memory.content.trim().toLowerCase()));
+    let saved = 0;
     for (const memory of candidates) {
+      const key = memory.content.trim().toLowerCase();
+      if (known.has(key)) continue;
+      known.add(key);
       await this.coachTools.saveExtractedMemory(
         userId,
         memory.kind,
         memory.content,
       );
+      saved++;
     }
+    console.info("coach_memory_extraction", { turnId, calls: 1, saved });
   }
 
   private toChatRow(row: Record<string, any>): OpportunityRow {
@@ -1720,47 +1800,20 @@ ${input.message}`;
     };
   }
 
-  /**
-   * Loads opportunity context through the personalization engine so chat
-   * recommends the same matches the feed would. Falls back to the newest
-   * active rows (keyword-ranked by the caller) when the engine errors or
-   * the user has nothing rankable yet.
-   */
   private async loadOpportunityContext(
-    supabase: SupabaseClient,
     userId: string,
     message: string,
-  ): Promise<{ rows: OpportunityRow[]; personalized: boolean }> {
+  ): Promise<OpportunityRow[]> {
     try {
       const response = await this.rankingService.getRecommendationsForUser(
         userId,
         { limit: 8, message },
       );
-      const ranked = (response?.opportunities ?? []) as Array<
-        Record<string, any>
-      >;
-      if (ranked.length) {
-        return {
-          rows: ranked.map((row) => this.toChatRow(row)),
-          personalized: true,
-        };
-      }
+      return response.opportunities.map((row) => this.toChatRow(row));
     } catch (error) {
-      console.error(
-        "chat personalized recommendations failed, falling back to latest:",
-        error,
-      );
+      console.error("Chat personalized recommendations unavailable", error);
+      return [];
     }
-
-    const { data } = await supabase
-      .from("opportunities")
-      .select(
-        "id, title, summary, description, category, deadline, close_date, organization, location, external_url, application_url, apply_url, image_url, requirements, eligibility, skills, benefits",
-      )
-      .eq("status", "active")
-      .order("updated_at", { ascending: false })
-      .limit(10);
-    return { rows: (data ?? []) as OpportunityRow[], personalized: false };
   }
 
   private toDateString(value: unknown): string | null {
@@ -1769,60 +1822,6 @@ ${input.message}`;
     }
     if (typeof value === "string" && value) return value.slice(0, 10);
     return null;
-  }
-
-  private rankOpportunities(
-    opportunities: OpportunityRow[],
-    profile: Record<string, unknown> | null,
-    message: string,
-  ) {
-    const searchTerms = [
-      ...String(message || "")
-        .toLowerCase()
-        .split(/\W+/)
-        .filter(Boolean),
-      ...(Array.isArray(profile?.interests)
-        ? profile.interests.map((value) => String(value).toLowerCase())
-        : []),
-      ...(Array.isArray(profile?.skills)
-        ? profile.skills.map((value) => String(value).toLowerCase())
-        : []),
-      this.toSafeText(profile?.major, "").toLowerCase(),
-      this.toSafeText(profile?.school, "").toLowerCase(),
-      ...(Array.isArray(profile?.interested_countries)
-        ? profile.interested_countries.map((value) =>
-            String(value).toLowerCase(),
-          )
-        : []),
-    ].filter(Boolean);
-
-    return [...opportunities]
-      .map((opportunity) => {
-        const haystack = [
-          opportunity.title,
-          opportunity.description,
-          opportunity.category,
-          opportunity.organization,
-          opportunity.location,
-          ...(opportunity.skills || []),
-          ...(opportunity.requirements || []),
-          ...(opportunity.benefits || []),
-        ]
-          .join(" ")
-          .toLowerCase();
-
-        const score = searchTerms.reduce(
-          (total, term) => total + (haystack.includes(term) ? 1 : 0),
-          0,
-        );
-        return {
-          ...opportunity,
-          ai_match_score: score,
-          ai_match_reason: score > 0 ? "Matches your request or profile." : "",
-        };
-      })
-      .sort((a, b) => (b.ai_match_score || 0) - (a.ai_match_score || 0))
-      .slice(0, 5);
   }
 
   private buildFallbackAnswer(

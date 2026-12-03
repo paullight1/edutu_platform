@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth as useClerkAuth } from "@clerk/clerk-react";
@@ -144,6 +145,7 @@ function SegmentedGroup({
   onChange,
   label,
 }: SegmentedGroupProps) {
+  const { t } = useTranslation();
   return (
     <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-2">
       {options.map((option) => {
@@ -161,7 +163,7 @@ function SegmentedGroup({
                 : "border-subtle bg-surface-layer text-text-secondary hover:border-brand/40 hover:bg-brand/5"
             }`}
           >
-            {option.label}
+            {t("onboarding.option." + option.value, { defaultValue: option.label })}
           </button>
         );
       })}
@@ -194,6 +196,16 @@ export function OnboardingFlow({
   onComplete,
   onDismiss,
 }: OnboardingFlowProps) {
+  const { t, i18n } = useTranslation();
+  const regionNames = useMemo(() => new Intl.DisplayNames([i18n.language || "en"], { type: "region" }), [i18n.language]);
+  const displayCountry = (name: string) => {
+    const flag = countryFlag(name);
+    if (!flag || !/^\p{Regional_Indicator}{2}$/u.test(flag)) return name;
+    const code = Array.from(flag, char => String.fromCharCode(char.codePointAt(0)! - 0x1f1e6 + 65)).join("");
+    return regionNames.of(code) || name;
+  };
+  const displayOption = (value: string) => INTEREST_OPTIONS.includes(value) || GOAL_OPTIONS.includes(value)
+    ? t("onboarding.option." + value, { defaultValue: value }) : value;
   const { success, error } = useToast();
   const { preferences, savePreferences } = usePersonalization();
   const { user } = useAuth();
@@ -356,14 +368,13 @@ export function OnboardingFlow({
         <div className="flex flex-col justify-center px-6 pb-7 pt-6 sm:px-9 md:px-11 md:py-12">
           <div className="mb-5 inline-flex w-fit items-center gap-2 rounded-xl bg-brand-500/10 px-3 py-2 text-xs font-semibold text-brand-700 dark:text-brand-300">
             <Clock3 size={14} aria-hidden="true" />
-            About 2 minutes
+            {t("onboarding.minutes")}
           </div>
           <h1 className="max-w-md text-balance text-2xl font-bold leading-[1.08] tracking-[-0.035em] text-text-primary sm:text-[2rem]">
-            Welcome to Edutu{firstName ? `, ${firstName}` : ""}
+            {t("onboarding.welcome")}{firstName ? `, ${firstName}` : ""}
           </h1>
           <p className="mt-3 max-w-md text-pretty text-sm font-medium leading-6 text-text-muted">
-            A few details about your studies, interests, and goals will help us
-            personalize your experience.
+            {t("onboarding.intro")}
           </p>
           <div className="mt-6 flex flex-col gap-2.5">
             <button
@@ -372,7 +383,7 @@ export function OnboardingFlow({
               className="group inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-brand px-5 text-sm font-semibold text-white shadow-[0_10px_24px_rgba(20,110,245,0.24)] transition hover:-translate-y-0.5 hover:bg-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 active:translate-y-0 active:scale-[0.98]"
             >
               <Sparkles size={17} aria-hidden="true" />
-              Personalize my feed
+              {t("onboarding.personalize")}
               <ArrowRight
                 size={17}
                 className="transition-transform group-hover:translate-x-0.5"
@@ -385,12 +396,12 @@ export function OnboardingFlow({
                 onClick={handleSkip}
                 className="h-11 rounded-2xl text-sm font-semibold text-text-secondary transition hover:bg-surface-elevated hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand active:scale-[0.98]"
               >
-                Maybe later
+                {t("onboarding.later")}
               </button>
             )}
           </div>
           <p className="mt-4 text-center text-xs font-medium text-text-muted">
-            Change these details anytime from your profile.
+            {t("onboarding.editLater")}
           </p>
         </div>
       </div>
@@ -416,10 +427,10 @@ export function OnboardingFlow({
             />
             <div className="min-w-0">
               <p className="text-2xs font-medium uppercase tracking-[0.14em] text-brand">
-                Step {stepIndex + 1} of {STEPS.length}
+                {t("onboarding.step", { index: stepIndex + 1, total: STEPS.length })}
               </p>
               <p className="truncate text-sm font-display font-semibold">
-                Personalize your feed
+                {t("settings.feed")}
               </p>
             </div>
           </div>
@@ -430,7 +441,7 @@ export function OnboardingFlow({
               disabled={saving}
               className="shrink-0 rounded-full px-3 py-1.5 text-sm font-semibold text-text-muted transition hover:bg-surface-elevated hover:text-text-primary disabled:opacity-50"
             >
-              Skip for now
+              {t("onboarding.skip")}
             </button>
           )}
         </div>
@@ -456,7 +467,7 @@ export function OnboardingFlow({
                 disabled={index > stepIndex}
                 className="group flex h-11 w-11 min-h-0 min-w-0 items-center justify-center rounded-full bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
                 aria-current={current ? "step" : undefined}
-                aria-label={entry.label}
+                aria-label={t("onboarding." + entry.id)}
               >
                 <span
                   aria-hidden="true"
@@ -493,10 +504,10 @@ export function OnboardingFlow({
               </span>
               <div>
                 <h1 className="text-xl font-display font-semibold tracking-tight text-text-primary">
-                  {step.title}
+                  {t("onboarding." + step.id + "Title")}
                 </h1>
                 <p className="mt-1 text-sm leading-6 text-text-muted">
-                  {step.subtitle}
+                  {t("onboarding." + step.id + "Hint")}
                 </p>
               </div>
             </div>
@@ -506,21 +517,21 @@ export function OnboardingFlow({
               <div className="space-y-5">
                 <div>
                   <label className={labelClass} htmlFor="onb-name">
-                    Full name
+                    {t("onboarding.name")}
                   </label>
                   <input
                     id="onb-name"
                     type="text"
                     value={fullName}
                     onChange={(event) => setFullName(event.target.value)}
-                    placeholder="e.g. Ada Lovelace"
+                    placeholder={t("onboarding.example", { value: "Ada Lovelace" })}
                     className={fieldClass}
                   />
                 </div>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
                     <label className={labelClass} htmlFor="onb-age">
-                      Age <span className="text-text-muted">(optional)</span>
+                      {t("onboarding.age")} <span className="text-text-muted">({t("myPlan.optional")})</span>
                     </label>
                     <input
                       id="onb-age"
@@ -530,13 +541,13 @@ export function OnboardingFlow({
                       max={100}
                       value={age}
                       onChange={(event) => setAge(event.target.value)}
-                      placeholder="e.g. 22"
+                      placeholder={t("onboarding.example", { value: "22" })}
                       className={fieldClass}
                     />
                   </div>
                   <div>
                     <label className={labelClass} htmlFor="onb-location">
-                      Where are you based?
+                      {t("onboarding.location")}
                     </label>
                     <select
                       id="onb-location"
@@ -544,7 +555,7 @@ export function OnboardingFlow({
                       onChange={(event) => setLocation(event.target.value)}
                       className={fieldClass}
                     >
-                      <option value="">Select your country…</option>
+                      <option value="">{t("onboarding.country")}</option>
                       {/* Keep a previously saved free-text value selectable. */}
                       {location &&
                       !COUNTRIES.some((entry) => entry.name === location) ? (
@@ -552,7 +563,7 @@ export function OnboardingFlow({
                       ) : null}
                       {COUNTRIES.map((entry) => (
                         <option key={entry.name} value={entry.name}>
-                          {entry.flag} {entry.name}
+                          {entry.flag} {displayCountry(entry.name)}
                         </option>
                       ))}
                     </select>
@@ -565,9 +576,9 @@ export function OnboardingFlow({
             {stepIndex === 1 && (
               <div className="space-y-5">
                 <div>
-                  <span className={labelClass}>Education level</span>
+                  <span className={labelClass}>{t("onboarding.level")}</span>
                   <SegmentedGroup
-                    label="Education level"
+                    label={t("onboarding.level")}
                     options={EDUCATION_OPTIONS}
                     value={educationLevel}
                     onChange={setEducationLevel}
@@ -576,28 +587,28 @@ export function OnboardingFlow({
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
                     <label className={labelClass} htmlFor="onb-school">
-                      School / institution{" "}
-                      <span className="text-text-muted">(optional)</span>
+                      {t("onboarding.school")}{" "}
+                      <span className="text-text-muted">({t("myPlan.optional")})</span>
                     </label>
                     <input
                       id="onb-school"
                       type="text"
                       value={school}
                       onChange={(event) => setSchool(event.target.value)}
-                      placeholder="e.g. University of Lagos"
+                      placeholder={t("onboarding.example", { value: "University of Lagos" })}
                       className={fieldClass}
                     />
                   </div>
                   <div>
                     <label className={labelClass} htmlFor="onb-course">
-                      Field of study
+                      {t("onboarding.field")}
                     </label>
                     <input
                       id="onb-course"
                       type="text"
                       value={courseOfStudy}
                       onChange={(event) => setCourseOfStudy(event.target.value)}
-                      placeholder="e.g. Computer Science"
+                      placeholder={t("onboarding.example", { value: "Computer Science" })}
                       className={fieldClass}
                     />
                   </div>
@@ -610,32 +621,34 @@ export function OnboardingFlow({
               <div className="space-y-5">
                 <div>
                   <span className={labelClass}>
-                    What should Edutu hunt for?
+                    {t("onboarding.what")}
                   </span>
                   <MultiSelectDropdown
-                    label="Interests"
+                    label={t("onboarding.interests")}
                     options={INTEREST_OPTIONS}
+                    displayValue={displayOption}
                     selected={interests}
                     onToggle={(value) => toggleValue(value, setInterests)}
-                    placeholder="Select your interests…"
-                    searchPlaceholder="Search or add your own…"
+                    placeholder={t("onboarding.chooseInterests")}
+                    searchPlaceholder={t("onboarding.searchAdd")}
                     allowCustom
                   />
                 </div>
                 <div>
                   <span className={labelClass}>
-                    Where would you like to study or work?{" "}
-                    <span className="text-text-muted">(optional)</span>
+                    {t("onboarding.where")}{" "}
+                    <span className="text-text-muted">({t("myPlan.optional")})</span>
                   </span>
                   <MultiSelectDropdown
-                    label="Interested countries"
+                    label={t("onboarding.countries")}
                     options={DESTINATION_COUNTRY_NAMES}
+                    displayValue={displayCountry}
                     selected={interestedCountries}
                     onToggle={(value) =>
                       toggleValue(value, setInterestedCountries)
                     }
-                    placeholder="Select countries…"
-                    searchPlaceholder="Search countries…"
+                    placeholder={t("onboarding.selectCountries")}
+                    searchPlaceholder={t("onboarding.searchCountries")}
                     optionPrefix={countryFlag}
                   />
                 </div>
@@ -646,21 +659,22 @@ export function OnboardingFlow({
             {stepIndex === 3 && (
               <div className="space-y-5">
                 <div>
-                  <span className={labelClass}>Your goals</span>
+                  <span className={labelClass}>{t("onboarding.goals")}</span>
                   <MultiSelectDropdown
-                    label="Goals"
+                    label={t("onboarding.goals")}
                     options={GOAL_OPTIONS}
+                    displayValue={displayOption}
                     selected={careerGoals}
                     onToggle={(value) => toggleValue(value, setCareerGoals)}
-                    placeholder="Select your goals…"
-                    searchPlaceholder="Search or add your own…"
+                    placeholder={t("onboarding.selectGoals")}
+                    searchPlaceholder={t("onboarding.searchAdd")}
                     allowCustom
                   />
                 </div>
                 <div>
-                  <span className={labelClass}>Experience level</span>
+                  <span className={labelClass}>{t("onboarding.experience")}</span>
                   <SegmentedGroup
-                    label="Experience level"
+                    label={t("onboarding.experience")}
                     options={EXPERIENCE_OPTIONS}
                     value={experienceLevel}
                     onChange={setExperienceLevel}
@@ -687,13 +701,13 @@ export function OnboardingFlow({
             }`}
           >
             <ArrowLeft className="h-4 w-4" />
-            Back
+            {t("common.back")}
           </button>
 
           <div className="flex items-center gap-3">
             {isLastStep && !canFinish ? (
               <p className="hidden text-xs text-text-muted sm:block">
-                Pick at least one interest or goal
+                {t("onboarding.pick")}
               </p>
             ) : null}
             <button
@@ -708,10 +722,10 @@ export function OnboardingFlow({
                 <Check className="h-4 w-4" />
               ) : null}
               {saving
-                ? "Saving…"
+                ? t("onboarding.saving")
                 : isLastStep
-                  ? "Finish & personalize"
-                  : "Continue"}
+                  ? t("onboarding.finish")
+                  : t("onboarding.continue")}
               {!isLastStep && !saving ? (
                 <ArrowRight className="h-4 w-4" />
               ) : null}

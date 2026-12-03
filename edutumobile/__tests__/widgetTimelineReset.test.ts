@@ -1,7 +1,8 @@
 jest.mock('@expo/ui/swift-ui', () => ({}));
 jest.mock('@expo/ui/swift-ui/modifiers', () => ({}));
+jest.mock('../lib/widgetsNative', () => ({ hasWidgetsNativeModule: () => true }));
 jest.mock('expo-widgets', () => ({
-  createWidget: () => ({ updateSnapshot: jest.fn(), updateTimeline: jest.fn() }),
+  createWidget: () => ({ getTimeline: jest.fn().mockResolvedValue([{}]), updateSnapshot: jest.fn(), updateTimeline: jest.fn() }),
 }));
 
 const modules = [
@@ -35,4 +36,38 @@ it('Next Step schedules expiry and replaces the entire timeline on sign-out', ()
     module.updateNextStepWidget({ state: 'signed_out', items: [] });
     expect(native.updateSnapshot).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'signed_out', items: [] }));
   } finally { jest.useRealTimers(); }
+});
+
+it('omits null widget fields before sending nested items to iOS property-list storage', () => {
+  const module = require('../widgets/OpportunityWidget.ios');
+  const props = {
+    title: 'Rolling opportunity',
+    daysLeft: null,
+    items: [{ title: 'Rolling opportunity', daysLeft: null, match: 0 }],
+  };
+  module.updateOpportunityWidgetTimeline([{ date: new Date(), props }]);
+
+  const current = module.default.updateTimeline.mock.lastCall[0][0].props;
+  expect(current).not.toHaveProperty('daysLeft');
+  expect(current.items).toEqual([{ title: 'Rolling opportunity', match: 0 }]);
+});
+
+it('preserves an existing widget timeline and skips seeding when a sync has already replaced it', async () => {
+  const { seedWidgetTimeline } = require('../widgets/timelineProps');
+  const widget = { getTimeline: jest.fn(), updateSnapshot: jest.fn() };
+  const defaults = { items: [] };
+
+  widget.getTimeline.mockResolvedValueOnce([{ props: { items: [{ title: 'Saved' }] } }]);
+  seedWidgetTimeline(widget, defaults);
+  await Promise.resolve();
+  expect(widget.updateSnapshot).not.toHaveBeenCalled();
+
+  widget.getTimeline.mockResolvedValue([]);
+  seedWidgetTimeline(widget, defaults)();
+  await Promise.resolve();
+  expect(widget.updateSnapshot).not.toHaveBeenCalled();
+
+  seedWidgetTimeline(widget, defaults);
+  await Promise.resolve();
+  expect(widget.updateSnapshot).toHaveBeenCalledWith(defaults);
 });

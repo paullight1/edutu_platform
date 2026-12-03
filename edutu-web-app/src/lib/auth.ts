@@ -28,7 +28,7 @@ type ClerkLikeUser = {
 
 type ClerkLike = {
   user?: ClerkLikeUser | null;
-  signOut?: () => Promise<void>;
+  signOut?: (options?: { redirectUrl?: string }) => Promise<void>;
   openUserProfile?: () => void;
   setActive?: (params: { session: string }) => Promise<void>;
   signIn?: {

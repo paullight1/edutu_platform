@@ -1,213 +1,226 @@
-import { AccessoryWidgetBackground, HStack, Image, Spacer, Text, VStack, ZStack } from "@expo/ui/swift-ui";
+import { AccessoryWidgetBackground, HStack, Image, Link, Spacer, Text, VStack, ZStack } from "@expo/ui/swift-ui";
 import {
+  aspectRatio,
   background,
+  clipped,
+  resizable,
   cornerRadius,
   font,
   foregroundStyle,
   frame,
   lineLimit,
+  layoutPriority,
+  monospacedDigit,
   padding,
   truncationMode,
   widgetURL,
 } from "@expo/ui/swift-ui/modifiers";
-import { createWidget, type WidgetEnvironment } from "expo-widgets";
+import type { WidgetEnvironment } from "expo-widgets";
+import { createEdutuWidget } from "./createEdutuWidget";
 
 import type { DeadlineWidgetItem, DeadlineWidgetProps } from "./DeadlineWidget";
+import { seedWidgetTimeline, timelineProps } from "./timelineProps";
 
 const DEFAULT_PROPS: DeadlineWidgetProps = {
   items: [],
   emptyText: "No deadlines yet",
 };
 
-const DEADLINES_LINK = "edutu://deadlines";
-
-function palette(dark: boolean) {
-  return dark
-    ? {
-        bg: "#171A4F",
-        bgInset: "#232866",
-        ink: "#FFFFFF",
-        sub: "#C3CBEE",
-        faint: "#8A90C0",
-        accent: "#9DB4FF",
-      }
-    : {
-        bg: "#FFFFFF",
-        bgInset: "#EEF2FF",
-        ink: "#101828",
-        sub: "#475467",
-        faint: "#667085",
-        accent: "#3563E9",
-      };
-}
-
-function urgencyInk(tone: string | undefined, dark: boolean): string {
-  if (tone === "red") return dark ? "#F87171" : "#DC2626";
-  if (tone === "amber") return dark ? "#FBBF24" : "#B45309";
-  if (tone === "green") return dark ? "#34D399" : "#047857";
-  return dark ? "#94A3B8" : "#64748B";
-}
-
-function LogoMark({ uri, size, color }: { uri?: string; size: number; color: string }) {
-  if (uri) {
-    return <Image uiImage={uri} modifiers={[frame({ width: size, height: size })]} />;
-  }
-  return <Image systemName="calendar" size={size - 2} color={color} />;
-}
-
-/** The calendar block on the left of each agenda row: month over day. */
-function DateRail({ item, dark }: { item: DeadlineWidgetItem; dark: boolean }) {
-  const p = palette(dark);
-  return (
-    <VStack
-      alignment="center"
-      spacing={0}
-      modifiers={[
-        padding({ horizontal: 6, vertical: 5 }),
-        background(p.bgInset),
-        cornerRadius(10),
-        frame({ width: 40 }),
-      ]}
-    >
-      <Text modifiers={[font({ size: 9, weight: "semibold" }), foregroundStyle(p.faint), lineLimit(1)]}>
-        {item.dateMonth || "—"}
-      </Text>
-      <Text modifiers={[font({ size: 16, weight: "bold" }), foregroundStyle(p.ink), lineLimit(1)]}>
-        {item.dateDay || "?"}
-      </Text>
-    </VStack>
-  );
-}
-
-function AgendaRow({ item, dark }: { item: DeadlineWidgetItem; dark: boolean }) {
-  const p = palette(dark);
-  return (
-    <HStack alignment="center" spacing={10} modifiers={[widgetURL(item.deepLink || DEADLINES_LINK)]}>
-      <DateRail item={item} dark={dark} />
-      <VStack alignment="leading" spacing={2}>
-        <Text modifiers={[font({ size: 13, weight: "semibold" }), foregroundStyle(p.ink), lineLimit(1), truncationMode("tail")]}>
-          {item.title}
-        </Text>
-        <Text modifiers={[font({ size: 10 }), foregroundStyle(p.sub), lineLimit(1), truncationMode("tail")]}>
-          {item.kind === "applied" ? `Applied · ${item.organization}` : `Saved · ${item.organization}`}
-        </Text>
-      </VStack>
-      <Spacer />
-      <Text modifiers={[font({ size: 11, weight: "semibold" }), foregroundStyle(urgencyInk(item.tone, dark)), lineLimit(1)]}>
-        {item.deadline}
-      </Text>
-    </HStack>
-  );
-}
-
-function EmptyState({ props, dark }: { props: DeadlineWidgetProps; dark: boolean }) {
-  const p = palette(dark);
-  return (
-    <VStack
-      alignment="leading"
-      spacing={8}
-      modifiers={[padding({ all: 14 }), background(p.bg), widgetURL("edutu://opportunities")]}
-    >
-      <LogoMark uri={props.logoUri} size={20} color={p.accent} />
-      <Spacer />
-      <Text modifiers={[font({ size: 14, weight: "bold" }), foregroundStyle(p.ink), lineLimit(2)]}>
-        {props.emptyText || "No deadlines yet"}
-      </Text>
-      <Text modifiers={[font({ size: 11 }), foregroundStyle(p.sub), lineLimit(2)]}>
-        Save or apply to opportunities to track them here.
-      </Text>
-    </VStack>
-  );
-}
-
-/** Small: the single nearest deadline as a big countdown. */
-function SystemSmall(props: DeadlineWidgetProps & { dark: boolean }) {
-  const p = palette(props.dark);
-  const hero = props.items[0];
-  if (!hero) return <EmptyState props={props} dark={props.dark} />;
-
-  const days = hero.daysLeft;
-  const showBigNumber = typeof days === "number" && days >= 0;
-
-  return (
-    <VStack
-      alignment="leading"
-      spacing={6}
-      modifiers={[
-        padding({ all: 14 }),
-        background(p.bg),
-        widgetURL(hero.deepLink || DEADLINES_LINK),
-      ]}
-    >
-      <HStack spacing={6}>
-        <LogoMark uri={props.logoUri} size={20} color={p.accent} />
-        <Spacer />
-        <Text modifiers={[font({ size: 10, weight: "semibold" }), foregroundStyle(p.faint), lineLimit(1)]}>
-          Next deadline
-        </Text>
-      </HStack>
-      <Spacer />
-      {showBigNumber ? (
-        <HStack alignment="lastTextBaseline" spacing={4}>
-          <Text modifiers={[font({ size: 34, weight: "bold" }), foregroundStyle(urgencyInk(hero.tone, props.dark)), lineLimit(1)]}>
-            {`${days}`}
-          </Text>
-          <Text modifiers={[font({ size: 12, weight: "semibold" }), foregroundStyle(p.sub), lineLimit(1)]}>
-            {days === 1 ? "day left" : "days left"}
-          </Text>
-        </HStack>
-      ) : (
-        <Text modifiers={[font({ size: 16, weight: "bold" }), foregroundStyle(urgencyInk(hero.tone, props.dark)), lineLimit(1)]}>
-          {hero.deadline}
-        </Text>
-      )}
-      <Text modifiers={[font({ size: 12, weight: "semibold" }), foregroundStyle(p.ink), lineLimit(2), truncationMode("tail")]}>
-        {hero.title}
-      </Text>
-    </VStack>
-  );
-}
-
-/** Medium/large: calendar-style agenda, one row per deadline. */
-function Agenda(props: DeadlineWidgetProps & { dark: boolean; maxRows: number }) {
-  const p = palette(props.dark);
-  if (!props.items.length) return <EmptyState props={props} dark={props.dark} />;
-
-  const first = props.items[0];
-  const second = props.items[1];
-  const third = props.items[2];
-  const fourth = props.items[3];
-  const fifth = props.items[4];
-  const sixth = props.items[5];
-
-  return (
-    <VStack
-      alignment="leading"
-      spacing={10}
-      modifiers={[padding({ all: 14 }), background(p.bg), widgetURL(DEADLINES_LINK)]}
-    >
-      <HStack spacing={8}>
-        <LogoMark uri={props.logoUri} size={18} color={p.accent} />
-        <Text modifiers={[font({ size: 13, weight: "bold" }), foregroundStyle(p.ink), lineLimit(1)]}>
-          Deadlines
-        </Text>
-        <Spacer />
-      </HStack>
-      <AgendaRow item={first} dark={props.dark} />
-      {second ? <AgendaRow item={second} dark={props.dark} /> : null}
-      {props.maxRows > 2 && third ? <AgendaRow item={third} dark={props.dark} /> : null}
-      {props.maxRows > 3 && fourth ? <AgendaRow item={fourth} dark={props.dark} /> : null}
-      {props.maxRows > 4 && fifth ? <AgendaRow item={fifth} dark={props.dark} /> : null}
-      {props.maxRows > 5 && sixth ? <AgendaRow item={sixth} dark={props.dark} /> : null}
-      <Spacer />
-    </VStack>
-  );
-}
-
 function DeadlineWidgetLayout(props: DeadlineWidgetProps, environment: WidgetEnvironment) {
   "widget";
 
-  const merged = { ...DEFAULT_PROPS, ...props };
+  const DEADLINES_LINK = "edutu://deadlines";
+
+  function palette(dark: boolean) {
+    return dark
+      ? { bg: "#251B24", bgInset: "#382737", ink: "#FFF7FA", sub: "#DCC5D2", accent: "#FFB7C3" }
+      : { bg: "#FFF6F5", bgInset: "#F9E6E6", ink: "#30202A", sub: "#634450", accent: "#97344C" };
+  }
+
+  function urgencyInk(tone: string | undefined, dark: boolean): string {
+    if (tone === "red") return dark ? "#FFA7AC" : "#A72434";
+    if (tone === "amber") return dark ? "#FFD194" : "#854415";
+    return palette(dark).sub;
+  }
+
+  function Header({ dark }: { dark: boolean }) {
+    const p = palette(dark);
+    return (
+      <HStack spacing={6}>
+        <Image systemName="calendar" size={13} color={p.accent}
+          modifiers={[frame({ width: 23, height: 23 }), background(p.bgInset), cornerRadius(7)]} />
+        <Text modifiers={[font({ size: 11, weight: "semibold" }), foregroundStyle(p.accent), lineLimit(1)]}>Deadlines</Text>
+        <Spacer minLength={0} />
+      </HStack>
+    );
+  }
+
+  /** The calendar block on the left of each agenda row: month over day. */
+  function DateRail({ item, dark }: { item: DeadlineWidgetItem; dark: boolean }) {
+    const p = palette(dark);
+    return (
+      <VStack
+        alignment="center"
+        spacing={0}
+        modifiers={[
+          padding({ horizontal: 6, vertical: 5 }),
+          background(p.bgInset),
+          cornerRadius(10),
+          frame({ width: 40 }),
+        ]}
+      >
+        <Text modifiers={[font({ size: 9, weight: "semibold" }), foregroundStyle(p.sub), lineLimit(1)]}>
+          {item.dateMonth || "Date"}
+        </Text>
+        <Text modifiers={[font({ size: 16, weight: "bold" }), foregroundStyle(p.ink), lineLimit(1)]}>
+          {item.dateDay || "—"}
+        </Text>
+      </VStack>
+    );
+  }
+
+  function AgendaRow({ item, dark }: { item: DeadlineWidgetItem; dark: boolean }) {
+    const p = palette(dark);
+    const status = item.kind === "applied" ? "Applied" : "Saved";
+    const organization = item.organization.trim();
+    const showOrganization = organization && !["unknown", "edutu"].includes(organization.toLowerCase());
+    return (
+      <Link destination={item.deepLink || DEADLINES_LINK}>
+        <HStack alignment="center" spacing={8} modifiers={[frame({ maxWidth: 2000, alignment: "leading" })]}>
+          <DateRail item={item} dark={dark} />
+          <VStack alignment="leading" spacing={2}>
+            <Text modifiers={[font({ size: 13, weight: "semibold" }), foregroundStyle(p.ink), lineLimit(2), truncationMode("tail")]}>
+              {item.title}
+            </Text>
+            <Text modifiers={[font({ size: 10 }), foregroundStyle(p.sub), lineLimit(1), truncationMode("tail")]}>
+              {showOrganization ? `${status} · ${organization}` : status}
+            </Text>
+          </VStack>
+          <Spacer />
+          <Text modifiers={[font({ size: 11, weight: "semibold" }), foregroundStyle(urgencyInk(item.tone, dark)), lineLimit(1)]}>
+            {item.deadline}
+          </Text>
+        </HStack>
+      </Link>
+    );
+  }
+
+  function EmptyState({ props, dark }: { props: DeadlineWidgetProps; dark: boolean }) {
+    const p = palette(dark);
+    return (
+      <VStack
+        alignment="leading"
+        spacing={8}
+        modifiers={[padding({ all: 14 }), background(p.bg), widgetURL("edutu://opportunities")]}
+      >
+        <Header dark={dark} />
+        <Spacer />
+        <Text modifiers={[font({ size: 14, weight: "bold" }), foregroundStyle(p.ink), lineLimit(2)]}>
+          {props.emptyText || "No deadlines yet"}
+        </Text>
+        <Text modifiers={[font({ size: 11 }), foregroundStyle(p.sub), lineLimit(2)]}>
+          Save or apply to opportunities to track them here.
+        </Text>
+      </VStack>
+    );
+  }
+
+  function Cover(props: DeadlineWidgetProps & { dark: boolean; wide?: boolean; inset?: boolean }) {
+    const hero = props.items[0];
+    if (!hero) return <EmptyState props={props} dark={props.dark} />;
+    const days = hero.daysLeft;
+    const ink = urgencyInk(hero.tone, true);
+    const destination = hero.deepLink || DEADLINES_LINK;
+    const cover = (
+      <VStack alignment="leading" spacing={5} modifiers={[padding({ all: 13 }),
+        frame({ minWidth: 0, maxWidth: 2000, minHeight: 0, maxHeight: props.inset ? 130 : 2000, alignment: "leading" }), layoutPriority(1)]}>
+        <HStack spacing={5}>
+          <Image systemName="calendar" size={12} color="#FF909C" />
+          <Text modifiers={[font({ size: 11, weight: "bold" }), foregroundStyle("#FFFFFF"), lineLimit(1)]}>Deadlines</Text>
+          <Spacer minLength={0} />
+          {hero.dateDay && hero.dateMonth ? (
+            <Text modifiers={[font({ size: 10, weight: "semibold" }), foregroundStyle("#FFFFFF"),
+              padding({ horizontal: 6, vertical: 3 }), background("#12101699"), cornerRadius(5), lineLimit(1)]}>
+              {`${hero.dateDay} ${hero.dateMonth}`}
+            </Text>
+          ) : null}
+        </HStack>
+        <Spacer minLength={0} />
+        <Text modifiers={[font({ size: props.wide ? 17 : 14, weight: "bold" }), foregroundStyle("#FFFFFF"),
+          lineLimit(props.wide ? 2 : 3), truncationMode("tail"), layoutPriority(1)]}>{hero.title}</Text>
+        <HStack alignment="lastTextBaseline" spacing={4}>
+          {typeof days === "number" && days > 1 ? (
+            <>
+              <Text modifiers={[font({ size: 23, weight: "bold" }), foregroundStyle(ink), lineLimit(1), monospacedDigit()]}>
+                {`${days}`}
+              </Text>
+              <Text modifiers={[font({ size: 11, weight: "semibold" }), foregroundStyle(ink), lineLimit(1)]}>days left</Text>
+            </>
+          ) : (
+            <Text modifiers={[font({ size: 13, weight: "bold" }), foregroundStyle(ink), lineLimit(1)]}>{hero.deadline}</Text>
+          )}
+          <Spacer minLength={0} />
+          {props.wide && !props.inset ? (
+            <Link destination={DEADLINES_LINK}>
+              <Text modifiers={[font({ size: 11, weight: "semibold" }), foregroundStyle("#FFFFFF"),
+                padding({ horizontal: 7, vertical: 5 }), background("#12101699"), cornerRadius(6)]}>View agenda</Text>
+            </Link>
+          ) : null}
+        </HStack>
+      </VStack>
+    );
+
+    return (
+      <ZStack modifiers={[background("#3C202A"), clipped(), ...(props.inset ? [] : [widgetURL(destination)])]}>
+        {hero.imageUri ? (
+          <Image uiImage={hero.imageUri} modifiers={[resizable(), aspectRatio({ contentMode: "fill" }),
+            frame({ minWidth: 0, maxWidth: 2000, minHeight: 0, maxHeight: 2000 }), clipped()]} />
+        ) : null}
+        <Spacer modifiers={[frame({ minWidth: 0, maxWidth: 2000, minHeight: 0, maxHeight: 2000 }), background({
+          type: "linearGradient",
+          colors: props.wide ? ["#10090EF5", "#110B12AE", "#1008106E"] : ["#12091045", "#120A117D", "#10090EFA"],
+          startPoint: props.wide ? { x: 0, y: 1 } : { x: 0.5, y: 0 },
+          endPoint: props.wide ? { x: 1, y: 0 } : { x: 0.5, y: 0.78 },
+        })]} />
+        {cover}
+      </ZStack>
+    );
+  }
+
+  function Agenda(props: DeadlineWidgetProps & { dark: boolean; maxRows: number }) {
+    if (!props.items.length) return <EmptyState props={props} dark={props.dark} />;
+    const hero = props.items[0];
+    const withCover = props.maxRows > 2 && Boolean(hero.imageUri);
+    const dark = withCover || props.dark;
+    const p = palette(dark);
+    const rows = withCover ? props.items.slice(1, 4) : props.items.slice(0, props.maxRows);
+    return (
+      <VStack alignment="leading" spacing={8}
+        modifiers={[padding({ all: 13 }), background(p.bg), widgetURL(DEADLINES_LINK)]}>
+        {withCover ? (
+          <Link destination={hero.deepLink || DEADLINES_LINK}>
+            <ZStack modifiers={[frame({ maxWidth: 2000, height: 130 }), cornerRadius(12), clipped()]}>
+              <Cover {...props} dark wide inset />
+            </ZStack>
+          </Link>
+        ) : <Header dark={dark} />}
+        {rows.map((item, index) => (
+          <AgendaRow key={`${item.deepLink}-${index}`} item={item} dark={dark} />
+        ))}
+        <Spacer minLength={0} />
+        {props.items.length < props.maxRows || withCover ? (
+          <Link destination={DEADLINES_LINK}>
+            <HStack spacing={5}>
+              <Text modifiers={[font({ size: 11, weight: "semibold" }), foregroundStyle(p.accent)]}>View deadlines</Text>
+              <Image systemName="arrow.right" size={10} color={p.accent} />
+            </HStack>
+          </Link>
+        ) : null}
+      </VStack>
+    );
+  }
+
+  const merged = props;
   const dark = environment.colorScheme === "dark";
 
   if (environment.widgetFamily === "accessoryRectangular") {
@@ -228,27 +241,29 @@ function DeadlineWidgetLayout(props: DeadlineWidgetProps, environment: WidgetEnv
   }
 
   if (environment.widgetFamily === "systemSmall") {
-    return <SystemSmall {...merged} dark={dark} />;
+    return <Cover {...merged} dark={dark} />;
   }
 
   if (environment.widgetFamily === "systemMedium") {
-    return <Agenda {...merged} dark={dark} maxRows={2} />;
+    return merged.items.length === 1 ? <Cover {...merged} dark={dark} wide /> : <Agenda {...merged} dark={dark} maxRows={2} />;
   }
 
-  return <Agenda {...merged} dark={dark} maxRows={6} />;
+  return <Agenda {...merged} dark={dark} maxRows={5} />;
 }
 
-const DeadlineWidget = createWidget<DeadlineWidgetProps>("DeadlineWidget", DeadlineWidgetLayout);
+const DeadlineWidget = createEdutuWidget<DeadlineWidgetProps>("DeadlineWidget", DeadlineWidgetLayout);
 
-DeadlineWidget.updateSnapshot(DEFAULT_PROPS);
+const cancelSeed = seedWidgetTimeline(DeadlineWidget, DEFAULT_PROPS);
 
 export function updateDeadlineWidget(props: DeadlineWidgetProps) {
-  DeadlineWidget.updateSnapshot({ ...DEFAULT_PROPS, ...props });
+  cancelSeed();
+  DeadlineWidget.updateSnapshot(timelineProps({ ...DEFAULT_PROPS, ...props }));
 }
 
 export function updateDeadlineWidgetTimeline(
   entries: Array<{ date: Date; props: DeadlineWidgetProps }>,
 ) {
+  cancelSeed();
   if (!entries.length) {
     DeadlineWidget.updateSnapshot(DEFAULT_PROPS);
     return;
@@ -256,7 +271,7 @@ export function updateDeadlineWidgetTimeline(
   DeadlineWidget.updateTimeline(
     entries.map((entry) => ({
       date: entry.date,
-      props: { ...DEFAULT_PROPS, ...entry.props },
+      props: timelineProps({ ...DEFAULT_PROPS, ...entry.props }),
     })),
   );
 }

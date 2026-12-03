@@ -358,7 +358,8 @@ const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthSuccess }) => {
     setOauthLoading(provider);
 
     try {
-      await signInWithGoogle();
+      const chooseAccount = new URLSearchParams(location.search).get("switchAccount") === "1";
+      await signInWithGoogle(chooseAccount);
     } catch (err: unknown) {
       const msg = parseError(err);
       if (!msg.toLowerCase().includes("redirect")) setError(msg);

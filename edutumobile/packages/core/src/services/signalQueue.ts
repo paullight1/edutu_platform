@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { toByteArray } from 'base64-js';
 
-const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'https://edutu-platform.onrender.com';
+const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'https://backend.edutu.org';
 const LEGACY_QUEUE_KEY = 'edutu_signal_queue:v1';
 const MAX_QUEUE_LENGTH = 500;
 const MAX_ATTEMPTS = 8;

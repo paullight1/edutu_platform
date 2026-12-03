@@ -487,7 +487,11 @@ export class CreatorService {
 
   // ─── Enroll / Purchase ────────────────────────────────────────────────────
 
-  async enrollInListing(userId: string, listingId: string) {
+  async enrollInListing(
+    userId: string,
+    listingId: string,
+    expectedPrice?: number,
+  ) {
     const dbUserId = toDatabaseUserId(userId);
 
     return db.transaction(async (tx) => {
@@ -527,6 +531,11 @@ export class CreatorService {
       }
 
       const price = listing.price ?? 0;
+      if (expectedPrice !== undefined && price !== expectedPrice) {
+        throw new BadRequestException(
+          "The listing price changed. Review the current price before enrolling.",
+        );
+      }
       const requiresLearnerAccess = price > 0 || listing.type === "course";
       if (requiresLearnerAccess && !listing.previewUrl) {
         // Legacy active rows can predate the fulfillment contract. Never charge

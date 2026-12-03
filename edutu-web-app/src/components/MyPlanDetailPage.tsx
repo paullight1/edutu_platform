@@ -4,6 +4,8 @@ import { useAuth as useClerkAuth } from "@clerk/clerk-react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router-dom";
 import { useAuth as useAppAuth } from "../hooks/useAuth";
+import { normalizeExternalUrl } from "../lib/externalUrl";
+import { isOpportunityExpired } from "../services/opportunities";
 import { useAnalytics } from "../hooks/useAnalytics";
 import ImageWithFallback from "./ImageWithFallback";
 import { StateView, useScreenState } from "./state";
@@ -127,12 +129,17 @@ export default function MyPlanDetailPage() {
   );
   const imageFallback = stringValue(item.opportunity.imageFallback, "");
   const category = stringValue(item.opportunity.category, "Opportunity");
-  const rawApplicationUrl = stringValue(item.opportunity.applyUrl, stringValue(item.opportunity.apply_url, ""));
-  let applicationUrl: string | null = null;
-  try {
-    const parsed = new URL(rawApplicationUrl);
-    if (parsed.protocol === "https:" || parsed.protocol === "http:") applicationUrl = parsed.href;
-  } catch { /* An absent or malformed URL does not block the preparation plan. */ }
+  const listing = item.opportunity;
+  const closed = isOpportunityExpired({
+    status: stringValue(listing.status, ""),
+    deadline: stringValue(listing.close_date ?? listing.closeDate ?? listing.deadline, ""),
+  });
+  const providerUrl = closed ? undefined : normalizeExternalUrl(listing.verifiedProviderUrl ?? listing.verified_provider_url);
+  const sourceUrl = normalizeExternalUrl(listing.sourceUrl ?? listing.source_url)
+    ?? normalizeExternalUrl(listing.applyUrl ?? listing.apply_url ?? listing.application_url);
+  const destination = providerUrl || sourceUrl;
+  const readyToOpen = item.nextAction.key === "open_application";
+
 
   return (
     <main className="min-h-[100dvh] bg-surface-body px-4 pb-24 pt-6 sm:px-6 lg:px-8 lg:pt-10">
@@ -179,12 +186,12 @@ export default function MyPlanDetailPage() {
         </section>
 
         {mutationMessage ? <p role="status" className="mt-4 rounded-xl bg-surface-layer px-4 py-3 text-sm text-text-secondary">{mutationMessage}</p> : null}
-        {item.nextAction.key === "open_application" && applicationUrl ? (
-          <a href={applicationUrl} target="_blank" rel="noopener noreferrer" onClick={() => void mutateLifecycle("opened")} className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-xl bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
-            {t("myPlan.openApplication")} <ExternalLink size={15} aria-hidden="true" />
+        {readyToOpen && destination ? (
+          <a href={destination} target="_blank" rel="noopener noreferrer" onClick={providerUrl ? () => void mutateLifecycle("opened") : undefined} className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-xl bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+            {providerUrl ? t("myPlan.openApplication") : `Read source · ${new URL(destination).hostname}`} <ExternalLink size={15} aria-hidden="true" />
           </a>
         ) : null}
-        {item.nextAction.key === "confirm_application" ? (
+        {item.nextAction.key === "confirm_application" || (readyToOpen && !providerUrl && item.journey.state === "ready_to_apply") ? (
           <button type="button" disabled={savingLifecycle} onClick={() => void mutateLifecycle("confirmed")} className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-xl bg-brand px-4 text-sm font-semibold text-white disabled:opacity-60">
             {savingLifecycle ? <Loader2 size={16} className="animate-spin" /> : null}{t("myPlan.confirmSubmitted")}
           </button>

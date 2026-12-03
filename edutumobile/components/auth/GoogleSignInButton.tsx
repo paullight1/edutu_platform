@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import * as AuthSession from 'expo-auth-session';
 import { useSSO } from '@clerk/clerk-expo';
@@ -34,9 +34,10 @@ export function GoogleSignInButton({ onError }: { onError?: (message: string) =>
 
     // Warming the browser shaves noticeable latency off the OAuth popup on Android.
     useEffect(() => {
-        void WebBrowser.warmUpAsync();
+        if (Platform.OS !== 'android') return;
+        void WebBrowser.warmUpAsync().catch(() => {});
         return () => {
-            void WebBrowser.coolDownAsync();
+            void WebBrowser.coolDownAsync().catch(() => {});
         };
     }, []);
 

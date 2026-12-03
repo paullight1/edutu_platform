@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { useTheme, type ThemeMode } from "../hooks/useTheme";
 
@@ -12,18 +13,18 @@ const MODE_OPTIONS: Array<{
 ];
 
 export default function AppearanceSettings() {
+  const { t } = useTranslation();
   const { mode, setMode } = useTheme();
 
   return (
     <div className="border-b border-subtle px-4 py-3">
       <div>
-        <p className="text-sm font-semibold text-text-primary">Appearance</p>
-        <p className="mt-0.5 text-xs text-text-muted">Light, dark or device setting</p>
+        <p className="text-sm font-medium text-text-primary">{t("settings.sections.appearance")}</p>
       </div>
       <div
         role="radiogroup"
-        aria-label="Theme mode"
-        className="mt-2 grid grid-cols-3 border-t border-subtle"
+        aria-label={t("settings.theme.title")}
+        className="mt-1 grid grid-cols-3"
       >
         {MODE_OPTIONS.map((option) => {
           const Icon = option.icon;
@@ -35,14 +36,14 @@ export default function AppearanceSettings() {
               role="radio"
               aria-checked={active}
               onClick={() => setMode(option.value)}
-              className={`relative flex min-h-11 items-center justify-center gap-1.5 px-1 text-xs font-semibold transition ${
+              className={`relative flex min-h-11 items-center justify-center gap-1.5 px-1 text-xs font-medium transition ${
                 active
                   ? "text-brand"
                   : "text-text-muted hover:text-text-primary"
               }`}
             >
-              <Icon size={15} />
-              {option.label}
+              <Icon aria-hidden="true" size={15} />
+              {t("settings.theme." + option.value)}
               {active ? <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-brand" /> : null}
             </button>
           );

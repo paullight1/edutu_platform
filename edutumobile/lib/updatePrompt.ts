@@ -89,6 +89,11 @@ export function useInAppUpdatePrompt() {
     }
 
     hasCheckedForUpdate.current = true;
-    void checkForUpdateWithPrompt();
+    // OTA checks compete with auth, cached-data hydration and widget sync on
+    // cold start. They are useful, but never worth delaying the first screen.
+    const timer = setTimeout(() => {
+      void checkForUpdateWithPrompt();
+    }, 3000);
+    return () => clearTimeout(timer);
   }, []);
 }

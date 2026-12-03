@@ -1,3 +1,4 @@
+import { SearchField } from '../components/ui/SearchField';
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react'
 import {
     ActivityIndicator,
@@ -32,7 +33,6 @@ import Animated, {
 import {
     ArrowRight,
     ChevronDown,
-    Search,
     Rocket,
     Check,
     X,
@@ -45,6 +45,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { LinearGradient } from 'expo-linear-gradient'
 import { useTheme, type ThemeColors } from '../components/context/ThemeContext'
+import { invalidateProfileRecommendations } from '@edutu/core/src/services/opportunities'
 import { updateProfile } from '@edutu/core/src/services/profile'
 
 import {
@@ -94,7 +95,7 @@ const STEPS = [
 
 type FormData = {
     fullName: string
-    selectedCountry: Country
+    selectedCountry: Country | null
     countryModal: boolean
     localPhone: string
     age: string
@@ -172,7 +173,7 @@ function StepIndicator({ currentStep, totalSteps }: { currentStep: number; total
 function CountryPickerModal({ visible, onClose, selectedCountry, onSelect, colors }: {
     visible: boolean
     onClose: () => void
-    selectedCountry: Country
+    selectedCountry: Country | null
     onSelect: (c: Country) => void
     colors: ThemeColors
     isDark: boolean
@@ -228,25 +229,6 @@ function CountryPickerModal({ visible, onClose, selectedCountry, onSelect, color
                     <View style={styles.pickerCloseBtn} />
                 </View>
 
-                <View style={styles.searchRow}>
-                    <Search color={colors.textSecondary} size={18} />
-                    <TextInput
-                        value={search}
-                        onChangeText={setSearch}
-                        placeholder={t('onboarding.countryPicker.searchPlaceholder')}
-                        placeholderTextColor={colors.textSecondary}
-                        style={styles.searchInput}
-                        returnKeyType="search"
-                        autoCorrect={false}
-                        autoFocus
-                    />
-                    {search.length > 0 && (
-                        <TouchableOpacity onPress={() => setSearch('')} hitSlop={8}>
-                            <X color={colors.textSecondary} size={16} />
-                        </TouchableOpacity>
-                    )}
-                </View>
-
                 <FlatList
                     data={filteredCountries}
                     keyExtractor={(item) => item.code}
@@ -254,6 +236,10 @@ function CountryPickerModal({ visible, onClose, selectedCountry, onSelect, color
                     contentContainerStyle={{ paddingBottom: kbHeight + insets.bottom + 24 }}
                     keyboardShouldPersistTaps="handled"
                     keyboardDismissMode="on-drag"
+                    ListHeaderComponent={<View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
+                        <SearchField autoFocus placeholder={t('onboarding.countryPicker.searchPlaceholder')} value={search} onChangeText={setSearch}
+                            onClear={search ? () => setSearch('') : undefined} />
+                    </View>}
                     initialNumToRender={20}
                     ListEmptyComponent={
                         <View style={styles.pickerEmpty}>
@@ -261,7 +247,7 @@ function CountryPickerModal({ visible, onClose, selectedCountry, onSelect, color
                         </View>
                     }
                     renderItem={({ item }) => {
-                        const isSelected = selectedCountry.code === item.code
+                        const isSelected = selectedCountry?.code === item.code
                         return (
                             <TouchableOpacity
                                 style={[styles.countryRow, isSelected && styles.countryRowSelected]}
@@ -325,8 +311,8 @@ function ProfileStep({ formData, setFormData }: { formData: FormData; setFormDat
                         onPress={() => setFormData({ countryModal: true })}
                         activeOpacity={0.7}
                     >
-                        <Text style={styles.flagLarge}>{selectedCountry.flag}</Text>
-                        <Text style={styles.pickerText}>{selectedCountry.name}</Text>
+                        <Text style={styles.flagLarge}>{selectedCountry?.flag}</Text>
+                        <Text style={styles.pickerText}>{selectedCountry?.name ?? t('onboarding.profile.selectCountry')}</Text>
                         <ChevronDown color={styles._muted.color} size={18} />
                     </TouchableOpacity>
                 </View>
@@ -597,13 +583,13 @@ function WelcomeStep({ formData }: { formData: FormData }) {
                         <Text style={styles.recapLabel}>{t('onboarding.welcome.recapLabel')}</Text>
                         {hasProfile && (
                             <View style={styles.recapHeaderRow}>
-                                <Text style={styles.recapFlag}>{formData.selectedCountry.flag}</Text>
+                                <Text style={styles.recapFlag}>{formData.selectedCountry?.flag}</Text>
                                 <View style={{ flex: 1 }}>
                                     <Text style={styles.recapName} numberOfLines={1}>
                                         {formData.fullName.trim()}
                                     </Text>
                                     <Text style={styles.recapMeta} numberOfLines={1}>
-                                        {formData.selectedCountry.name}
+                                        {formData.selectedCountry?.name}
                                         {degreeKey ? ` · ${t(degreeKey)}` : ''}
                                     </Text>
                                 </View>
@@ -650,10 +636,10 @@ export default function OnboardingScreen() {
     // must not read a ref during render. Set alongside setCurrentStep in the
     // same event batch, so the render always sees a consistent pair.
     const [direction, setDirection] = useState<'forward' | 'back'>('forward')
-    const hydratedRef = useRef(false)
+    const hydratedRef = useRef<string | null>(null)
     const [formData, setFormDataState] = useState<FormData>({
         fullName: '',
-        selectedCountry: COUNTRIES[0],
+        selectedCountry: null,
         countryModal: false,
         localPhone: '',
         age: '',
@@ -678,14 +664,15 @@ export default function OnboardingScreen() {
     // Prefill from a previously saved draft (Clerk metadata, then AsyncStorage)
     // so a user who skipped and came back resumes exactly where they left off.
     useEffect(() => {
-        if (hydratedRef.current || !isLoaded || !user) return
-        hydratedRef.current = true
+        if (!isLoaded || !user || hydratedRef.current === user.id) return
+        hydratedRef.current = user.id
+        let active = true
         const applyDraft = (d: Record<string, unknown> | null | undefined) => {
-            if (!d) return
+            if (!active || !d) return
             const country = COUNTRIES.find((c) => c.code === d.countryCode || c.name === d.country)
             setFormData({
                 fullName: typeof d.fullName === 'string' ? d.fullName : '',
-                selectedCountry: country || COUNTRIES[0],
+                selectedCountry: country ?? null,
                 localPhone: typeof d.phone === 'string' && typeof d.countryCode === 'string'
                     ? String(d.phone).replace(country?.dial || '', '')
                     : '',
@@ -702,19 +689,20 @@ export default function OnboardingScreen() {
         if (meta && (meta.fullName || meta.interests || meta.country)) {
             applyDraft(meta)
         } else {
-            AsyncStorage.getItem(DRAFT_KEY).then((raw) => {
+            AsyncStorage.getItem(`${DRAFT_KEY}:${user.id}`).then((raw) => {
                 if (raw) { try { applyDraft(JSON.parse(raw)) } catch { /* ignore */ } }
             })
         }
+        return () => { active = false; hydratedRef.current = null }
     }, [isLoaded, user, setFormData])
 
     const buildDraft = useCallback(() => {
         const interests = formData.selectedInterests
         return {
             fullName: formData.fullName.trim(),
-            country: formData.selectedCountry.name,
-            countryCode: formData.selectedCountry.code,
-            phone: formData.localPhone ? `${formData.selectedCountry.dial}${formData.localPhone}` : '',
+            country: formData.selectedCountry?.name ?? null,
+            countryCode: formData.selectedCountry?.code ?? null,
+            phone: formData.localPhone && formData.selectedCountry ? `${formData.selectedCountry.dial}${formData.localPhone}` : '',
             age: formData.age ? parseInt(formData.age, 10) : null,
             pursuit: formData.degreePursuit,
             isGraduate: formData.isGraduate,
@@ -725,10 +713,7 @@ export default function OnboardingScreen() {
         }
     }, [formData])
 
-    // Fire-and-forget sync of the canonical profile row through the backend
-    // (service_role, keyed by toDatabaseUserId). This warms the recommendation
-    // embedding. It must never block navigation — a transient API failure is
-    // fine because Clerk metadata already holds the answers.
+    // Refresh any open recommendation feeds when the durable answers arrive.
     const syncBackendProfile = useCallback(async (draft: ReturnType<typeof buildDraft>) => {
         const patch: Record<string, unknown> = {}
         if (draft.fullName) patch.fullName = draft.fullName
@@ -736,18 +721,18 @@ export default function OnboardingScreen() {
         if (draft.schoolName) patch.school = draft.schoolName
         if (draft.pursuit) patch.degree = draft.pursuit
         if (typeof draft.age === 'number' && Number.isFinite(draft.age)) patch.age = draft.age
-        // Ambitions fold into interests for the backend row — the profile
-        // schema has no ambitions column, and the recommendation embedding is
-        // built from interests, so "study abroad"-style answers belong there.
-        const interestSignals = Array.from(new Set([...draft.interests, ...draft.ambitions].filter(Boolean)))
-        if (interestSignals.length) patch.interests = interestSignals
+        if (draft.interests.length) patch.interests = draft.interests
+        if (draft.ambitions.length) {
+            patch.ambitions = draft.ambitions.map(value => AMBITIONS_DATA.find(item => item.value === value)?.label ?? value)
+        }
         if (Object.keys(patch).length === 0) return
         try {
-            await updateProfile(getToken, patch)
+            const saved = await updateProfile(getToken, patch)
+            if (saved && user?.id) invalidateProfileRecommendations(user.id)
         } catch (e) {
             console.warn('Backend profile sync failed (non-fatal):', e)
         }
-    }, [getToken])
+    }, [getToken, user?.id])
 
     /**
      * Persist onboarding and leave for the app.
@@ -774,14 +759,14 @@ export default function OnboardingScreen() {
                     interests: draft.interests.length > 0 ? draft.interests : ['General'],
                 },
             })
-            await AsyncStorage.removeItem(DRAFT_KEY).catch(() => {})
+            await AsyncStorage.removeItem(`${DRAFT_KEY}:${user.id}`).catch(() => {})
             void syncBackendProfile(draft)
             await user.reload()
             router.replace('/(app)')
         } catch (err) {
             console.error('Onboarding save failed:', err)
             // Never lose the user's input: stash a local draft they can resume.
-            await AsyncStorage.setItem(DRAFT_KEY, JSON.stringify(draft)).catch(() => {})
+            await AsyncStorage.setItem(`${DRAFT_KEY}:${user.id}`, JSON.stringify(draft)).catch(() => {})
             Alert.alert(t('common:states.error'), t('onboarding.errors.saveFailed'))
             setLoading(false)
         }
@@ -901,7 +886,7 @@ export default function OnboardingScreen() {
                     </View>
 
                     <KeyboardAvoidingView
-                        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
                         style={styles.keyboardView}
                         keyboardVerticalOffset={0}
                     >
@@ -1329,19 +1314,6 @@ const getStyles = (isDark: boolean, colors: ThemeColors) => {
         },
         pickerCloseBtn: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: surface },
         pickerTitle: { fontSize: 18, fontWeight: '800', color: colors.foreground },
-        searchRow: {
-            flexDirection: 'row',
-            alignItems: 'center',
-            marginHorizontal: 16,
-            marginBottom: 8,
-            backgroundColor: surface,
-            borderRadius: 14,
-            paddingHorizontal: 14,
-            gap: 10,
-            borderWidth: 1,
-            borderColor: surfaceBorder,
-        },
-        searchInput: { flex: 1, paddingVertical: 14, color: colors.foreground, fontSize: 15 },
         countryList: { flex: 1 },
         pickerEmpty: { paddingVertical: 48, alignItems: 'center' },
         pickerEmptyText: { color: muted, fontSize: 14 },

@@ -10,7 +10,7 @@ import {
   flashcardReviews,
   flashcardStudySessions,
 } from "../db/schema";
-import { eq, and, desc, sql } from "drizzle-orm";
+import { eq, and, desc, isNull, lte, or, sql } from "drizzle-orm";
 import {
   CreateFlashcardDeckDto,
   CreateFlashcardDto,
@@ -184,7 +184,16 @@ export class FlashcardsService {
     return { success: true };
   }
 
-  async getCardsForReview(deckId: string, userId: string, limit = 20) {
+  async getOwnedCard(cardId: string, userId: string) {
+    return (await this.assertCardOwner(cardId, userId)).card;
+  }
+
+  async getCardsForReview(
+    deckId: string,
+    userId: string,
+    limit = 20,
+    onlyDue = false,
+  ) {
     await this.assertDeckOwner(deckId, userId);
     const now = new Date();
     const cards = await db
@@ -200,8 +209,18 @@ export class FlashcardsService {
           eq(flashcardReviews.userId, userId),
         ),
       )
-      .where(eq(flashcards.deckId, deckId))
-      .orderBy(flashcards.order)
+      .where(
+        and(
+          eq(flashcards.deckId, deckId),
+          onlyDue
+            ? or(
+                isNull(flashcardReviews.nextReviewAt),
+                lte(flashcardReviews.nextReviewAt, now),
+              )
+            : undefined,
+        ),
+      )
+      .orderBy(flashcards.order, flashcards.id)
       .limit(limit);
 
     return cards.map(({ card, review }) => ({

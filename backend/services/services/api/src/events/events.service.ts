@@ -3,7 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { and, asc, desc, eq, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
 import { eventRegistrations, events, type Event } from "../db/schema";
 import type { CreateEventDto, JoinEventDto, UpdateEventDto } from "./event.dto";
@@ -13,6 +13,7 @@ interface EventListQuery {
   offset?: number | string;
   status?: string;
   search?: string;
+  publicUpcoming?: boolean;
 }
 
 export interface SitemapEventEntry {
@@ -66,6 +67,12 @@ export class EventsService {
     if (status !== "all") {
       conditions.push(eq(events.status, status));
     }
+    if (query.publicUpcoming) {
+      conditions.push(
+        eq(events.audience, "public"),
+        sql`coalesce(${events.endsAt}, ${events.startsAt}) >= now()`,
+      );
+    }
 
     const search = query.search?.trim();
     if (search) {
@@ -81,7 +88,7 @@ export class EventsService {
       .select()
       .from(events)
       .where(conditions.length > 0 ? and(...conditions) : undefined)
-      .orderBy(asc(events.startsAt), desc(events.updatedAt))
+      .orderBy(asc(events.startsAt), desc(events.updatedAt), asc(events.id))
       .limit(limit)
       .offset(offset)
       .execute();
@@ -211,7 +218,11 @@ export class EventsService {
     return { success: true, event };
   }
 
-  async join(slugOrId: string, dto: JoinEventDto) {
+  async join(
+    slugOrId: string,
+    dto: JoinEventDto,
+    options?: { publicUpcoming: boolean },
+  ) {
     const userId = dto.userId?.trim() || undefined;
     const email = dto.email?.trim().toLowerCase() || undefined;
     const duplicateConditions: SQL[] = [];
@@ -240,7 +251,14 @@ export class EventsService {
           .for("update")
           .execute();
         const event = eventRows[0];
-        if (!event || event.status !== "published") {
+        if (
+          !event ||
+          event.status !== "published" ||
+          (options?.publicUpcoming &&
+            (event.audience !== "public" ||
+              !event.startsAt ||
+              new Date(event.startsAt).getTime() < Date.now()))
+        ) {
           throw new NotFoundException("Event not found");
         }
 

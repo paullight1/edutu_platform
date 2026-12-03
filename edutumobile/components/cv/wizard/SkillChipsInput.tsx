@@ -122,7 +122,7 @@ const styles = StyleSheet.create({
     },
     label: {
         fontSize: 13,
-        fontWeight: '600',
+        fontWeight: '500',
         marginBottom: 7,
     },
     hint: {
@@ -158,7 +158,7 @@ const styles = StyleSheet.create({
     },
     chipText: {
         fontSize: 13,
-        fontWeight: '600',
+        fontWeight: '500',
         flexShrink: 1,
     },
 });

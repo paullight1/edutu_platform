@@ -20,6 +20,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { Mic, X, Send, Loader2, AlertCircle } from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';
+import { VOICE_DAILY_LIMIT } from '../../lib/voiceErrors';
 
 interface WaveformBarProps {
     index: number;
@@ -221,7 +222,9 @@ export default function VoiceRecordingModal({
                                     borderColor: 'rgba(239,68,68,0.2)',
                                 }]}>
                                     <AlertCircle size={18} color="#EF4444" />
-                                    <Text style={styles.errorText}>{error || t('voice.genericError')}</Text>
+                                    <Text style={styles.errorText}>
+                                        {error === VOICE_DAILY_LIMIT ? t('voiceMode.errorVoiceLimit') : error || t('voice.genericError')}
+                                    </Text>
                                 </View>
                             </Animated.View>
                         )}

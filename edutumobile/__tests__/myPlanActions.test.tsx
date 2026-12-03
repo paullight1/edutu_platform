@@ -61,7 +61,7 @@ it('keeps offline snapshots readable and disables writes', async () => {
 });
 it('creates a pursuit from opportunity details then opens its persisted journey', async () => {
   const screen = render(<PlanOpportunityActions opportunityId="one" onSignIn={jest.fn()} />);
-  fireEvent.press(screen.getByText('Start pursuing'));
+  fireEvent.press(screen.getByRole('button', { name: 'Start application plan' }));
   await waitFor(() => expect(mockPush).toHaveBeenCalledWith({ pathname: '/my-plan/[id]', params: { id: 'journey-one' } }));
   expect(mockWrite.mock.calls[0][0].body.action).toBe('pursue');
 });
@@ -80,4 +80,20 @@ it('expands step guidance without saving, then completes only on an explicit act
   fireEvent.press(screen.getByRole('button', { name: 'Mark step complete' }));
   await waitFor(() => expect(mockWrite).toHaveBeenCalledWith(expect.objectContaining({ action: 'tasks/task-one' })));
   await waitFor(() => expect(screen.getByText('Open application website')).toBeTruthy());
+});
+
+it('shows the submission confirmation before starting either write from opportunity details', async () => {
+  mockWrite.mockResolvedValueOnce(entry('shortlisted', 2)).mockResolvedValueOnce(entry('applied', 3));
+  const alert = jest.spyOn(Alert, 'alert');
+  const screen = render(<PlanOpportunityActions opportunityId="one" onSignIn={jest.fn()} />);
+  fireEvent.press(screen.getByRole('button', { name: 'Mark as submitted' }));
+  expect(mockWrite).not.toHaveBeenCalled();
+
+  const confirm = alert.mock.calls.at(-1)?.[2]?.find((button) => button.text === 'Yes, I submitted');
+  await act(async () => { confirm?.onPress?.(); });
+  expect(mockWrite).toHaveBeenNthCalledWith(1, expect.objectContaining({ body: expect.objectContaining({ action: 'shortlist' }) }));
+  expect(mockWrite).toHaveBeenNthCalledWith(2, expect.objectContaining({
+    action: 'application-confirmed',
+    body: expect.objectContaining({ expectedVersion: 2 }),
+  }));
 });

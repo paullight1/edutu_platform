@@ -16,6 +16,27 @@ jest.mock("../db", () => ({
   },
 }));
 
+it("mutes Expo Community push without disabling web delivery", async () => {
+  const previousFlag = process.env.MOBILE_COMMUNITY_PUSH_ENABLED;
+  delete process.env.MOBILE_COMMUNITY_PUSH_ENABLED;
+  try {
+    const service = new NotificationsService();
+    const expo = jest.spyOn(service as any, "sendExpoPush").mockResolvedValue({ sent: 1 });
+    const web = jest.spyOn(service as any, "sendWebPush").mockResolvedValue({ sent: 1 });
+    const recipients = [{ userId: "user" }];
+    const result = await (service as any).sendPush(recipients, { kind: "community-message" });
+    expect(result).toMatchObject({ sent: 1, expo: { sent: 0 } });
+    expect(expo).not.toHaveBeenCalled();
+    expect(web).toHaveBeenCalledTimes(1);
+    await (service as any).sendPush(recipients, { metadata: { actionRoute: "/discussions/group" } });
+    expect(expo).not.toHaveBeenCalled();
+    await (service as any).sendPush(recipients, { kind: "deadline-reminder" });
+    expect(expo).toHaveBeenCalledTimes(1);
+  } finally {
+    if (previousFlag !== undefined) process.env.MOBILE_COMMUNITY_PUSH_ENABLED = previousFlag;
+  }
+});
+
 describe("application confirmation reminder delivery", () => {
   afterEach(() => jest.restoreAllMocks());
   it("does not repush a status already delivered by the legacy sender", async () => {
@@ -612,6 +633,53 @@ describe("NotificationsService global push budget", () => {
     expect(sendPush).toHaveBeenCalledTimes(1);
     expect(result.push).toMatchObject({ sent: 1 });
     expect(result.push.budgetSuppressed).toBeUndefined();
+  });
+
+  it.each([
+    ["needs_input", true], ["needs_input", false], ["failed", true], ["failed", false],
+  ])("delivers only a current Auto Apply %s action despite the daily budget (%s)", async (state, current) => {
+    const { service, sendPush } = makeService({ day: 9, week: 9 });
+    execute.mockImplementationOnce(async () => ({
+      rows: current ? [{ id: "active-attempt" }] : [],
+      rowCount: current ? 1 : 0,
+    }) as never);
+
+    const result = await deliver(service, {
+      kind: "application-status",
+      metadata: {
+        source: "auto-apply-action",
+        state,
+        attemptId: "a0000000-0000-4000-8000-000000000001",
+        attemptVersion: 2,
+        quietHoursDeferred: true,
+      },
+    });
+
+    expect(sendPush).toHaveBeenCalledTimes(current ? 1 : 0);
+    if (current) expect(result.push?.budgetSuppressed).toBeUndefined();
+  });
+
+  it.each([
+    ["What do you plan to study?", "Scholarship needs your intended field of study to continue."],
+    ["When do you expect to graduate?", "Scholarship needs your expected graduation date to continue."],
+    ["Provider prompt about learner@example.test", "Scholarship needs an answer to continue."],
+  ])("uses fixed notification wording for the current provider question %s", async (question, expectedBody) => {
+    const { service, sendPush } = makeService({ day: 0, week: 0 });
+    execute.mockResolvedValueOnce({ rows: [{ question }], rowCount: 1 } as never);
+    await deliver(service, {
+      title: "Auto Apply needs your help",
+      body: "Scholarship needs an answer to continue.",
+      kind: "application-status",
+      metadata: {
+        source: "auto-apply-action",
+        state: "needs_input",
+        attemptId: "a0000000-0000-4000-8000-000000000001",
+        attemptVersion: 2,
+        quietHoursDeferred: true,
+      },
+    });
+    expect(sendPush).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ body: expectedBody }),
+      expect.anything(), expect.anything());
   });
 
   it("skips the budget when NOTIFICATION_BUDGET_ENABLED is 'false'", async () => {

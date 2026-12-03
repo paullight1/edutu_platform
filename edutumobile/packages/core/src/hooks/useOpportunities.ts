@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SupabaseClient } from '@supabase/supabase-js';
-import { fetchOpportunities, getCachedOpportunitiesSnapshot } from '../services/opportunities';
+import { subscribeProfileRecommendations, fetchOpportunities, getCachedOpportunitiesSnapshot, getMemoryOpportunitiesSnapshot } from '../services/opportunities';
 import { getDismissedOpportunityIds } from '../services/dismissedOpportunities';
 import { Opportunity } from '../types/opportunity';
 import { anchorFeedOrder } from '../utils/feedAnchor';
@@ -8,6 +8,7 @@ import { anchorFeedOrder } from '../utils/feedAnchor';
 interface UseOpportunitiesOptions {
   supabase: SupabaseClient;
   userId?: string;
+  enabled?: boolean;
   getAuthToken?: () => Promise<string | null | undefined>;
   profileOverride?: Record<string, unknown> | null;
   excludeOpportunityIds?: string[];
@@ -36,13 +37,17 @@ function getProfileKey(profileOverride?: Record<string, unknown> | null) {
 const FEED_ANCHOR_WINDOW_MS = 2500;
 
 export function useOpportunities(options: UseOpportunitiesOptions) {
-  const { supabase, userId, getAuthToken, profileOverride, excludeOpportunityIds, onSyncSnapshot, onUpdateN8n } = options;
-  const [{ data, loading, error }, setState] = useState<UseOpportunitiesState>({
-    data: [],
-    loading: true,
-    error: null
+  const { supabase, userId, enabled = true, getAuthToken, profileOverride, excludeOpportunityIds, onSyncSnapshot, onUpdateN8n } = options;
+  const [{ data, loading, error }, setState] = useState<UseOpportunitiesState>(() => {
+    const cached = getMemoryOpportunitiesSnapshot(userId);
+    return { data: cached, loading: cached.length === 0, error: null };
   });
   const [refreshIndex, setRefreshIndex] = useState(0);
+  useEffect(() => subscribeProfileRecommendations(changedUserId => {
+    if (changedUserId !== userId) return;
+    setState({ data: [], error: null, loading: true });
+    setRefreshIndex(index => index + 1);
+  }), [userId]);
   const handledRefreshIndexRef = useRef(0);
   /** Locally-dismissed opportunity ids, hydrated from storage per userId. */
   const [dismissedIds, setDismissedIds] = useState<string[]>([]);
@@ -91,7 +96,8 @@ export function useOpportunities(options: UseOpportunitiesOptions) {
   if (prevUserId !== userId) {
     setPrevUserId(userId);
     setDismissedIds([]);
-    setState({ data: [], loading: true, error: null });
+    const cached = getMemoryOpportunitiesSnapshot(userId);
+    setState({ data: cached, loading: cached.length === 0, error: null });
   }
 
   useEffect(() => {
@@ -103,11 +109,7 @@ export function useOpportunities(options: UseOpportunitiesOptions) {
   useEffect(() => {
     let isActive = true;
 
-    if (!userId) {
-      return () => {
-        isActive = false;
-      };
-    }
+    if (!enabled || !userId) return;
 
     void getDismissedOpportunityIds(userId).then((ids) => {
       if (isActive) {
@@ -118,7 +120,7 @@ export function useOpportunities(options: UseOpportunitiesOptions) {
     return () => {
       isActive = false;
     };
-  }, [userId]);
+  }, [enabled, userId]);
 
   useEffect(() => {
     onSyncSnapshotRef.current = onSyncSnapshot;
@@ -129,6 +131,7 @@ export function useOpportunities(options: UseOpportunitiesOptions) {
   }, [onUpdateN8n]);
 
   useEffect(() => {
+    if (!enabled) return;
     let isActive = true;
 
     let networkResolved = false;
@@ -205,7 +208,7 @@ export function useOpportunities(options: UseOpportunitiesOptions) {
     return () => {
       isActive = false;
     };
-  }, [excludeOpportunityIdsKey, profileOverrideKey, refreshIndex, supabase, userId]);
+  }, [enabled, excludeOpportunityIdsKey, profileOverrideKey, refreshIndex, supabase, userId]);
 
   const refresh = useCallback(() => {
     setState((prev) => (prev.loading ? prev : { ...prev, loading: true }));

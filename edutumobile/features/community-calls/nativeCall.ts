@@ -5,6 +5,7 @@ import {
 } from "@edutu/core/src/services/productApi";
 import { tokenCache } from "../../cache";
 import { declineCommunityCall, leaveCommunityCall } from "./api";
+import { MOBILE_COMMUNITY_ENABLED } from "@edutu/core/src/utils/communityVisibility";
 import { parseIncomingCallPayload } from "./notifications";
 
 export type NativeCallEvent = {
@@ -98,6 +99,7 @@ export async function configureNativeCalling(): Promise<boolean> {
 export async function displayIncomingCommunityCall(
   data: Record<string, unknown>,
 ): Promise<boolean> {
+  if (!MOBILE_COMMUNITY_ENABLED) return false;
   const payload = parseIncomingCallPayload(data);
   if (!payload || !(await configureNativeCalling())) return false;
   incomingPayloads.set(payload.callId, data);
@@ -136,6 +138,7 @@ export async function getNativeAudioRoutes(): Promise<
 }
 
 export async function openIncomingCommunityCall(data: Record<string, unknown>) {
+  if (!MOBILE_COMMUNITY_ENABLED) return false;
   const payload = parseIncomingCallPayload(data);
   if (!payload) return false;
   return Linking.openURL(

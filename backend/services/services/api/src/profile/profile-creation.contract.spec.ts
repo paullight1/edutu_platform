@@ -54,11 +54,8 @@ describe("profile creation credit contract", () => {
       /credits:\s*0[\s\S]*?ignoreDuplicates:\s*true/,
     );
 
-    const mobileUpsert = mobileEdit.match(
-      /\.upsert\(\s*\{([\s\S]*?)\}\s*,\s*\{\s*onConflict:\s*['"]user_id['"]\s*\}\s*,?\s*\)/,
-    );
-    expect(mobileUpsert).not.toBeNull();
-    expect(mobileUpsert?.[1]).not.toMatch(/\bcredits\s*:/);
+    expect(mobileEdit).toContain("updateProfile(getToken, patch)");
+    expect(mobileEdit).not.toMatch(/\.upsert\(|patch\.(credits|role|creditsBalance)\s*=/);
 
     const insertColumns = webAuth.match(
       /const SELF_SERVICE_PROFILE_INSERT_COLUMNS = \[([\s\S]*?)\] as const;/,

@@ -24,9 +24,37 @@ function savedCacheKey(userId: string): string {
   return `${SAVED_CACHE_PREFIX}${userId}`;
 }
 
+async function persistSavedOpportunities(userId: string, rows: SavedOpportunity[]): Promise<void> {
+  savedMemory.set(userId, rows);
+  await AsyncStorage.setItem(savedCacheKey(userId), JSON.stringify(rows)).catch(() => undefined);
+}
+
 async function invalidateSavedOpportunities(userId: string): Promise<void> {
   savedMemory.delete(userId);
   await AsyncStorage.removeItem(savedCacheKey(userId)).catch(() => undefined);
+}
+
+async function removeSavedOpportunityFromCache(userId: string, opportunityId: string): Promise<void> {
+  const cached = await getCachedSavedOpportunities(userId);
+  if (cached.length === 0) return;
+  await persistSavedOpportunities(
+    userId,
+    cached.filter((row) => row.opportunity_id !== opportunityId),
+  );
+}
+
+export async function getCachedSavedOpportunities(userId: string): Promise<SavedOpportunity[]> {
+  const memory = savedMemory.get(userId);
+  if (memory) return memory;
+  try {
+    const raw = await AsyncStorage.getItem(savedCacheKey(userId));
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    savedMemory.set(userId, parsed);
+    return parsed;
+  } catch {
+    return [];
+  }
 }
 
 function getUserLookupIds(userId: string): string[] {
@@ -136,7 +164,9 @@ export async function fetchSavedOpportunities(
     // Don't blindly trust the API's hydration — if it returned bookmarks with
     // no opportunity details, repair them locally rather than rendering a
     // screen full of "Opportunity"/"Unknown" placeholders.
-    return hydrateMissingDetails(supabase, apiBookmarks);
+    const hydrated = await hydrateMissingDetails(supabase, apiBookmarks);
+    void persistSavedOpportunities(userId, hydrated);
+    return hydrated;
   }
 
   const lookupIds = getUserLookupIds(userId);
@@ -147,7 +177,13 @@ export async function fetchSavedOpportunities(
     .in('user_id', lookupIds)
     .order('created_at', { ascending: false });
 
-  if (error || !bookmarks || bookmarks.length === 0) {
+  if (error) {
+    // The cache is more truthful than an empty screen when both the API and
+    // direct fallback are temporarily unavailable.
+    return getCachedSavedOpportunities(userId);
+  }
+  if (!bookmarks || bookmarks.length === 0) {
+    void persistSavedOpportunities(userId, []);
     return [];
   }
 
@@ -166,7 +202,7 @@ export async function fetchSavedOpportunities(
 
   const opportunityList = opportunities ?? [];
 
-  return uniqueBookmarks.map(bookmark => {
+  const result = uniqueBookmarks.map(bookmark => {
     const opp = opportunityList.find(o => o.id === bookmark.opportunity_id);
     return {
       id: bookmark.id,
@@ -182,6 +218,8 @@ export async function fetchSavedOpportunities(
       match_score: opp?.match_score ?? opp?.quality_score,
     };
   });
+  void persistSavedOpportunities(userId, result);
+  return result;
 }
 
 export async function isOpportunitySaved(
@@ -219,6 +257,9 @@ export async function saveOpportunity(
     getAuthToken,
   );
   if (apiResult !== null) {
+    // We do not have the full opportunity record here. Invalidate instead of
+    // writing a title-less placeholder that would flash on the Saved screen.
+    await invalidateSavedOpportunities(userId);
     return true;
   }
 
@@ -232,6 +273,7 @@ export async function saveOpportunity(
     .from('bookmarks')
     .insert({ user_id: userId, opportunity_id: opportunityId });
 
+  if (!error) await invalidateSavedOpportunities(userId);
   return !error;
 }
 
@@ -247,6 +289,7 @@ export async function unsaveOpportunity(
     getAuthToken,
   );
   if (apiResult !== null) {
+    await removeSavedOpportunityFromCache(userId, opportunityId);
     return true;
   }
 
@@ -256,6 +299,7 @@ export async function unsaveOpportunity(
     .in('user_id', getUserLookupIds(userId))
     .eq('opportunity_id', opportunityId);
 
+  if (!error) await removeSavedOpportunityFromCache(userId, opportunityId);
   return !error;
 }
 

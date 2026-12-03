@@ -209,6 +209,7 @@ export class OpportunityJourneysService {
     );
     const support = buildOpportunityDecisionSupport({
       eligibility: opportunity.eligibility ?? null,
+      opportunity: opportunity,
       profile,
       matchScore,
       matchReasons: stringArray(

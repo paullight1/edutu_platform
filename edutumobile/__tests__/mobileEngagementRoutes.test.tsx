@@ -1,6 +1,8 @@
 import React from 'react';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
-import { Alert } from 'react-native';
+import { Alert, Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { fetchSubscriptionCatalog } from '../lib/subscriptionCatalog';
 
 const mockPush = jest.fn();
 const mockReplace = jest.fn();
@@ -8,7 +10,10 @@ const mockGetToken = jest.fn().mockResolvedValue('token');
 const mockFetchSavedOpportunities = jest.fn();
 const mockUnsaveOpportunity = jest.fn().mockResolvedValue(true);
 const mockMarkAsRead = jest.fn().mockResolvedValue(undefined);
+const mockRefreshNotifications = jest.fn().mockResolvedValue(undefined);
 const mockDeleteNotification = jest.fn().mockResolvedValue(undefined);
+const mockAutoApplyAllowance = jest.fn();
+let mockPaywallSource: string | undefined;
 const mockRefreshCredits = jest.fn().mockResolvedValue(undefined);
 const mockUpdateGoal = jest.fn().mockResolvedValue(undefined);
 const mockDeleteGoal = jest.fn().mockResolvedValue(undefined);
@@ -17,6 +22,7 @@ let mockRevenueCatBuildConfigured = true;
 const mockGetOfferings = jest.fn();
 const mockPurchasePackage = jest.fn();
 const mockCreatePurchaseFulfillmentCheck = jest.fn();
+const mockHasProcessedPlaySandboxSubscriptions = jest.fn();
 const mockHasRestoredServerEntitlement = jest.fn();
 const mockConfirmPurchase = jest.fn();
 const mockRestorePurchases = jest.fn();
@@ -81,7 +87,8 @@ jest.mock('expo-router', () => {
   const React = require('react');
   return {
     useRouter: () => ({ push: mockPush, replace: mockReplace }),
-    useLocalSearchParams: () => ({}),
+    useLocalSearchParams: () => ({ source: mockPaywallSource }),
+    useFocusEffect: (callback: () => void) => React.useEffect(callback, [callback]),
     Link: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   };
 });
@@ -237,6 +244,7 @@ jest.mock('../components/goals', () => ({
 
 jest.mock('../packages/core/src/services/bookmarks', () => ({
   fetchSavedOpportunities: (...args: unknown[]) => mockFetchSavedOpportunities(...args),
+  getCachedSavedOpportunities: jest.fn(async () => []),
   unsaveOpportunity: (...args: unknown[]) => mockUnsaveOpportunity(...args),
 }));
 
@@ -280,6 +288,7 @@ jest.mock('@edutu/core/src/hooks/useNotifications', () => ({
     notifications: mockNotifications,
     unreadCount: mockUnreadCount,
     isLoading: false,
+    refreshNotifications: mockRefreshNotifications,
     markAsRead: (...args: unknown[]) => mockMarkAsRead(...args),
     deleteNotification: (...args: unknown[]) => mockDeleteNotification(...args),
   }),
@@ -316,8 +325,25 @@ jest.mock('@edutu/core/src/services/opportunities', () => ({
   getCachedOpportunitiesSnapshot: jest.fn(async () => []),
 }), { virtual: true });
 
+jest.mock('../lib/subscriptionCatalog', () => ({
+  ...jest.requireActual('../lib/subscriptionCatalog'),
+  fetchSubscriptionCatalog: jest.fn(async () => ({ checkoutEnabled: true, products: [
+    { productKey: 'pro_monthly_pass', amountMinor: 1500, currency: 'USD', renewalMode: 'recurring', validityDays: null },
+  ] })),
+}));
+
+jest.mock('@edutu/core/src/services/productApi', () => {
+  const actual = jest.requireActual('@edutu/core/src/services/productApi');
+  return { ...actual, requestProductApi: (path: string, ...args: unknown[]) =>
+    path === '/me/auto-apply/allowance' ? mockAutoApplyAllowance(...args) : actual.requestProductApi(path, ...args) };
+});
+
 jest.mock('@edutu/core/src/services/billingFulfillment', () => ({
+  ...jest.requireActual('@edutu/core/src/services/billingFulfillment'),
   createPurchaseFulfillmentCheck: (...args: unknown[]) => mockCreatePurchaseFulfillmentCheck(...args),
+  capturePurchaseFulfillmentBaseline: async (tier: string) => ({ tier }),
+  hasFulfilledPurchase: (...args: unknown[]) => mockConfirmPurchase(...args),
+  hasProcessedPlaySandboxSubscriptions: (...args: unknown[]) => mockHasProcessedPlaySandboxSubscriptions(...args),
   hasRestoredServerEntitlement: (...args: unknown[]) => mockHasRestoredServerEntitlement(...args),
 }));
 
@@ -326,6 +352,7 @@ jest.mock('@edutu/core/src/services/payments', () => ({
   isRevenueCatAvailableForBuild: () => mockRevenueCatBuildConfigured,
   initRevenueCat: (...args: unknown[]) => mockInitRevenueCat(...args),
   getOfferings: (...args: unknown[]) => mockGetOfferings(...args),
+  getPlanPackages: async () => (await mockGetOfferings())?.availablePackages || [],
   purchasePackage: (...args: unknown[]) => mockPurchasePackage(...args),
   restorePurchases: (...args: unknown[]) => mockRestorePurchases(...args),
   purchaseCredits: jest.fn(async () => ({ success: true })),
@@ -364,7 +391,8 @@ function daysFromNow(days: number): string {
 }
 
 describe('mobile engagement routes', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await AsyncStorage.removeItem('edutu:pending-auto-apply-purchase:user-1');
     mockPush.mockClear();
     mockReplace.mockClear();
     mockGetToken.mockClear();
@@ -380,8 +408,11 @@ describe('mobile engagement routes', () => {
     mockGetOfferings.mockClear();
     mockPurchasePackage.mockClear();
     mockCreatePurchaseFulfillmentCheck.mockReset().mockResolvedValue(mockConfirmPurchase);
+    mockHasProcessedPlaySandboxSubscriptions.mockReset().mockResolvedValue(false);
     mockHasRestoredServerEntitlement.mockReset().mockResolvedValue(false);
     mockConfirmPurchase.mockReset().mockResolvedValue(false);
+    mockAutoApplyAllowance.mockReset();
+    mockPaywallSource = undefined;
     mockRestorePurchases.mockClear();
     mockFetchMarketplaceEntitlements.mockReset();
     mockFetchMarketplaceEntitlements.mockResolvedValue([]);
@@ -437,7 +468,7 @@ describe('mobile engagement routes', () => {
 
     const { getAllByText, getByText, queryByText } = render(<SavedScreen />);
 
-    await waitFor(() => expect(getByText('Saved Opportunities')).toBeTruthy());
+    await waitFor(() => expect(getByText('All (2)')).toBeTruthy(), { timeout: 10000 });
     expect(getByText('All (2)')).toBeTruthy();
     expect(getByText('Urgent (1)')).toBeTruthy();
     expect(getByText('Upcoming (1)')).toBeTruthy();
@@ -479,7 +510,7 @@ describe('mobile engagement routes', () => {
     ];
     mockUnreadCount = 1;
 
-    const { getByText } = render(<NotificationsScreen />);
+    const { getByText, getByRole, queryByText } = render(<NotificationsScreen />);
 
     await waitFor(() => expect(getByText('Notifications')).toBeTruthy());
     expect(getByText('Add a password to your account')).toBeTruthy();
@@ -491,8 +522,31 @@ describe('mobile engagement routes', () => {
     fireEvent.press(getByText('Set password'));
     expect(mockPush).toHaveBeenCalledWith('/profile/settings');
 
+    fireEvent.press(getByRole('button', { name: 'Unread (1)' }));
+    expect(getByRole('button', { name: 'Unread (1)' }).props.accessibilityState.selected).toBe(true);
+    expect(queryByText('Add a password to your account')).toBeNull();
+    expect(queryByText('Edutu news and guides')).toBeNull();
+
     fireEvent.press(getByText('Finish your goal'));
     expect(mockMarkAsRead).toHaveBeenCalledWith('notif-1');
+  });
+
+  it.each([
+    ['Auto Apply needs a PDF', 'The internship application needs a PDF to continue.'],
+    ['Statement of purpose needed', 'The internship application needs your statement of purpose to continue.'],
+  ])('opens the current Auto Apply attempt and marks the alert read for %s', (title, body) => {
+    const id = 'a0000000-0000-4000-8000-000000000009';
+    mockNotifications = [{
+      id: 'auto-apply-1', kind: 'application-status', title,
+      body, severity: 'info', readAt: null,
+      createdAt: '2026-06-22T00:00:00.000Z',
+      metadata: { source: 'auto-apply-action', attemptId: id, attemptVersion: 6, url: '/opportunities/wrong' },
+    }];
+    const { getByText } = render(<NotificationsScreen />);
+    expect(mockRefreshNotifications).toHaveBeenCalled();
+    fireEvent.press(getByText(title));
+    expect(mockMarkAsRead).toHaveBeenCalledWith('auto-apply-1');
+    expect(mockPush).toHaveBeenCalledWith('/auto-apply/' + id + '?notice=6');
   });
 
   it('shows wallet balances, transactions, and paywall routes', async () => {
@@ -604,7 +658,8 @@ describe('mobile engagement routes', () => {
 
   it('captures the selected tier before charging and keeps an unfulfilled upgrade pending', async () => {
     mockInitRevenueCat.mockResolvedValue(true);
-    const pkg = { identifier: '$rc_monthly', product: { identifier: 'pro_monthly', priceString: '$5.00', price: 5 } };
+    const productId = Platform.OS === 'android' ? 'edutu_pro_v1:monthly-auto' : 'edutu_pro_monthly_v1';
+    const pkg = { identifier: '$rc_monthly', product: { identifier: productId, priceString: '$15.00', price: 15, currencyCode: 'USD' } };
     mockGetOfferings.mockResolvedValue({ availablePackages: [pkg] });
     mockPurchasePackage.mockResolvedValue({ success: true });
     const alert = jest.spyOn(Alert, 'alert');
@@ -614,13 +669,178 @@ describe('mobile engagement routes', () => {
       await waitFor(() => expect(mockGetOfferings).toHaveBeenCalled());
       fireEvent.press(getByText(/^Start /));
       await waitFor(() => expect(mockPurchasePackage).toHaveBeenCalledWith(pkg));
-      expect(mockCreatePurchaseFulfillmentCheck).toHaveBeenCalledWith(expect.anything(), 'user-1', 'pro');
+      expect(mockCreatePurchaseFulfillmentCheck).toHaveBeenCalledWith(expect.anything(), 'user-1', 'pro', expect.any(Function));
       expect(mockCreatePurchaseFulfillmentCheck.mock.invocationCallOrder[0]).toBeLessThan(mockPurchasePackage.mock.invocationCallOrder[0]);
       await waitFor(() => expect(mockConfirmPurchase).toHaveBeenCalled());
       await waitFor(() => expect(alert).toHaveBeenCalledWith(
         'Payment is still processing', expect.any(String), expect.any(Array),
       ));
     } finally { alert.mockRestore(); }
+  });
+
+  it('shows plans that add Auto Apply attempts and checks the allowance again before the store purchase', async () => {
+    mockPaywallSource = 'auto-apply';
+    const current = { monthlyLimit: 3, used: 5, resetAt: '2026-12-01T00:00:00Z' };
+    mockAutoApplyAllowance
+      .mockResolvedValueOnce({ ...current, upgradeOptions: [
+        { tier: 'lite', monthlyLimit: 5 }, { tier: 'pro', monthlyLimit: 8 },
+      ] })
+      .mockResolvedValue({ ...current, upgradeOptions: [{ tier: 'pro', monthlyLimit: 7 }] });
+    mockInitRevenueCat.mockResolvedValue(true);
+    const productId = Platform.OS === 'android' ? 'edutu_pro_v1:monthly-auto' : 'edutu_pro_monthly_v1';
+    const pkg = { identifier: '$rc_monthly', product: { identifier: productId, priceString: '$15.00', price: 15, currencyCode: 'USD' } };
+    mockGetOfferings.mockResolvedValue({ availablePackages: [pkg] });
+    mockPurchasePackage.mockResolvedValue({ success: false, error: 'User cancelled' });
+    const { findByText, queryByText, queryByLabelText } = render(<PaywallScreen />);
+
+    expect(await findByText('Get more Auto Apply attempts')).toBeTruthy();
+    expect(await findByText('8 Auto Apply attempts per month')).toBeTruthy();
+    expect(queryByText('Lite')).toBeNull();
+    expect(queryByText('Scholar')).toBeNull();
+    expect(queryByLabelText('Weekly')).toBeNull();
+    expect(queryByLabelText('Yearly')).toBeNull();
+    fireEvent.press(await findByText(/^Start Pro /));
+    expect(await findByText('7 Auto Apply attempts per month')).toBeTruthy();
+    expect(await findByText(/Auto Apply options changed/)).toBeTruthy();
+    expect(mockPurchasePackage).not.toHaveBeenCalled();
+
+    fireEvent.press(await findByText(/^Start Pro /));
+    await waitFor(() => expect(mockPurchasePackage).toHaveBeenCalledWith(pkg));
+    expect(mockAutoApplyAllowance).toHaveBeenCalledTimes(3);
+  });
+
+  it('lets the learner return when their upgraded Auto Apply allowance is already active', async () => {
+    mockPaywallSource = 'auto-apply';
+    mockAutoApplyAllowance.mockResolvedValue({
+      monthlyLimit: 8, used: 3, resetAt: '2026-12-01T00:00:00Z',
+      upgradeOptions: [{ tier: 'scholar', monthlyLimit: 20 }],
+    });
+    const { findByText, queryByText } = render(<PaywallScreen />);
+    expect(await findByText('You have 5 Auto Apply attempts available this month.')).toBeTruthy();
+    expect(queryByText(/^Start /)).toBeNull();
+    expect(mockPurchasePackage).not.toHaveBeenCalled();
+  });
+
+  it('checks a pending Auto Apply purchase again without restarting checkout and refreshes delayed allowance', async () => {
+    mockPaywallSource = 'auto-apply';
+    const current = { monthlyLimit: 3, used: 3, resetAt: '2026-12-01T00:00:00Z',
+      upgradeOptions: [{ tier: 'pro', monthlyLimit: 8 }] };
+    mockAutoApplyAllowance.mockResolvedValue(current);
+    mockInitRevenueCat.mockResolvedValue(true);
+    const productId = Platform.OS === 'android' ? 'edutu_pro_v1:monthly-auto' : 'edutu_pro_monthly_v1';
+    const pkg = { identifier: '$rc_monthly', product: { identifier: productId, priceString: '$15.00', price: 15, currencyCode: 'USD' } };
+    mockGetOfferings.mockResolvedValue({ availablePackages: [pkg] });
+    mockPurchasePackage.mockResolvedValue({ success: true });
+    mockConfirmPurchase.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const { findByText, queryByText } = render(<PaywallScreen />);
+
+    fireEvent.press(await findByText(/^Start Pro /));
+    expect(await findByText('The store accepted your purchase. Edutu is waiting for payment confirmation.')).toBeTruthy();
+    expect(queryByText(/^Start /)).toBeNull();
+    fireEvent.press(await findByText('Check payment'));
+    expect(await findByText('Your plan is active. Your current Auto Apply allowance has no attempts available.')).toBeTruthy();
+
+    mockAutoApplyAllowance.mockResolvedValue({ ...current, monthlyLimit: 8, upgradeOptions: [] });
+    fireEvent.press(await findByText('Refresh allowance'));
+    expect(await findByText('You have 5 Auto Apply attempts available this month.')).toBeTruthy();
+    expect(mockConfirmPurchase).toHaveBeenCalledTimes(2);
+    expect(mockPurchasePackage).toHaveBeenCalledTimes(1);
+  });
+
+  it('recovers an accepted Auto Apply purchase after reopening the paywall', async () => {
+    mockPaywallSource = 'auto-apply';
+    const current = { monthlyLimit: 3, used: 3, resetAt: '2026-12-01T00:00:00Z',
+      upgradeOptions: [{ tier: 'pro', monthlyLimit: 8 }] };
+    mockAutoApplyAllowance.mockResolvedValue(current);
+    mockInitRevenueCat.mockResolvedValue(true);
+    const productId = Platform.OS === 'android' ? 'edutu_pro_v1:monthly-auto' : 'edutu_pro_monthly_v1';
+    const pkg = { identifier: '$rc_monthly', product: { identifier: productId, priceString: '$15.00', price: 15, currencyCode: 'USD' } };
+    mockGetOfferings.mockResolvedValue({ availablePackages: [pkg] });
+    mockPurchasePackage.mockResolvedValue({ success: true });
+    mockConfirmPurchase.mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockImplementationOnce(async () => {
+      mockAutoApplyAllowance.mockResolvedValue({ ...current, monthlyLimit: 8, upgradeOptions: [] });
+      return true;
+    });
+    const key = 'edutu:pending-auto-apply-purchase:user-1';
+    const first = render(<PaywallScreen />);
+    fireEvent.press(await first.findByText(/^Start Pro /));
+    await first.findByText('Check payment');
+    expect(JSON.parse((await AsyncStorage.getItem(key))!)).toEqual({ tier: 'pro' });
+    first.unmount();
+
+    const reopened = render(<PaywallScreen />);
+    expect(await reopened.findByText('The store accepted your purchase. Edutu is waiting for payment confirmation.')).toBeTruthy();
+    expect(reopened.queryByText(/^Start /)).toBeNull();
+    fireEvent.press(await reopened.findByText('Check payment'));
+    expect(await reopened.findByText('You have 5 Auto Apply attempts available this month.')).toBeTruthy();
+    expect(mockPurchasePackage).toHaveBeenCalledTimes(1);
+    expect(mockConfirmPurchase).toHaveBeenCalledTimes(3);
+    expect(await AsyncStorage.getItem(key)).toBeNull();
+  });
+
+  it('keeps an App Store test transaction out of live Auto Apply purchase recovery', async () => {
+    mockPaywallSource = 'auto-apply';
+    mockAutoApplyAllowance.mockResolvedValue({ monthlyLimit: 3, used: 3, resetAt: '2026-12-01T00:00:00Z',
+      upgradeOptions: [{ tier: 'pro', monthlyLimit: 8 }] });
+    mockInitRevenueCat.mockResolvedValue(true);
+    const productId = Platform.OS === 'android' ? 'edutu_pro_v1:monthly-auto' : 'edutu_pro_monthly_v1';
+    mockGetOfferings.mockResolvedValue({ availablePackages: [
+      { identifier: '$rc_monthly', product: { identifier: productId, priceString: '$15.00', price: 15, currencyCode: 'USD' } },
+    ] });
+    mockPurchasePackage.mockResolvedValue({ success: true,
+      customerInfo: { entitlements: { active: { pro: { store: 'APP_STORE', isSandbox: true } } } } });
+    const alert = jest.spyOn(Alert, 'alert');
+    try {
+      const screen = render(<PaywallScreen />);
+      fireEvent.press(await screen.findByText(/^Start Pro /));
+      await waitFor(() => expect(alert).toHaveBeenCalledWith('Store test purchase received', expect.any(String)));
+      expect(mockConfirmPurchase).not.toHaveBeenCalled();
+      expect(await AsyncStorage.getItem('edutu:pending-auto-apply-purchase:user-1')).toBeNull();
+    } finally {
+      alert.mockRestore();
+    }
+  });
+
+  it.each([
+    [3, 'You have 5 Auto Apply attempts available this month.'],
+    [8, 'Your plan is active. Your current Auto Apply allowance has no attempts available.'],
+  ])('shows the confirmed plan and current allowance after purchase with %i attempts used', async (used, message) => {
+    mockPaywallSource = 'auto-apply';
+    const current = { monthlyLimit: 3, used: 3, resetAt: '2026-12-01T00:00:00Z' };
+    mockAutoApplyAllowance.mockResolvedValue({
+      ...current, upgradeOptions: [{ tier: 'pro', monthlyLimit: 8 }],
+    });
+    mockInitRevenueCat.mockResolvedValue(true);
+    const productId = Platform.OS === 'android' ? 'edutu_pro_v1:monthly-auto' : 'edutu_pro_monthly_v1';
+    const pkg = { identifier: '$rc_monthly', product: { identifier: productId, priceString: '$15.00', price: 15, currencyCode: 'USD' } };
+    mockGetOfferings.mockResolvedValue({ availablePackages: [pkg] });
+    mockPurchasePackage.mockResolvedValue({ success: true });
+    mockConfirmPurchase.mockImplementation(async () => {
+      mockAutoApplyAllowance.mockResolvedValue({ ...current, used, monthlyLimit: 8, upgradeOptions: [{ tier: 'scholar', monthlyLimit: 12 }] });
+      return true;
+    });
+    const { findByText, queryByText } = render(<PaywallScreen />);
+
+    fireEvent.press(await findByText(/^Start Pro /));
+    expect(await findByText(message)).toBeTruthy();
+    expect(await findByText('Back to Auto Apply')).toBeTruthy();
+    expect(queryByText(/^Start /)).toBeNull();
+    expect(mockPurchasePackage).toHaveBeenCalledWith(pkg);
+    expect(mockConfirmPurchase).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries a failed checkout catalog fetch without starting a purchase', async () => {
+    const fetchCatalog = jest.mocked(fetchSubscriptionCatalog);
+    fetchCatalog.mockRejectedValueOnce(new Error('Offline'));
+    mockInitRevenueCat.mockResolvedValue(true);
+    mockGetOfferings.mockResolvedValue({ availablePackages: [] });
+    const { findByText, getByLabelText, queryByText } = render(<PaywallScreen />);
+    expect(await findByText('Plans are temporarily unavailable.')).toBeTruthy();
+    const callsBeforeRetry = fetchCatalog.mock.calls.length;
+    fireEvent.press(getByLabelText('Retry loading plans'));
+    await waitFor(() => expect(fetchCatalog).toHaveBeenCalledTimes(callsBeforeRetry + 1));
+    await waitFor(() => expect(queryByText('Plans are temporarily unavailable.')).toBeNull());
+    expect(mockPurchasePackage).not.toHaveBeenCalled();
   });
 
   it('renders the paywall, shows premium messaging, and surfaces subscribe handling', async () => {
@@ -631,7 +851,7 @@ describe('mobile engagement routes', () => {
     // Supabase pro-status lookup) so the paywall renders past its loader.
     mockUserState = { user: null };
 
-    const { getByText } = render(<PaywallScreen />);
+    const { getByText, queryByText } = render(<PaywallScreen />);
 
     await waitFor(() => expect(getByText('Your next opportunity')).toBeTruthy());
     // Offerings fail to load in this environment: once IAP loading settles the
@@ -643,11 +863,8 @@ describe('mobile engagement routes', () => {
     expect(
       getByText('Subscriptions are temporarily unavailable. Please try again in a moment.'),
     ).toBeTruthy();
-    expect(getByText('Restore purchases')).toBeTruthy();
-
-    // Restore is wired to the RevenueCat restore flow.
-    fireEvent.press(getByText('Restore purchases'));
-    await waitFor(() => expect(mockRestorePurchases).toHaveBeenCalled());
+    expect(queryByText('Restore purchases')).toBeNull();
+    expect(mockRestorePurchases).not.toHaveBeenCalled();
   });
 
   it('does not report restoration complete until the server confirms access', async () => {
@@ -685,8 +902,33 @@ describe('mobile engagement routes', () => {
       const { getByText } = render(<PaywallScreen />);
       await waitFor(() => expect(getByText('Restore purchases')).toBeTruthy());
       fireEvent.press(getByText('Restore purchases'));
-      await waitFor(() => expect(mockHasRestoredServerEntitlement).toHaveBeenCalledWith(expect.anything(), 'user-1', ['pro']));
+      await waitFor(() => expect(mockHasRestoredServerEntitlement).toHaveBeenCalledWith(expect.anything(), 'user-1', ['pro'], expect.any(Function)));
       await waitFor(() => expect(alert).toHaveBeenCalledWith('Restored', 'Your purchases have been restored.'));
+    } finally { alert.mockRestore(); }
+  });
+
+  it('verifies Play sandbox checkout and restore without confirming live access', async () => {
+    mockInitRevenueCat.mockResolvedValue(true);
+    const productId = Platform.OS === 'android' ? 'edutu_pro_v1:monthly-auto' : 'edutu_pro_monthly_v1';
+    const product = { identifier: productId, priceString: '$15.00', price: 15, currencyCode: 'USD' };
+    const entitlement = { isSandbox: true, store: 'PLAY_STORE' };
+    const result = { success: true, customerInfo: { entitlements: { active: { pro: entitlement } } } };
+    mockGetOfferings.mockResolvedValue({ availablePackages: [{ identifier: '$rc_monthly', product }] });
+    mockPurchasePackage.mockResolvedValue(result);
+    mockRestorePurchases.mockResolvedValue(result);
+    mockHasProcessedPlaySandboxSubscriptions.mockResolvedValue(true);
+    const alert = jest.spyOn(Alert, 'alert');
+    try {
+      const { findByText, getByText } = render(<PaywallScreen />);
+      fireEvent.press(await findByText(/^Start Pro Monthly.*\$15/));
+      await waitFor(() => expect(alert).toHaveBeenCalledWith('Sandbox purchase verified'));
+      expect(mockHasProcessedPlaySandboxSubscriptions).toHaveBeenCalledWith([entitlement], expect.any(Function), productId);
+
+      fireEvent.press(getByText('Restore purchases'));
+      await waitFor(() => expect(alert).toHaveBeenCalledWith('Sandbox restore verified'));
+      expect(mockHasProcessedPlaySandboxSubscriptions).toHaveBeenCalledWith([entitlement], expect.any(Function));
+      expect(mockConfirmPurchase).not.toHaveBeenCalled();
+      expect(mockHasRestoredServerEntitlement).not.toHaveBeenCalled();
     } finally { alert.mockRestore(); }
   });
 

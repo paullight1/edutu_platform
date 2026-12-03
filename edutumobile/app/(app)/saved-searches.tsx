@@ -300,7 +300,7 @@ export default function SavedSearchesScreen() {
         style={{ flex: 1, backgroundColor: colors.background }}
         edges={["top", "left", "right"]}
       >
-        <ScreenHeader title={t("alerts.title")} showBack />
+        <ScreenHeader flat title={t("alerts.title")} showBack />
         <View style={styles.loadingContainer}>
           <BrandedLoader label={t("alerts.loading")} />
         </View>
@@ -315,7 +315,7 @@ export default function SavedSearchesScreen() {
       style={{ flex: 1, backgroundColor: colors.background }}
       edges={["top", "left", "right"]}
     >
-      <ScreenHeader
+      <ScreenHeader flat
         title={t("alerts.title")}
         subtitle={
           isEmpty
@@ -440,7 +440,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 13,
     paddingVertical: 11,
   },
-  warningText: { flex: 1, fontSize: 12.5, lineHeight: 18, fontWeight: "600" },
+  warningText: { flex: 1, fontSize: 12.5, lineHeight: 18, fontWeight: '500' },
   newBtn: {
     borderWidth: 1,
     borderStyle: "dashed",
@@ -455,7 +455,7 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingVertical: 13,
   },
-  newBtnText: { fontSize: 14, fontWeight: "700" },
+  newBtnText: { fontSize: 14, fontWeight: '500' },
   emptyWrap: { paddingTop: 4 },
   emptyIntro: { alignItems: "center", paddingHorizontal: 8, marginBottom: 20 },
   emptyIcon: {
@@ -467,7 +467,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginBottom: 14,
   },
-  emptyTitle: { fontSize: 18, fontWeight: "800" },
+  emptyTitle: { fontSize: 18, fontWeight: '500' },
   emptyBody: { fontSize: 13.5, lineHeight: 20, textAlign: "center", marginTop: 6 },
   emptyLink: { alignSelf: "center", marginTop: 4 },
   emptyLinkInner: {
@@ -477,5 +477,5 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
   },
-  emptyLinkText: { fontSize: 13.5, fontWeight: "600", textDecorationLine: "underline" },
+  emptyLinkText: { fontSize: 13.5, fontWeight: '500', textDecorationLine: "underline" },
 });

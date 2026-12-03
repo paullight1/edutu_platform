@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, Alert, Modal, ScrollView, StyleSheet, Platform } from 'react-native';
-import { Check, ChevronDown, Globe, X } from 'lucide-react-native';
+import { Check, ChevronDown, X } from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';
 import { haptics } from '../../lib/haptics';
 import { useTheme } from '../context/ThemeContext';
@@ -26,12 +26,12 @@ function getFlagEmoji(langCode: string): string {
  */
 export function LanguageSelector() {
     const { t } = useTranslation('settings');
-    const { isDark, colors } = useTheme();
+    const { colors } = useTheme();
     const [currentLang, setCurrentLang] = useState<LanguageCode>(getCurrentLanguage());
     const [open, setOpen] = useState(false);
 
     const textPrimary = colors.foreground;
-    const textSecondary = isDark ? '#94A3B8' : '#64748B';
+    const textSecondary = colors.textSecondary;
 
     const active = SUPPORTED_LANGUAGES.find((lang) => lang.code === currentLang);
 
@@ -67,12 +67,8 @@ export function LanguageSelector() {
                 accessibilityValue={{ text: active?.nativeName ?? currentLang }}
                 accessibilityHint={t('language.desc')}
             >
-                <View style={styles.rowIcon}>
-                    <Globe size={20} color="#818cf8" />
-                </View>
                 <View style={styles.rowTextWrap}>
                     <Text style={[styles.rowLabel, { color: textPrimary }]}>{t('language.label')}</Text>
-                    <Text style={[styles.rowDesc, { color: textSecondary }]}>{t('language.desc')}</Text>
                 </View>
                 <View style={styles.rowValue}>
                     <Text style={styles.flag}>{getFlagEmoji(currentLang)}</Text>
@@ -118,7 +114,7 @@ export function LanguageSelector() {
                                             <Text
                                                 style={[styles.optionNative, {
                                                     color: selected ? colors.accent : textPrimary,
-                                                    fontWeight: selected ? '800' : '600',
+                                                    fontWeight: '500',
                                                 }]}
                                                 numberOfLines={1}
                                             >
@@ -149,15 +145,10 @@ const styles = StyleSheet.create({
         flexDirection: 'row', alignItems: 'center',
         paddingVertical: 14, paddingHorizontal: 16,
     },
-    rowIcon: {
-        width: 40, height: 40, borderRadius: 11, backgroundColor: 'rgba(99,102,241,0.12)',
-        alignItems: 'center', justifyContent: 'center', marginRight: 14,
-    },
     rowTextWrap: { flex: 1, paddingRight: 8 },
-    rowLabel: { fontSize: 15, fontWeight: '600' },
-    rowDesc: { fontSize: 12, marginTop: 2 },
+    rowLabel: { fontSize: 15, fontWeight: '500' },
     rowValue: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '38%' },
-    rowValueText: { fontSize: 14, fontWeight: '600', flexShrink: 1 },
+    rowValueText: { fontSize: 14, fontWeight: '500', flexShrink: 1 },
     flag: { fontSize: 20 },
 
     backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end' },
@@ -169,7 +160,7 @@ const styles = StyleSheet.create({
         flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
         paddingHorizontal: 12, paddingVertical: 14,
     },
-    sheetTitle: { fontSize: 16, fontWeight: '800' },
+    sheetTitle: { fontSize: 16, fontWeight: '500' },
     list: { paddingHorizontal: 4 },
     option: {
         flexDirection: 'row', alignItems: 'center', gap: 12,

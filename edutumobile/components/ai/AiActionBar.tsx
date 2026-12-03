@@ -65,10 +65,11 @@ type AiActionBarProps = {
   onUpgrade?: () => void;
   /**
    * `pill` (default) is the original free-flowing chip row. `tile` renders the
-   * actions as equal cells of the opportunity page's AI assist grid, so they
-   * line up with the sibling rows around them. Requires `icon` on each action.
+   * actions as equal cells of the opportunity page's AI assist grid. Requires
+   * `icon` on each action. `columns` keeps the pill content in equal-width
+   * buttons with wrapping labels.
    */
-  variant?: 'pill' | 'tile';
+  variant?: 'pill' | 'tile' | 'columns';
 };
 
 /**
@@ -155,6 +156,7 @@ export function AiActionBar({
         onPress={() => handlePress(action)}
         style={({ pressed }) => [
           styles.pill,
+          variant === 'columns' && styles.column,
           {
             // A soft tint of the accent — not `accentLight`, which is a
             // fully-saturated indigo in the light palette and rendered
@@ -170,7 +172,8 @@ export function AiActionBar({
         ) : (
           <AiOrbBadge size={18} />
         )}
-        <Text style={[styles.pillLabel, { color: colors.primary }]} numberOfLines={1}>
+        <Text style={[styles.pillLabel, variant === 'columns' && styles.columnLabel, { color: colors.primary }]}
+          numberOfLines={variant === 'columns' ? undefined : 1}>
           {action.label}
         </Text>
       </Pressable>
@@ -325,10 +328,10 @@ export function AiActionBar({
   }
 
   return (
-    <View style={styles.row}>
-      {buttons}
+    <>
+      <View style={[styles.row, variant === 'columns' && styles.columns]}>{buttons}</View>
       {sheet}
-    </View>
+    </>
   );
 }
 
@@ -338,6 +341,9 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 8,
   },
+  columns: { flexWrap: 'nowrap' },
+  column: { flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: 10, borderRadius: 13 },
+  columnLabel: { flex: 1, minWidth: 0 },
   pill: {
     flexDirection: 'row',
     alignItems: 'center',

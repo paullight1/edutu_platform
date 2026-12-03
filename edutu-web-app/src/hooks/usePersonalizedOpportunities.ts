@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth as useClerkAuth } from "@clerk/clerk-react";
 import {
-  fetchOpportunities,
-  fetchOpportunityRecommendations,
+  fetchDashboardPicks,
+  isOpportunityExpired,
+  parseOpportunityDeadline,
   type PersonalizedOpportunity,
 } from "../services/opportunities";
 import {
@@ -10,21 +11,27 @@ import {
   isInvalidOrExpiredTokenError,
 } from "../lib/clerkToken";
 import {
-  evaluateMatch,
   formatUserProfileForRecommendations,
   type UserProfileForRecommendations,
 } from "../services/personalizedRecommendations";
 import {
+  clearServerMatches,
   primeServerMatches,
   toMatchReasons,
 } from "../services/serverMatchStore";
 import { anchorFeedOrder } from "../services/feedAnchor";
 import type { AppUser } from "../types/user";
 
-const RECO_CACHE_KEY = "edutu:recommendations:v1";
+const RECO_CACHE_KEY = "edutu:recommendations:v3";
 const RECO_FRESH_MS = 10 * 60 * 1000;
 
 interface RecommendationCacheEntry {
+  userKey: string;
+  savedAt: number;
+  data: PersonalizedOpportunity[];
+}
+
+interface VerifiedRecommendationState {
   userKey: string;
   savedAt: number;
   data: PersonalizedOpportunity[];
@@ -39,6 +46,7 @@ let recommendationMemoryCache: RecommendationCacheEntry | null = null;
  */
 export function clearRecommendationCache() {
   recommendationMemoryCache = null;
+  clearServerMatches();
   try {
     window.sessionStorage.removeItem(RECO_CACHE_KEY);
   } catch {
@@ -61,16 +69,18 @@ function primeServerMatchesFromRecommendations(
       score: item.matchScore,
       reasons: toMatchReasons(item),
       risks: item.matchRisks,
+      eligibilityStatus: item.eligibilityStatus,
+      eligibilityPolicy: item.eligibilityPolicy,
     })),
   );
 }
 
 // The recommendations endpoint is keyed by the authenticated user only (the
-// request body carries no preferences), so a short-lived per-user cache makes
-// dashboard revisits instant without changing what the user would see.
+// request body carries no preferences), so the cache key includes the full
+// profile fingerprint. A profile edit must never reuse the prior match set.
 function readRecommendationCache(
   userKey: string,
-): PersonalizedOpportunity[] | null {
+): RecommendationCacheEntry | null {
   const now = Date.now();
 
   if (
@@ -78,22 +88,30 @@ function readRecommendationCache(
     recommendationMemoryCache.userKey === userKey &&
     now - recommendationMemoryCache.savedAt < RECO_FRESH_MS
   ) {
-    return recommendationMemoryCache.data;
+    const verifiedData = recommendationMemoryCache.data.filter(
+      isVerifiedRecommendation,
+    );
+    return verifiedData.length > 0
+      ? { ...recommendationMemoryCache, data: verifiedData }
+      : null;
   }
 
   try {
     const raw = window.sessionStorage.getItem(RECO_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as RecommendationCacheEntry;
+    const verifiedData = Array.isArray(parsed?.data)
+      ? parsed.data.filter(isVerifiedRecommendation)
+      : [];
     if (
       parsed?.userKey === userKey &&
       typeof parsed.savedAt === "number" &&
       now - parsed.savedAt < RECO_FRESH_MS &&
-      Array.isArray(parsed.data) &&
-      parsed.data.length > 0
+      verifiedData.length > 0
     ) {
-      recommendationMemoryCache = parsed;
-      return parsed.data;
+      const verifiedEntry = { ...parsed, data: verifiedData };
+      recommendationMemoryCache = verifiedEntry;
+      return verifiedEntry;
     }
   } catch {
     // Session storage unavailable — memory cache already checked.
@@ -124,6 +142,36 @@ interface UsePersonalizedOpportunitiesState {
   loading: boolean;
   error: string | null;
   userPreferences: UserProfileForRecommendations | null;
+  awaitingCatalogReview?: boolean;
+}
+
+function isVerifiedRecommendation(
+  value: unknown,
+): value is PersonalizedOpportunity {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Partial<PersonalizedOpportunity>;
+  return (
+    typeof item.opportunity?.id === "string" &&
+    item.eligibilityStatus === "matched" &&
+    item.eligibilityPolicy === "profile_checked_v1"
+  );
+}
+
+function isCurrentVerifiedRecommendation(
+  value: unknown,
+): value is PersonalizedOpportunity {
+  const deadline = isVerifiedRecommendation(value)
+    ? value.opportunity.deadline
+    : null;
+  return (
+    isVerifiedRecommendation(value) &&
+    !isOpportunityExpired(value.opportunity) &&
+    (!deadline || parseOpportunityDeadline(deadline) !== null)
+  );
+}
+
+function profileCacheKey(profile: UserProfileForRecommendations): string {
+  return `${profile.id}:${JSON.stringify(profile)}`;
 }
 
 export interface UsePersonalizedOpportunitiesResult extends UsePersonalizedOpportunitiesState {
@@ -139,7 +187,7 @@ export interface UsePersonalizedOpportunitiesResult extends UsePersonalizedOppor
 }
 
 export function usePersonalizedOpportunities(): UsePersonalizedOpportunitiesResult {
-  const [{ data, loading, error, userPreferences }, setState] =
+  const [{ data, loading, error, userPreferences, awaitingCatalogReview }, setState] =
     useState<UsePersonalizedOpportunitiesState>({
       data: [],
       loading: true,
@@ -148,41 +196,75 @@ export function usePersonalizedOpportunities(): UsePersonalizedOpportunitiesResu
     });
 
   const [refreshIndex, setRefreshIndex] = useState(0);
-  const { getToken, isSignedIn } = useClerkAuth();
+  const { getToken, isSignedIn, userId: signedInUserId } = useClerkAuth();
 
   // Latest rendered feed, readable inside the async fetch without adding
   // `data` to the effect deps (which would retrigger the load).
   const dataRef = useRef(data);
   dataRef.current = data;
+  const verifiedDataRef = useRef<VerifiedRecommendationState | null>(null);
 
   useEffect(() => {
     let isActive = true;
 
+    if (
+      !isSignedIn ||
+      (signedInUserId &&
+        userPreferences &&
+        userPreferences.id !== signedInUserId)
+    ) {
+      // Clerk identity changes must remove the previous user's feed before the
+      // next profile arrives. A previous user's match is never a valid blank
+      // state for the current account.
+      clearRecommendationCache();
+      verifiedDataRef.current = null;
+      setState({
+        data: [],
+        loading: false,
+        error: null,
+        userPreferences: null,
+      });
+      return;
+    }
+
     if (!userPreferences) {
-      // If no user preferences, we can't personalize opportunities
+      // If no user preferences, wait for the profile bridge instead of
+      // populating this feed from the public catalog.
       setState((prev) => ({
         ...prev,
-        loading: false,
+        loading: isSignedIn,
         data: [],
       }));
       return;
     }
     const activePreferences = userPreferences;
-    const cacheKey = activePreferences.id || "anonymous";
+    const cacheKey = profileCacheKey(activePreferences);
 
     // Serve a fresh cached run instantly — no token round-trip, no skeleton
     // flash when the dashboard remounts or the profile object is re-derived.
     if (refreshIndex === 0) {
-      const cachedRecommendations = readRecommendationCache(cacheKey);
-      if (cachedRecommendations) {
-        primeServerMatchesFromRecommendations(cacheKey, cachedRecommendations);
-        setState({
-          data: cachedRecommendations,
-          loading: false,
-          error: null,
-          userPreferences: activePreferences,
-        });
-        return;
+      const cachedEntry = readRecommendationCache(cacheKey);
+      if (cachedEntry) {
+        const cachedRecommendations = cachedEntry.data.filter(
+          isCurrentVerifiedRecommendation,
+        );
+        if (cachedRecommendations.length === 0) {
+          clearRecommendationCache();
+        } else {
+          primeServerMatchesFromRecommendations(activePreferences.id, cachedRecommendations);
+          verifiedDataRef.current = {
+            userKey: cacheKey,
+            savedAt: cachedEntry.savedAt,
+            data: cachedRecommendations,
+          };
+          setState({
+            data: cachedRecommendations,
+            loading: false,
+            error: null,
+            userPreferences: activePreferences,
+          });
+          return;
+        }
       }
     }
 
@@ -196,13 +278,10 @@ export function usePersonalizedOpportunities(): UsePersonalizedOpportunitiesResu
       // Use the cached Clerk token first; only force a refresh when the API
       // rejects it. Saves a Clerk round-trip on every feed load.
       const token = await getProductApiToken(getToken);
-      if (!token) return null;
+      if (!token) throw new Error("Sign in to load your matches.");
 
       try {
-        return await fetchOpportunityRecommendations(token, {
-          limit: 48,
-          minMatchScore: 0,
-        });
+        return await fetchDashboardPicks(token);
       } catch (err) {
         if (!isInvalidOrExpiredTokenError(err)) {
           throw err;
@@ -211,10 +290,7 @@ export function usePersonalizedOpportunities(): UsePersonalizedOpportunitiesResu
           forceRefresh: true,
         });
         if (!freshToken) throw err;
-        return fetchOpportunityRecommendations(freshToken, {
-          limit: 48,
-          minMatchScore: 0,
-        });
+        return fetchDashboardPicks(freshToken);
       }
     }
 
@@ -223,14 +299,21 @@ export function usePersonalizedOpportunities(): UsePersonalizedOpportunitiesResu
 
       if (isSignedIn) {
         try {
-          const recommendations = await requestRecommendationsWithRetry();
+          const { recommendations, awaitingCatalogReview } = await requestRecommendationsWithRetry();
 
           if (!isActive) {
             return;
           }
 
-          if (recommendations && recommendations.length > 0) {
-            primeServerMatchesFromRecommendations(cacheKey, recommendations);
+          const verifiedRecommendations = (recommendations ?? []).filter(
+            isCurrentVerifiedRecommendation,
+          );
+
+          if (verifiedRecommendations.length > 0) {
+            primeServerMatchesFromRecommendations(
+              activePreferences.id,
+              verifiedRecommendations,
+            );
 
             // Background revalidate over an already-rendered feed: keep the
             // user's current card order stable (adopting fresh data) instead
@@ -240,12 +323,17 @@ export function usePersonalizedOpportunities(): UsePersonalizedOpportunitiesResu
               refreshIndex === 0 && previousData.length > 0
                 ? anchorFeedOrder(
                     previousData,
-                    recommendations,
+                    verifiedRecommendations,
                     (item) => item.opportunity.id,
                   )
-                : recommendations;
+                : verifiedRecommendations;
 
             writeRecommendationCache(cacheKey, nextData);
+            verifiedDataRef.current = {
+              userKey: cacheKey,
+              savedAt: Date.now(),
+              data: nextData,
+            };
             setState({
               data: nextData,
               loading: false,
@@ -254,83 +342,52 @@ export function usePersonalizedOpportunities(): UsePersonalizedOpportunitiesResu
             });
             return;
           }
+          // An empty response is valid when no opportunity passed the server's
+          // hard eligibility policy. Keep the personalized feed empty rather
+          // than replacing it with an unverified catalog.
+          if (isActive) {
+            clearRecommendationCache();
+            verifiedDataRef.current = null;
+            setState((prev) => ({
+              ...prev,
+              awaitingCatalogReview,
+              data: [],
+              loading: false,
+              error: null,
+              userPreferences: activePreferences,
+            }));
+          }
+          return;
         } catch (err) {
           backendError = err;
-          console.warn(
-            "AI opportunity recommendations unavailable, using local personalization fallback:",
-            err,
-          );
         }
       }
 
-      try {
-        const opportunities = await fetchOpportunities({
-          userId: activePreferences.id,
-          force: refreshIndex > 0,
-        });
+      if (!isActive) return;
 
-        if (!isActive) {
-          return;
-        }
-
-        // Local heuristic fallback: real scores AND real reasons/risks via
-        // evaluateMatch, so match badges stay meaningful when the backend
-        // recommender is unreachable. Never primes the server match store —
-        // these are not server-computed numbers.
-        const personalizedOpportunities: PersonalizedOpportunity[] =
-          opportunities
-            .map((opportunity) => {
-              const match = evaluateMatch(activePreferences, opportunity);
-              return {
-                opportunity: { ...opportunity, match: match.score },
-                matchScore: match.score,
-                matchReasons: match.reasons.map((reason) => reason.label),
-                matchReasonDetails: match.reasons,
-                matchRisks: match.risks,
-                aiSummary: null,
-                aiTags: [],
-              };
-            })
-            .sort((a, b) => b.matchScore - a.matchScore);
-
-        if (personalizedOpportunities.length === 0 && dataRef.current.length > 0) {
-          // A successful empty fallback is still an incomplete read. Keep the
-          // last recommendation set visible rather than making the dashboard
-          // flicker to an empty state during a transient catalog outage.
-          setState((prev) => ({
-            ...prev,
-            loading: false,
-            error: backendError instanceof Error ? backendError.message : null,
-          }));
-          return;
-        }
-
-        setState({
-          data: personalizedOpportunities,
-          loading: false,
-          error: null,
-          userPreferences: activePreferences,
-        });
-      } catch (err) {
-        if (!isActive) {
-          return;
-        }
-
-        const message =
-          err instanceof Error
-            ? err.message
-            : backendError instanceof Error
-              ? backendError.message
-              : "Unable to load opportunities";
-
-        setState((prev) => ({
-          ...prev,
-          loading: false,
-          error: message,
-          userPreferences: prev.userPreferences,
-          data: prev.data,
-        }));
+      // A backend failure must not downgrade to a client-only score. Reuse a
+      // prior result only when it belongs to the exact profile, is fresh, and
+      // every opportunity still has a current deadline/status.
+      const reusable =
+        backendError instanceof Error &&
+        verifiedDataRef.current?.userKey === cacheKey &&
+        Date.now() - (verifiedDataRef.current.savedAt ?? 0) < RECO_FRESH_MS &&
+        dataRef.current.length > 0 &&
+        dataRef.current.every(isCurrentVerifiedRecommendation);
+      if (!reusable) {
+        clearRecommendationCache();
+        verifiedDataRef.current = null;
       }
+      setState((prev) => ({
+        ...prev,
+        loading: false,
+        error:
+          backendError instanceof Error
+            ? "Verified recommendations are temporarily unavailable."
+            : "Verified recommendations require a signed-in session.",
+        userPreferences: activePreferences,
+        data: reusable ? dataRef.current : [],
+      }));
     }
 
     void loadPersonalizedOpportunities();
@@ -338,7 +395,7 @@ export function usePersonalizedOpportunities(): UsePersonalizedOpportunitiesResu
     return () => {
       isActive = false;
     };
-  }, [getToken, isSignedIn, refreshIndex, userPreferences]);
+  }, [getToken, isSignedIn, refreshIndex, signedInUserId, userPreferences]);
 
   const setUserProfile = useCallback(
     (
@@ -359,6 +416,8 @@ export function usePersonalizedOpportunities(): UsePersonalizedOpportunitiesResu
         ) {
           return prev;
         }
+        clearRecommendationCache();
+        verifiedDataRef.current = null;
         return {
           ...prev,
           userPreferences: profile,
@@ -382,6 +441,9 @@ export function usePersonalizedOpportunities(): UsePersonalizedOpportunitiesResu
           ...preferences,
         };
 
+        clearRecommendationCache();
+        verifiedDataRef.current = null;
+
         return {
           ...prev,
           userPreferences: updatedPreferences,
@@ -401,6 +463,7 @@ export function usePersonalizedOpportunities(): UsePersonalizedOpportunitiesResu
       data,
       loading,
       error,
+      awaitingCatalogReview,
       userPreferences,
       refresh,
       updateUserPreferences,
@@ -408,6 +471,7 @@ export function usePersonalizedOpportunities(): UsePersonalizedOpportunitiesResu
     }),
     [
       data,
+      awaitingCatalogReview,
       error,
       loading,
       userPreferences,

@@ -212,3 +212,22 @@ it("reveals the saved local shape without waiting for remote sync", async () => 
 
   await act(async () => resolveRemote(null));
 });
+
+it("shows default tiles on a first launch while remote preferences are still pending", async () => {
+  mockFetchHomeCategoryLayout.mockReturnValueOnce(new Promise(() => {}));
+  const getToken = jest.fn().mockResolvedValue("token");
+  const hook = renderHook(() => useHomeCategories("new-user", getToken));
+  await waitFor(() => expect(hook.result.current.loaded).toBe(true));
+  expect(hook.result.current.tiles.length).toBeGreaterThan(0);
+});
+
+it("does not restart sync when Clerk returns a new token getter on each render", async () => {
+  const hook = renderHook(() =>
+    useHomeCategories("user-first", async () => "token"),
+  );
+  await waitFor(() => expect(hook.result.current.loaded).toBe(true));
+  hook.rerender({});
+  hook.rerender({});
+  await act(async () => {});
+  expect(mockFetchHomeCategoryLayout).toHaveBeenCalledTimes(1);
+});

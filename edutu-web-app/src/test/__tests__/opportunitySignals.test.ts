@@ -160,6 +160,18 @@ describe("recordOpportunitySignal (queued delivery)", () => {
     expect(productApiRequestMock).toHaveBeenCalledTimes(2);
   });
 
+  it("does not restore the previous account's batch when a request fails after sign-out", async () => {
+    await recordOpportunitySignal(input, async () => "old-token");
+    productApiRequestMock.mockImplementationOnce(async () => {
+      clearSignalQueue();
+      throw Object.assign(new Error("Offline"), { status: 503 });
+    });
+    await flushSignalQueue();
+
+    await flushSignalQueue(async () => "new-token");
+    expect(productApiRequestMock).toHaveBeenCalledTimes(1);
+  });
+
   it("drops the batch on a 400 so an invalid payload can't wedge the queue", async () => {
     await recordOpportunitySignal(input, async () => "token-123");
 

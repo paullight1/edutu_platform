@@ -1,3 +1,4 @@
+import { OpportunityCardBackdrop, opportunityCardColors as cover } from '../../components/opportunity/OpportunityCardBackdrop';
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import {
     View,
@@ -25,7 +26,6 @@ import {
     Plus,
     History,
     X,
-    Compass,
     Crown,
     GraduationCap,
     ChevronRight,
@@ -959,19 +959,18 @@ export default function ChatScreen() {
                                             style={[
                                                 styles.opportunityCard,
                                                 {
-                                                    backgroundColor: isDark ? 'rgba(15,23,42,0.96)' : '#FFFFFF',
-                                                    borderColor: isTopPick ? accentColor : borderColor,
+                                                    backgroundColor: cover.backgroundColor,
+                                                    borderColor: isTopPick ? cover.accent : cover.borderColor,
                                                 },
                                                 isTopPick && styles.opportunityCardTop,
                                             ]}
                                         >
+                                            <OpportunityCardBackdrop />
                                             <View style={styles.opportunityImageWrap}>
                                                 {opportunity.imageUrl ? (
                                                     <Image source={{ uri: opportunity.imageUrl }} style={styles.opportunityImage} />
                                                 ) : (
-                                                    <View style={[styles.opportunityImage, styles.opportunityImageFallback, { backgroundColor: accentTint }]}>
-                                                        <Compass size={24} color={accentColor} />
-                                                    </View>
+                                                    <View style={styles.opportunityImage} />
                                                 )}
                                                 {isTopPick ? (
                                                     <View style={[styles.imagePill, styles.imagePillTopLeft, { backgroundColor: accentColor }]}>
@@ -1003,26 +1002,26 @@ export default function ChatScreen() {
                                             </View>
 
                                             <View style={styles.opportunityBody}>
-                                                <Text style={[styles.opportunityTitle, { color: textPrimary }]} numberOfLines={2}>
+                                                <Text style={[styles.opportunityTitle, { color: cover.foreground }]} numberOfLines={2}>
                                                     {opportunity.title}
                                                 </Text>
                                                 {opportunity.organization ? (
-                                                    <Text style={[styles.opportunityOrg, { color: textSecondary }]} numberOfLines={1}>
+                                                    <Text style={[styles.opportunityOrg, { color: cover.secondary }]} numberOfLines={1}>
                                                         {opportunity.organization}
                                                     </Text>
                                                 ) : null}
                                                 <View style={styles.opportunityFooter}>
                                                     {typeof opportunity.matchScore === 'number' && opportunity.matchScore > 0 ? (
-                                                        <Text style={[styles.matchBadge, { color: accentColor }]} numberOfLines={1}>
+                                                        <Text style={[styles.matchBadge, { color: cover.accent }]} numberOfLines={1}>
                                                             {t('messages.' + MATCH_TIER_KEY[getMatchTier(opportunity.matchScore)])}
                                                         </Text>
                                                     ) : (
-                                                        <Text style={[styles.opportunityMeta, { color: textSecondary }]} numberOfLines={1}>
+                                                        <Text style={[styles.opportunityMeta, { color: cover.secondary }]} numberOfLines={1}>
                                                             {opportunity.location || formatOpportunityDeadline(opportunity.deadline)}
                                                         </Text>
                                                     )}
-                                                    <View style={[styles.opportunityGo, { backgroundColor: accentTint }]}>
-                                                        <ChevronRight size={14} color={accentColor} />
+                                                    <View style={[styles.opportunityGo, { backgroundColor: cover.borderColor }]}>
+                                                        <ChevronRight size={14} color={cover.accent} />
                                                     </View>
                                                 </View>
                                             </View>
@@ -1281,7 +1280,7 @@ export default function ChatScreen() {
             />
 
             <KeyboardAvoidingView
-                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
                 style={styles.flex}
                 keyboardVerticalOffset={0}
             >
@@ -1875,10 +1874,6 @@ const styles = StyleSheet.create({
     opportunityImage: {
         width: '100%',
         height: 120,
-    },
-    opportunityImageFallback: {
-        alignItems: 'center',
-        justifyContent: 'center',
     },
     // Pills overlaid on the card image: category (bottom-left), deadline
     // urgency (top-right), top-pick (top-left).

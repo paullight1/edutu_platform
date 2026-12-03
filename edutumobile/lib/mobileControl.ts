@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getCachedOpportunitiesSnapshot } from '../packages/core/src/services/opportunities';
 import type { Opportunity } from '../packages/core/src/types/opportunity';
+import { isVerifiedOpportunity } from '../packages/core/src/utils/eligibility';
 import { normaliseAppControl, OPEN_APP_CONTROL, type AppControlConfig } from './appControl';
 import {
   normalisePricing,
@@ -391,36 +392,24 @@ export async function syncOpportunityWidgetSnapshot(
 ): Promise<OpportunityWidgetSnapshot> {
   const nowValue = options.now?.() ?? Date.now();
   const writeSnapshot = options.writeSnapshot ?? persistOpportunityWidgetSnapshot;
-  let snapshot: OpportunityWidgetSnapshot | null = null;
+  // Top Matches is a personalized surface. Mobile-control widget feeds are
+  // public/editorial content and cannot attest to the current user's
+  // citizenship, residence, gender restrictions, uncovered rules, dismissals,
+  // or preferences. Never let that feed (or a signed-out cache) populate this
+  // snapshot. A signed-in snapshot must carry the backend's current,
+  // versioned profile verdict; unknown/legacy cached rows stay browse-only.
+  const rawOpportunities = options.userId
+    ? options.opportunities
+      ?? await (options.readCachedOpportunities ?? getCachedOpportunitiesSnapshot)(options.userId)
+    : [];
+  const opportunities = rawOpportunities.filter(isVerifiedOpportunity);
 
-  try {
-    const configPayload = await (options.fetchConfig ?? fetchMobileControlConfig)();
-    const feed = selectOpportunityWidgetFeed(configPayload, nowValue);
-
-    if (feed) {
-      snapshot = buildOpportunityWidgetSnapshot({
-        source: 'mobile-control',
-        title: feed.title,
-        feedItems: feed.items,
-        userId: options.userId,
-        now: () => nowValue,
-      });
-    }
-  } catch {
-    // Mobile control is best-effort; cached opportunities keep widgets useful offline.
-  }
-
-  if (!snapshot) {
-    const opportunities = options.opportunities
-      ?? await (options.readCachedOpportunities ?? getCachedOpportunitiesSnapshot)(options.userId);
-
-    snapshot = buildOpportunityWidgetSnapshot({
-      source: options.opportunities ? 'opportunities' : 'opportunities-cache',
-      opportunities,
-      userId: options.userId,
-      now: () => nowValue,
-    });
-  }
+  const snapshot = buildOpportunityWidgetSnapshot({
+    source: options.opportunities ? 'opportunities' : 'opportunities-cache',
+    opportunities,
+    userId: options.userId,
+    now: () => nowValue,
+  });
 
   await writeSnapshot(snapshot);
   return snapshot;

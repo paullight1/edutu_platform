@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 import { haptics } from '../lib/haptics';
 import { setVoiceModeThread } from '../lib/voiceModeStore';
+import { VoiceDailyLimitError } from '../lib/voiceErrors';
 import {
   RealtimeVoiceSession,
   type RealtimeVoiceStatus,
@@ -145,6 +146,12 @@ export function useRealtimeVoiceSession({
             !pausedRef.current &&
             generationRef.current === generation
           ) {
+            if (mutedRef.current) {
+              closeTransport();
+              updateStatus('idle');
+              void checkpoint();
+              return;
+            }
             void checkpoint().then(() => startTransportRef.current());
           }
         },
@@ -166,9 +173,9 @@ export function useRealtimeVoiceSession({
             }
           });
         },
-        onError: () => {
+        onError: (error) => {
           if (!mountedRef.current || generationRef.current !== generation) return;
-          setErrorCode('network');
+          setErrorCode(error instanceof VoiceDailyLimitError ? 'voice-limit' : 'network');
           updateStatus('error');
         },
       },
@@ -181,9 +188,10 @@ export function useRealtimeVoiceSession({
       if (!mountedRef.current || generationRef.current !== generation) return;
       sessionRef.current = null;
       const failure = error instanceof Error ? error : new Error('Live voice unavailable');
-      setErrorCode('network');
+      const dailyLimit = failure instanceof VoiceDailyLimitError;
+      setErrorCode(dailyLimit ? 'voice-limit' : 'network');
       updateStatus('error');
-      onUnavailable?.(failure);
+      if (!dailyLimit) onUnavailable?.(failure);
     }
   }, [checkpoint, closeTransport, getAuthToken, locale, onUnavailable, updateStatus, userId, voice]);
 
@@ -228,10 +236,15 @@ export function useRealtimeVoiceSession({
     const next = !mutedRef.current;
     mutedRef.current = next;
     setMuted(next);
-    sessionRef.current?.setMuted(next);
-    updateStatus(next ? 'idle' : 'listening');
+    const session = sessionRef.current;
+    if (!next && !session && !pausedRef.current) {
+      void startTransport();
+    } else {
+      session?.setMuted(next);
+      updateStatus(next ? 'idle' : 'listening');
+    }
     haptics.selection();
-  }, [updateStatus]);
+  }, [startTransport, updateStatus]);
 
   const bargeIn = useCallback(() => {
     sessionRef.current?.interrupt();
@@ -245,7 +258,7 @@ export function useRealtimeVoiceSession({
   }, [startTransport]);
 
   const onOrbPress = useCallback(() => {
-    if (statusRef.current === 'speaking') {
+    if (statusRef.current === 'speaking' || statusRef.current === 'thinking') {
       bargeIn();
     } else if (statusRef.current === 'error' || !sessionRef.current) {
       retry();

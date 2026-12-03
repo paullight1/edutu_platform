@@ -158,7 +158,7 @@ function VoiceSessionScreen({
             end();
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [mode, proLoading]);
+    }, [mode, proLoading, realtimeEnabled]);
 
     // Entrance bloom for the whole field — a gentle swell + fade, not a big
     // zoom (it now fills the screen, so start close to 1).
@@ -193,6 +193,7 @@ function VoiceSessionScreen({
 
     const statusLabel = useMemo(() => {
         if (session.errorCode === 'permission') return t('voiceMode.errorPermission');
+        if (session.errorCode === 'voice-limit') return t('voiceMode.errorVoiceLimit');
         if (session.errorCode === 'limit') return t('voiceMode.errorLimit');
         if (session.errorCode === 'network') return t('voiceMode.errorNetwork');
         if (session.paused) return t('voiceMode.statusPaused');

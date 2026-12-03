@@ -13,7 +13,14 @@ vi.mock("react-i18next", () => ({
 vi.mock("@clerk/clerk-react", () => ({
   useAuth: () => ({ userId: "learner-1" }),
 }));
-vi.mock("./CoachPage", () => ({ default: () => <p>Conversation content</p> }));
+vi.mock("./CoachPage", () => ({
+  default: ({ onReady }: { onReady: (ready: boolean) => void }) => {
+    useEffect(() => {
+      onReady(true);
+    }, [onReady]);
+    return <p>Conversation content</p>;
+  },
+}));
 vi.mock("../feature-access/PaidToolGate", () => ({
   PaidToolGate: ({ children }: { children: ReactNode }) => children,
 }));

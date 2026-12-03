@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
     View,
     Text,
@@ -7,7 +7,6 @@ import {
     Modal,
     Alert,
     ActivityIndicator,
-    Linking,
     Platform,
     ScrollView,
 } from 'react-native';
@@ -25,10 +24,10 @@ import {
 } from '@edutu/core/src/services/payments';
 import { toSafeUUID } from '@edutu/core/src/utils/auth';
 import {
-    createCheckoutIdempotencyKey,
+    createBachsCheckoutStarter,
     getPaymentRail,
     isBachsCheckoutEnabled,
-    requestBachsCheckout,
+    openBachsCheckout,
     webProductKeyForCredit,
 } from '../../lib/billingRouting';
 import { supabase } from '../../lib/supabase';
@@ -87,7 +86,10 @@ export function CreditPackSheet({ visible, onClose, userId, onPurchased }: Props
     const [configured, setConfigured] = useState(false);
     const [loadingOfferings, setLoadingOfferings] = useState(true);
     const [purchasingId, setPurchasingId] = useState<string | null>(null);
-    const checkoutIdempotencyKeys = useRef<Record<string, string>>({});
+    const [startCheckout] = useState(createBachsCheckoutStarter);
+    const purchaseInFlight = useRef(false);
+    const activeUser = useRef(userId);
+    useLayoutEffect(() => { activeUser.current = userId; }, [userId]);
     const retryCreditFulfillmentRef = useRef<(productId: string, purchaseStartedAt: string) => void>(() => {});
     const usesNativeIap = getPaymentRail(Platform.OS) === 'revenuecat';
     const webCheckoutEnabled = !usesNativeIap && isBachsCheckoutEnabled();
@@ -185,7 +187,7 @@ export function CreditPackSheet({ visible, onClose, userId, onPurchased }: Props
     }, [confirmCreditFulfillment]);
 
     const handleBuy = useCallback(async (productId: string) => {
-        if (purchasingId) return;
+        if (purchaseInFlight.current || !userId) return;
 
         if (!configured || (usesNativeIap && !priceByProduct[productId])) {
             Alert.alert(
@@ -195,28 +197,26 @@ export function CreditPackSheet({ visible, onClose, userId, onPurchased }: Props
             return;
         }
 
+        purchaseInFlight.current = true;
         setPurchasingId(productId);
         try {
             if (!usesNativeIap) {
                 const token = await getToken();
-                if (!token) throw new Error('missing session');
-                const idempotencyKey = checkoutIdempotencyKeys.current[productId] ?? createCheckoutIdempotencyKey();
-                checkoutIdempotencyKeys.current[productId] = idempotencyKey;
-                const checkout = await requestBachsCheckout({
+                if (!token || activeUser.current !== userId) return;
+                const checkout = await startCheckout(userId, {
                     accessToken: token,
                     productKey: webProductKeyForCredit(productId),
-                    idempotencyKey,
                 });
-                if (!(await Linking.canOpenURL(checkout.checkoutUrl))) throw new Error('cannot open checkout');
-                await Linking.openURL(checkout.checkoutUrl);
-                onClose();
+                if (activeUser.current === userId) openBachsCheckout(checkout.checkoutUrl);
                 return;
             }
             // Record the cutoff before StoreKit/Play opens. A returned store
             // receipt is not a credit grant; the backend webhook creates the
             // matching ledger row asynchronously.
             const purchaseStartedAt = new Date(Date.now() - 5_000).toISOString();
+            if (!await initRevenueCat(userId) || activeUser.current !== userId) return;
             const result = await purchaseCredits(productId);
+            if (activeUser.current !== userId) return;
             if (result.success) {
                 await confirmCreditFulfillment(productId, purchaseStartedAt);
             } else if (result.error && result.error !== 'User cancelled') {
@@ -225,9 +225,10 @@ export function CreditPackSheet({ visible, onClose, userId, onPurchased }: Props
         } catch (error: any) {
             Alert.alert(t('creditPack.purchaseFailedTitle'), error?.message || t('creditPack.somethingWentWrong'));
         } finally {
+            purchaseInFlight.current = false;
             setPurchasingId(null);
         }
-    }, [configured, confirmCreditFulfillment, getToken, onClose, priceByProduct, purchasingId, t, usesNativeIap]);
+    }, [configured, confirmCreditFulfillment, getToken, priceByProduct, startCheckout, t, userId, usesNativeIap]);
 
     return (
         <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>

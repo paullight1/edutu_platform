@@ -1,5 +1,6 @@
 import "../../i18n";
-import { render, screen } from "@testing-library/react";
+import { StrictMode } from "react";
+import { act, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
 
@@ -35,7 +36,26 @@ it("shows server-confirmed plan access and catalog terms", async () => {
   expect(screen.getByText("31 days of access")).toBeInTheDocument();
   expect(screen.getByText("One-time payment. No automatic renewal.")).toBeInTheDocument();
   expect(screen.getByText(
-    "Bachs checkout and signed payment confirmation are not ready yet. You can still view plans, but purchases are unavailable.",
+    "Online purchases are currently unavailable.",
   )).toBeInTheDocument();
   expect(refreshBilling).toHaveBeenCalled();
+});
+
+it("keeps available plans visible when payment history cannot load", async () => {
+  request.mockRejectedValueOnce(new Error("Billing temporarily unavailable"));
+  render(<MemoryRouter><WalletPage /></MemoryRouter>);
+  expect(await screen.findByText("Payment history is unavailable.")).toBeInTheDocument();
+  expect(screen.getByText(/Pro Monthly/)).toBeInTheDocument();
+  expect(screen.queryByText("Free plan")).not.toBeInTheDocument();
+  expect(screen.queryByText("No payments yet.")).not.toBeInTheDocument();
+});
+
+it("ignores an older session request that fails after the balance has loaded", async () => {
+  let rejectFirst!: (error: Error) => void;
+  request.mockImplementationOnce(() => new Promise((_, reject) => { rejectFirst = reject; }));
+  render(<StrictMode><MemoryRouter><WalletPage /></MemoryRouter></StrictMode>);
+  expect(await screen.findByText("Pro plan")).toBeInTheDocument();
+  await act(async () => rejectFirst(new DOMException("Workspace session changed", "AbortError")));
+  expect(screen.getByText("Pro plan")).toBeInTheDocument();
+  expect(screen.queryByText("Payment history is unavailable.")).not.toBeInTheDocument();
 });

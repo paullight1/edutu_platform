@@ -4,6 +4,7 @@ import type { EdutuEvent } from "../types/event";
 type BackendEventRow = Record<string, unknown>;
 
 interface FetchEventsOptions {
+  upcoming?: boolean;
   signal?: AbortSignal;
   limit?: number;
   offset?: number;
@@ -103,6 +104,8 @@ export async function fetchEvents(
   );
   params.set("status", options.status || "published");
 
+  if (options.upcoming) params.set("upcoming", "true");
+
   if (options.offset) {
     params.set("offset", String(Math.max(Math.floor(options.offset), 0)));
   }
@@ -123,10 +126,10 @@ export async function fetchEvents(
     }
 
     const events = extractRows(await response.json()).map(normaliseEvent);
-    cachedEvents = events;
+    if (!options.upcoming) cachedEvents = events;
     return events;
   } catch (error) {
-    if (!options.signal?.aborted && cachedEvents !== null) {
+    if (!options.upcoming && !options.signal?.aborted && cachedEvents !== null) {
       return cachedEvents;
     }
     throw error;

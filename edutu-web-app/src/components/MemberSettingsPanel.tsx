@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import {
   useCallback,
   useEffect,
@@ -32,57 +33,8 @@ import {
 } from "../services/userSettings";
 
 
-const visibilityOptions: Array<{
-  value: PrivacySettings["profileVisibility"];
-  label: string;
-  description: string;
-}> = [
-  {
-    value: "public",
-    label: "Public",
-    description: "Anyone can view your member profile.",
-  },
-  {
-    value: "friends",
-    label: "Connections only",
-    description: "Only approved connections can view it.",
-  },
-  {
-    value: "private",
-    label: "Private",
-    description: "Hide your profile from other members.",
-  },
-];
-
-const privacyToggles: Array<{
-  key: keyof Pick<
-    PrivacySettings,
-    "dataSharing" | "analyticsTracking" | "activityStatus" | "searchVisibility"
-  >;
-  label: string;
-  description: string;
-}> = [
-  {
-    key: "dataSharing",
-    label: "Data sharing",
-    description: "Allow profile details to support matched recommendations.",
-  },
-  {
-    key: "analyticsTracking",
-    label: "Usage analytics",
-    description: "Allow product analytics tied to your member account.",
-  },
-  {
-    key: "activityStatus",
-    label: "Activity status",
-    description: "Show recent activity signals inside member areas.",
-  },
-  {
-    key: "searchVisibility",
-    label: "Search visibility",
-    description: "Allow your profile to appear in member search surfaces.",
-  },
-];
+const visibilityOptions = ["public", "friends", "private"] as const;
+const privacyToggles = ["dataSharing", "analyticsTracking", "activityStatus", "searchVisibility"] as const;
 
 const defaultPrivacy: PrivacySettings = {
   profileVisibility: "public",
@@ -157,9 +109,9 @@ function describeSession(session: ActiveSession): string {
   return `${device}${browser}${place ? ` · ${place}` : ""}`;
 }
 
-function formatSessionTime(value: Date): string {
+function formatSessionTime(value: Date, language?: string): string {
   try {
-    return new Date(value).toLocaleString(undefined, {
+    return new Date(value).toLocaleString(language, {
       month: "short",
       day: "numeric",
       hour: "numeric",
@@ -200,7 +152,7 @@ function Toggle({
       type="button"
       onClick={onChange}
       disabled={disabled}
-      className="flex w-full items-center justify-between gap-4 border-b border-subtle px-4 py-4 text-left transition last:border-b-0 hover:bg-surface-elevated disabled:cursor-not-allowed disabled:opacity-60"
+      className="flex w-full items-center justify-between gap-4 border-b border-subtle px-4 py-4 text-start transition last:border-b-0 hover:bg-surface-elevated disabled:cursor-not-allowed disabled:opacity-60"
       aria-pressed={checked}
     >
       <span className="min-w-0">
@@ -298,6 +250,7 @@ const inputClass =
   "h-11 w-full rounded-xl border border-subtle bg-surface-elevated px-3 text-sm font-medium text-text-primary placeholder:text-text-muted focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/30";
 
 export default function MemberSettingsPanel() {
+  const { t, i18n } = useTranslation();
   const { getToken, sessionId } = useClerkAuth();
   const { user } = useUser();
   const { unreadCount } = useNotifications();
@@ -370,7 +323,7 @@ export default function MemberSettingsPanel() {
 
   const selectedVisibility =
     visibilityOptions.find(
-      (option) => option.value === privacy.profileVisibility,
+      (option) => option === privacy.profileVisibility,
     ) ?? visibilityOptions[0];
 
   /**
@@ -618,22 +571,22 @@ export default function MemberSettingsPanel() {
       )}
 
       <section className="space-y-2">
-        <h2 className="px-1 text-sm font-semibold text-text-secondary">Privacy</h2>
+        <h2 className="px-1 text-sm font-semibold text-text-secondary">{t("settings.privacyTitle")}</h2>
         <div className="overflow-hidden rounded-2xl border border-subtle bg-surface-layer">
           <div className="border-b border-subtle">
             <button
               type="button"
               onClick={() => setVisibilityPickerOpen(true)}
-              className="flex w-full items-center justify-between gap-3 px-4 py-4 text-left transition hover:bg-surface-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
+              className="flex w-full items-center justify-between gap-3 px-4 py-4 text-start transition hover:bg-surface-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
               aria-haspopup="dialog"
               aria-expanded={visibilityPickerOpen}
             >
               <span className="min-w-0">
                 <span className="block text-sm font-semibold text-text-primary">
-                  Profile visibility
+                  {t("settings.visibility")}
                 </span>
                 <span className="mt-1 block text-xs font-semibold leading-5 text-text-muted">
-                  {selectedVisibility.label} · {selectedVisibility.description}
+                  {t("settings." + selectedVisibility)} · {t("settings." + selectedVisibility + "Hint")}
                 </span>
               </span>
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-text-muted">
@@ -643,12 +596,12 @@ export default function MemberSettingsPanel() {
           </div>
           {privacyToggles.map((item) => (
             <Toggle
-              key={item.key}
-              checked={Boolean(privacy[item.key])}
-              label={item.label}
-              description={item.description}
+              key={item}
+              checked={Boolean(privacy[item])}
+              label={t("settings." + item)}
+              description={t("settings." + item + "Hint")}
               onChange={() =>
-                void persistPrivacy({ [item.key]: !privacy[item.key] }, privacy)
+                void persistPrivacy({ [item]: !privacy[item] }, privacy)
               }
             />
           ))}
@@ -656,15 +609,15 @@ export default function MemberSettingsPanel() {
       </section>
 
       <section className="space-y-2">
-        <h2 className="px-1 text-sm font-semibold text-text-secondary">Account</h2>
+        <h2 className="px-1 text-sm font-semibold text-text-secondary">{t("settings.account")}</h2>
         <div className="overflow-hidden rounded-2xl border border-subtle bg-surface-layer">
           <Link
             to="/app/notifications"
-            className="flex min-h-[64px] w-full items-center justify-between border-b border-subtle px-4 py-3 text-left transition hover:bg-surface-elevated"
+            className="flex min-h-[64px] w-full items-center justify-between border-b border-subtle px-4 py-3 text-start transition hover:bg-surface-elevated"
           >
             <span className="min-w-0">
-              <span className="block text-sm font-semibold text-text-primary">Notification inbox</span>
-              <span className="mt-0.5 block truncate text-xs text-text-muted">Messages and reminder history</span>
+              <span className="block text-sm font-semibold text-text-primary">{t("settings.inbox")}</span>
+              <span className="mt-0.5 block truncate text-xs text-text-muted">{t("settings.history")}</span>
             </span>
             <span className="flex shrink-0 items-center gap-2">
               {unreadCount > 0 ? (
@@ -676,14 +629,14 @@ export default function MemberSettingsPanel() {
           <button
             type="button"
             onClick={openSecurity}
-            className="flex w-full items-center justify-between border-b border-subtle px-4 py-4 text-left transition hover:bg-surface-elevated"
+            className="flex w-full items-center justify-between border-b border-subtle px-4 py-4 text-start transition hover:bg-surface-elevated"
           >
             <span className="min-w-0">
               <span className="block text-sm font-semibold text-text-primary">
-                Sign-in security
+                {t("settings.security")}
               </span>
               <span className="mt-0.5 block truncate text-xs text-text-muted">
-                Password and active sessions
+                {t("settings.sessions")}
               </span>
             </span>
             <ShieldCheck size={18} className="shrink-0 text-text-muted" />
@@ -692,16 +645,16 @@ export default function MemberSettingsPanel() {
             type="button"
             onClick={exportData}
             disabled={exporting}
-            className="flex w-full items-center justify-between px-4 py-4 text-left transition hover:bg-surface-elevated disabled:cursor-not-allowed disabled:opacity-60"
+            className="flex w-full items-center justify-between px-4 py-4 text-start transition hover:bg-surface-elevated disabled:cursor-not-allowed disabled:opacity-60"
           >
             <span className="min-w-0">
               <span className="block text-sm font-semibold text-text-primary">
-                Export account data
+                {t("settings.export")}
               </span>
               <span className="mt-0.5 block truncate text-xs text-text-muted">
                 {lastExportIso
-                  ? `Last exported ${new Date(lastExportIso).toLocaleDateString()}`
-                  : "No export recorded"}
+                  ? t("settings.lastExport", { date: new Date(lastExportIso).toLocaleDateString(i18n.language) })
+                  : t("settings.noExport")}
               </span>
             </span>
             {exporting ? (
@@ -714,7 +667,7 @@ export default function MemberSettingsPanel() {
       </section>
 
       <section className="space-y-2">
-        <h2 className="px-1 text-sm font-semibold text-danger">Danger zone</h2>
+        <h2 className="px-1 text-sm font-semibold text-danger">{t("settings.danger")}</h2>
         <div className="overflow-hidden rounded-2xl border border-danger/30 bg-danger/5">
         <button
           type="button"
@@ -723,21 +676,15 @@ export default function MemberSettingsPanel() {
             setDeleteOpen(true);
           }}
           disabled={deletionRequested}
-          className="flex min-h-[64px] w-full items-center justify-between px-4 py-3 text-left text-danger transition hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-70"
+          className="flex min-h-[64px] w-full items-center justify-between px-4 py-3 text-start text-danger transition hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-70"
         >
           <span className="min-w-0">
             <span className="block text-sm font-semibold">
-              Request account deletion
+              {t("settings.deletion")}
             </span>
             {deletionRequested ? (
               <span className="mt-1 block text-xs font-semibold">
-                Requested{" "}
-                {settings?.security.deletionRequestedAt
-                  ? new Date(
-                      settings.security.deletionRequestedAt,
-                    ).toLocaleDateString()
-                  : "recently"}{" "}
-                — our team will follow up by email.
+                {t("settings.deletedRequest")}
               </span>
             ) : null}
           </span>
@@ -749,8 +696,8 @@ export default function MemberSettingsPanel() {
       {visibilityPickerOpen ? (
         <SheetShell
           titleId="profile-visibility-title"
-          title="Profile visibility"
-          subtitle="Choose who can see your Edutu member profile."
+          title={t("settings.visibility")}
+          subtitle={t("settings.visibilityHint")}
           onClose={() => setVisibilityPickerOpen(false)}
           footer={
             <button
@@ -758,20 +705,20 @@ export default function MemberSettingsPanel() {
               onClick={() => setVisibilityPickerOpen(false)}
               className="h-11 w-full rounded-xl bg-brand text-sm font-semibold text-white"
             >
-              Done
+              {t("common.done")}
             </button>
           }
         >
           <div
             className="mt-4 grid gap-2"
             role="radiogroup"
-            aria-label="Profile visibility"
+            aria-label={t("settings.visibility")}
           >
             {visibilityOptions.map((option) => {
-              const selected = privacy.profileVisibility === option.value;
+              const selected = privacy.profileVisibility === option;
               return (
                 <button
-                  key={option.value}
+                  key={option}
                   type="button"
                   role="radio"
                   aria-checked={selected}
@@ -779,12 +726,12 @@ export default function MemberSettingsPanel() {
                     setVisibilityPickerOpen(false);
                     if (!selected) {
                       void persistPrivacy(
-                        { profileVisibility: option.value },
+                        { profileVisibility: option },
                         privacy,
                       );
                     }
                   }}
-                  className={`flex min-h-[72px] w-full items-center justify-between gap-3 rounded-2xl border px-3.5 py-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
+                  className={`flex min-h-[72px] w-full items-center justify-between gap-3 rounded-2xl border px-3.5 py-3 text-start transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
                     selected
                       ? "border-brand bg-brand/10 text-text-primary"
                       : "border-subtle bg-surface-elevated text-text-secondary hover:border-brand/40 hover:bg-brand/5"
@@ -792,10 +739,10 @@ export default function MemberSettingsPanel() {
                 >
                   <span className="min-w-0">
                     <span className="block text-sm font-semibold">
-                      {option.label}
+                      {t("settings." + option)}
                     </span>
                     <span className="mt-0.5 block text-xs font-semibold leading-5 text-text-muted">
-                      {option.description}
+                      {t("settings." + option + "Hint")}
                     </span>
                   </span>
                   <span
@@ -817,8 +764,8 @@ export default function MemberSettingsPanel() {
       {securityOpen ? (
         <SheetShell
           titleId="sign-in-security-title"
-          title="Sign-in security"
-          subtitle="Update your password and review devices signed in to your account."
+          title={t("settings.security")}
+          subtitle={t("settings.securityHint")}
           onClose={() => setSecurityOpen(false)}
           footer={
             <button
@@ -826,19 +773,19 @@ export default function MemberSettingsPanel() {
               onClick={() => setSecurityOpen(false)}
               className="h-11 w-full rounded-xl border border-subtle bg-surface-elevated text-sm font-semibold text-text-primary"
             >
-              Done
+              {t("common.done")}
             </button>
           }
         >
           <form onSubmit={submitPasswordChange} className="mt-4">
             <div className="flex items-center gap-2 text-sm font-semibold text-text-secondary">
               <KeyRound size={14} />
-              {passwordEnabled ? "Change password" : "Set a password"}
+              {t(passwordEnabled ? "settings.changePassword" : "settings.setPassword")}
             </div>
             <div className="mt-3 space-y-2.5">
               {passwordEnabled ? (
                 <label className="block">
-                  <span className="mb-1.5 block text-xs font-semibold text-text-secondary">Current password</span>
+                  <span className="mb-1.5 block text-xs font-semibold text-text-secondary">{t("settings.currentPassword")}</span>
                   <input
                     type="password"
                     autoComplete="current-password"
@@ -849,12 +796,11 @@ export default function MemberSettingsPanel() {
                 </label>
               ) : (
                 <p className="text-xs font-semibold leading-5 text-text-muted">
-                  Your account currently signs in without a password. Set one
-                  to add another way in.
+                  {t("settings.passwordless")}
                 </p>
               )}
               <label className="block">
-                <span className="mb-1.5 block text-xs font-semibold text-text-secondary">New password</span>
+                <span className="mb-1.5 block text-xs font-semibold text-text-secondary">{t("settings.newPassword")}</span>
                 <input
                   type="password"
                   autoComplete="new-password"
@@ -864,7 +810,7 @@ export default function MemberSettingsPanel() {
                 />
               </label>
               <label className="block">
-                <span className="mb-1.5 block text-xs font-semibold text-text-secondary">Confirm new password</span>
+                <span className="mb-1.5 block text-xs font-semibold text-text-secondary">{t("settings.confirmPassword")}</span>
                 <input
                   type="password"
                   autoComplete="new-password"
@@ -880,7 +826,7 @@ export default function MemberSettingsPanel() {
                   onChange={(event) => setSignOutOthers(event.target.checked)}
                   className="h-4 w-4 rounded border-subtle accent-brand"
                 />
-                Sign out of all other devices
+                {t("settings.signOutOthers")}
               </label>
               {passwordError ? (
                 <p className="text-xs font-semibold leading-5 text-danger">
@@ -895,7 +841,7 @@ export default function MemberSettingsPanel() {
                 {passwordSaving ? (
                   <Loader2 size={16} className="animate-spin" />
                 ) : null}
-                {passwordEnabled ? "Update password" : "Set password"}
+                {t(passwordEnabled ? "settings.changePassword" : "settings.setPassword")}
               </button>
             </div>
           </form>
@@ -903,7 +849,7 @@ export default function MemberSettingsPanel() {
           <div className="mt-6">
             <div className="flex items-center gap-2 text-sm font-semibold text-text-secondary">
               <MonitorSmartphone size={14} />
-              Active sessions
+              {t("settings.activeSessions")}
             </div>
             {sessionsLoading ? (
               <div className="mt-3 space-y-2">
@@ -924,7 +870,7 @@ export default function MemberSettingsPanel() {
                   onClick={() => void loadSessions()}
                   className="mt-2 text-xs font-semibold text-brand"
                 >
-                  Retry
+                  {t("common.retry")}
                 </button>
               </div>
             ) : (
@@ -941,12 +887,12 @@ export default function MemberSettingsPanel() {
                           {describeSession(session)}
                           {isCurrent ? (
                             <span className="ml-2 rounded-full bg-brand/10 px-2 py-0.5 text-2xs font-semibold uppercase tracking-wide text-brand">
-                              This device
+                              {t("settings.thisDevice")}
                             </span>
                           ) : null}
                         </p>
                         <p className="mt-0.5 text-xs font-semibold text-text-muted">
-                          Active {formatSessionTime(session.lastActiveAt)}
+                          {t("settings.activeTime", { date: formatSessionTime(session.lastActiveAt, i18n.language) })}
                         </p>
                       </div>
                       {!isCurrent ? (
@@ -971,7 +917,7 @@ export default function MemberSettingsPanel() {
                 })}
                 {sessions.length === 0 ? (
                   <p className="text-xs font-semibold leading-5 text-text-muted">
-                    No active sessions found.
+                    {t("settings.noneActive")}
                   </p>
                 ) : null}
                 {otherSessionCount > 0 ? (
@@ -986,7 +932,7 @@ export default function MemberSettingsPanel() {
                     ) : (
                       <LogOut size={16} />
                     )}
-                    Sign out of all other devices
+                    {t("settings.signOutOthers")}
                   </button>
                 ) : null}
               </div>
@@ -998,8 +944,8 @@ export default function MemberSettingsPanel() {
       {deleteOpen ? (
         <SheetShell
           titleId="account-deletion-title"
-          title="Request account deletion"
-          subtitle="This asks our team to permanently delete your account and data. Type DELETE to confirm."
+          title={t("settings.deletion")}
+          subtitle={t("settings.deleteHint")}
           onClose={() => {
             if (!deleting) setDeleteOpen(false);
           }}
@@ -1011,7 +957,7 @@ export default function MemberSettingsPanel() {
                 disabled={deleting}
                 className="h-11 rounded-xl border border-subtle bg-surface-elevated text-sm font-semibold text-text-secondary transition hover:text-text-primary disabled:opacity-60"
               >
-                Cancel
+                {t("common.cancel")}
               </button>
               <button
                 type="button"
@@ -1020,14 +966,14 @@ export default function MemberSettingsPanel() {
                 className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-danger text-sm font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {deleting ? <Loader2 size={15} className="animate-spin" /> : <Trash2 size={15} />}
-                Request deletion
+                {t("settings.requestDelete")}
               </button>
             </div>
           }
         >
           <div className="mt-4 space-y-3">
             <label className="block">
-              <span className="mb-1.5 block text-xs font-semibold text-text-secondary">Type DELETE to confirm</span>
+              <span className="mb-1.5 block text-xs font-semibold text-text-secondary">{t("settings.deleteConfirm")}</span>
               <input
                 type="text"
                 autoComplete="off"

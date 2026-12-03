@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Link, useRouter } from 'expo-router';
-import { useAuth, useSignIn, useUser } from '@clerk/clerk-expo';
+import { useAuth, useClerk, useSignIn, useUser } from '@clerk/clerk-expo';
 import { ArrowRight, Eye, EyeOff, Lock, LogIn, Mail, ShieldCheck } from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';
 import { AuthShell } from '../../components/auth/AuthShell';
@@ -83,6 +83,7 @@ function isExistingSessionError(error: any) {
 export default function SignInPage() {
   const { signIn, setActive, isLoaded } = useSignIn();
   const { isSignedIn } = useAuth();
+  const clerk = useClerk();
   const { user } = useUser();
   const { colors, isDark } = useTheme();
   const router = useRouter();
@@ -116,7 +117,7 @@ export default function SignInPage() {
   };
 
   const onSignInPress = async () => {
-    if (!isLoaded) {
+    if (!isLoaded || loading) {
       return;
     }
 
@@ -175,7 +176,23 @@ export default function SignInPage() {
       }
     } catch (err: any) {
       if (isExistingSessionError(err)) {
-        continueExistingSession();
+        const email = normalizeEmailAddress(emailAddress);
+        const session = email ? clerk.client?.sessions.find(candidate =>
+          candidate.status === 'active' &&
+          normalizeEmailAddress(candidate.publicUserData?.identifier ?? '') === email
+        ) : undefined;
+        if (session) {
+          try {
+            await setActive({ session: session.id });
+            // The auth layout routes once Clerk publishes the active session.
+            return;
+          } catch {
+            // Keep the sign-in form accessible if this session can no longer be restored.
+          }
+        }
+        setError(t('signIn.errors.sessionRestore', {
+          defaultValue: 'Edutu couldn’t restore the saved session. Close and reopen the app, then try signing in again.',
+        }));
         return;
       }
 

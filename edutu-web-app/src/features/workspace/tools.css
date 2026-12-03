@@ -175,3 +175,49 @@
     margin: 0;
   }
 }
+
+/* Standalone access pages balance the artwork and actions between the app bars. */
+.workspace-access {
+  width: min(calc(100% - 40px), 54rem);
+  margin-inline: auto;
+  min-height: clamp(27rem, calc(100svh - 11rem - env(safe-area-inset-bottom, 0px)), 48rem);
+  padding-block: clamp(24px, 5vh, 54px);
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: clamp(20px, 4vh, 38px);
+  color: rgb(var(--text-primary));
+  text-align: center;
+}
+.workspace-access-art {
+  width: min(100%, 24rem);
+  background: rgb(var(--color-brand-500) / .075);
+  border-radius: 48% 52% 44% 56% / 58% 48% 52% 42%;
+}
+.workspace-illustration { display: block; width: 100%; height: auto; color: rgb(var(--text-muted)); }
+.workspace-access-copy { max-width: 24rem; }
+.workspace-access-copy h2 { font-size: clamp(1.65rem, 4vw, 2.3rem); line-height: 1.12; letter-spacing: -.035em; font-weight: var(--weight-label); text-wrap: balance; }
+.workspace-access-copy > p { margin: 12px auto 0; color: rgb(var(--text-muted)); line-height: 1.5; text-wrap: pretty; }
+.workspace-access-copy .workspace-access-plan { margin: 0 0 12px; display: inline-flex; align-items: center; gap: 6px; font-size: .8rem; font-weight: var(--weight-label); }
+.workspace-access-actions { margin-top: 20px; display: grid; justify-items: stretch; gap: 4px; }
+.workspace-access-actions:empty { display: none; }
+.workspace-access-actions > a { display: inline-grid; place-items: center; min-height: 44px; font-size: .9rem; color: rgb(var(--text-link)); font-weight: var(--weight-label); }
+.workspace-access-actions > .feature-button { min-height: 46px; justify-content: center; }
+.tool-empty:has(> .workspace-illustration) { padding: clamp(20px, 4vw, 40px) 16px; border-style: solid; }
+.tool-empty > .workspace-illustration { width: clamp(120px, 35vw, 180px); margin-bottom: 12px; }
+@media (min-width: 740px) {
+  .workspace-access { grid-template-columns: 1fr 1fr; align-items: center; gap: clamp(28px, 5vw, 72px); text-align: start; }
+  .workspace-access-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 20px; }
+}
+/* Standalone gated views already have a Back button in the mobile header. */
+.learner-workspace:has(.workspace-access) .workspace-mobile-dock { display: none; }
+@media (max-width: 1023px) {
+  .workspace-page-frame:has(.workspace-access) { padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .workspace-access { min-height: calc(100svh - 4rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); }
+}
+.tool-locked--coach > .coach-mascot {
+  width: clamp(92px, 19vh, 144px);
+  height: auto;
+  flex: none;
+  margin-bottom: 16px;
+}

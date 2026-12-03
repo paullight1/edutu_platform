@@ -1,13 +1,13 @@
-import { PlanWorkspaceHeader } from '../../../components/opportunity-path/PlanWorkspaceHeader';
-import { useLocalSearchParams as usePlanParams , useRouter } from 'expo-router';
-import React, { useState, useCallback, useMemo, useEffect } from 'react';
+import { visualTokens } from '../../../lib/visualTokens';
+import { SearchField } from '../../../components/ui/SearchField';
+import { PlanRefresh } from '../../../components/opportunity-path/PlanRefresh';
+import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
+import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import {
     View,
     Text,
     ScrollView,
     TouchableOpacity,
-    TextInput,
-    RefreshControl,
     StyleSheet,
     Dimensions,
     Modal,
@@ -16,18 +16,16 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
     Target,
-    Search,
     Filter,
     Award,
     Map,
     CheckCircle2,
     Clock,
-    X,
     TrendingUp,
     Volume2,
     Briefcase,
 } from 'lucide-react-native';
-import { useUser } from '@clerk/clerk-expo';
+import { useUser, useAuth } from '@clerk/clerk-expo';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../../../components/context/ThemeContext';
 import { StateView } from '../../../components/state';
@@ -36,7 +34,11 @@ import { supabase } from '../../../lib/supabase';
 import { useGoals } from '@edutu/core/src/hooks/useGoals';
 import { useCreditRewards } from '@edutu/core/src/hooks/useCreditRewards';
 import { useToast } from '../../../components/context/ToastContext';
-import { toSafeUUID } from '@edutu/core/src/utils/auth';
+import {
+    fetchSavedOpportunities,
+    getCachedSavedOpportunities,
+    type SavedOpportunity,
+} from '@edutu/core/src/services/bookmarks';
 import {
     GoalCard,
     GoalCalendar,
@@ -45,7 +47,6 @@ import {
 import type { GoalStatusFilter } from '../../../components/goals';
 import type { Goal } from '@edutu/core/src/hooks/useGoals';
 import { AdBanner, BannerConfig } from '../../../components/ui/AdBanner';
-import { LinearGradient } from 'expo-linear-gradient';
 import { haptics } from '../../../lib/haptics';
 
 const { width } = Dimensions.get('window');
@@ -113,12 +114,7 @@ function MyOpportunitiesCard({ count, urgentCount }: { count: number; urgentCoun
             onPress={() => router.push('/my-opportunities')}
             activeOpacity={0.85}
         >
-            <LinearGradient
-                colors={['#6366F1', '#3b82f6', '#3b82f6']}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.myOppsCard}
-            >
+            <View style={[styles.myOppsCard, { backgroundColor: visualTokens.imageScrim }]}>
                 <View style={styles.myOppsContent}>
                     <View style={styles.myOppsIconWrap}>
                         <Briefcase size={24} color="#FFFFFF" />
@@ -137,7 +133,7 @@ function MyOpportunitiesCard({ count, urgentCount }: { count: number; urgentCoun
                     <View style={[styles.myOppsCircle, { top: -20, right: -20 }]} />
                     <View style={[styles.myOppsCircle, { bottom: -30, left: 40, width: 60, height: 60 }]} />
                 </View>
-            </LinearGradient>
+            </View>
         </TouchableOpacity>
     );
 }
@@ -225,9 +221,17 @@ function UpcomingStrip({ goals }: { goals: Goal[] }) {
 
 // ─── Main Screen ─────────────────────────────────────────────────────────────
 export default function GoalsDashboard() {
-    const { planNav } = usePlanParams<{ planNav?: string }>();
+  const { planNav } = useLocalSearchParams<{ planNav?: string }>();
+  if (planNav === '1') {
+    return <Redirect href={{ pathname: '/my-plan', params: { section: 'goals' } }} />;
+  }
+  return <GoalsPanel />;
+}
+
+export function GoalsPanel({ workspace = false }: { workspace?: boolean }) {
     const { colors, isDark } = useTheme();
     const { user } = useUser();
+    const { getToken } = useAuth();
     const router = useRouter();
     const { t } = useTranslation('goals');
 
@@ -236,10 +240,11 @@ export default function GoalsDashboard() {
     // notification preferences and quiet hours) and keeps them across
     // reinstalls, so scheduling a second local series on create/update only
     // produced duplicate notifications on the overlapping days.
-    const { goals, updateGoal, deleteGoal } = useGoals(supabase, user?.id || null);
+    const { goals, isLoading, loadFailed, loadGoals, updateGoal, deleteGoal } = useGoals(supabase, user?.id || null);
 
     const { show: showToast } = useToast();
     const { award } = useCreditRewards(supabase, user?.id || null, {
+        getAuthToken: getToken,
         onEarned: (amount) => {
             showToast({
                 emoji: '🎉',
@@ -267,50 +272,36 @@ export default function GoalsDashboard() {
         void award('COMPLETE_GOAL');
     }, [updateGoal, award, goals, showToast]);
 
-    const [bookmarkedOpps, setBookmarkedOpps] = useState<{ id: string, title: string, closeDate: string }[]>([]);
+    const userId = user?.id;
+    const [savedSnapshot, setSavedSnapshot] = useState<{ userId: string; items: SavedOpportunity[] }>();
+    const savedOpportunities = savedSnapshot?.userId === userId ? savedSnapshot?.items : undefined;
+    const bookmarkedOpps = useMemo(() => (savedOpportunities ?? []).flatMap((item) => (
+        item.deadline ? [{
+            id: item.opportunity_id,
+            title: item.title || t('dashboard.opportunityFallback'),
+            closeDate: item.deadline,
+        }] : []
+    )), [savedOpportunities, t]);
     const [dismissedBanner, setDismissedBanner] = useState(false);
+    const bookmarkRequest = useRef(0);
 
-    // Promise-chain style (not async/await) so every setState lives in an
-    // async callback — the set-state-in-effect rule treats awaited sets in a
-    // named async callee as synchronous.
     const loadBookmarks = useCallback(() => {
-        const uid = user?.id;
-        if (!uid) return Promise.resolve();
-        return supabase
-            .from('bookmarks')
-            .select('id, opportunity_id')
-            .eq('user_id', toSafeUUID(uid))
-            .then(({ data: bookmarks, error }) => {
-                if (error || !bookmarks || bookmarks.length === 0) {
-                    setBookmarkedOpps([]);
-                    return;
-                }
-
-                const oppIds = bookmarks.map(b => b.opportunity_id);
-                return supabase
-                    .from('opportunities')
-                    .select('id, title, close_date')
-                    .in('id', oppIds)
-                    .then(({ data: opportunities }) => {
-                        if (opportunities) {
-                            const formatted = opportunities
-                                .map(o => ({
-                                    id: o.id,
-                                    title: o.title || t('dashboard.opportunityFallback'),
-                                    closeDate: o.close_date,
-                                }))
-                                .filter(o => o.closeDate);
-                            setBookmarkedOpps(formatted);
-                        }
-                    });
+        if (!userId) return Promise.resolve();
+        const requestId = ++bookmarkRequest.current;
+        return getCachedSavedOpportunities(userId)
+            .then((items) => {
+                if (items.length && requestId === bookmarkRequest.current) setSavedSnapshot({ userId, items });
+                if (requestId === bookmarkRequest.current) return fetchSavedOpportunities(supabase, userId);
             })
-            .then(undefined, (e) => {
-                console.error('Error loading bookmarks for calendar:', e);
-            });
-    }, [user?.id, t]);
+            .then((items) => {
+                if (items && requestId === bookmarkRequest.current) setSavedSnapshot({ userId, items });
+            })
+            .catch(() => undefined);
+    }, [userId]);
 
     useEffect(() => {
-        loadBookmarks();
+        void loadBookmarks();
+        return () => { bookmarkRequest.current += 1; };
     }, [loadBookmarks]);
 
     const [statusFilter, setStatusFilter] = useState<GoalStatusFilter>('all');
@@ -320,7 +311,6 @@ export default function GoalsDashboard() {
     const [nowTs] = useState(() => Date.now());
     const [showFilterMenu, setShowFilterMenu] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
-    const [isSearchFocused, setIsSearchFocused] = useState(false);
 
     const getDaysUntil = useCallback((deadline: string | null | undefined): number => {
         if (!deadline) return 0;
@@ -353,9 +343,12 @@ export default function GoalsDashboard() {
 
     const onRefresh = useCallback(async () => {
         setRefreshing(true);
-        await loadBookmarks();
-        setRefreshing(false);
-    }, [loadBookmarks]);
+        try {
+            await Promise.all([loadGoals?.(), loadBookmarks()]);
+        } finally {
+            setRefreshing(false);
+        }
+    }, [loadBookmarks, loadGoals]);
 
     const handleShareBannerDismiss = useCallback(() => {
         setDismissedBanner(true);
@@ -385,25 +378,41 @@ export default function GoalsDashboard() {
     const textPrimary = colors.foreground;
     const textSecondary = isDark ? '#94a3b8' : '#64748b';
     const divider = isDark ? 'rgba(255,255,255,0.08)' : '#e2e8f0';
-    const inputBg = isDark ? 'rgba(255,255,255,0.05)' : '#f1f5f9';
+
 
     const completionRate = stats.total > 0 ? Math.round((stats.completed / stats.total) * 100) : 0;
 
+    if (!goals.length && (isLoading || loadFailed)) {
+        return (
+            <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]} edges={workspace ? [] : ['top', 'left', 'right']}>
+                {!workspace && <ScreenHeader flat title={t('dashboard.title')} showBack />}
+                <StateView
+                    state={isLoading ? { kind: 'loading' } : { kind: 'error', cause: 'server' }}
+                    flow="goals"
+                    title={loadFailed ? t('dashboard.loadError', { defaultValue: "Couldn't load goals" }) : undefined}
+                    onRetry={() => void loadGoals()}
+                />
+            </SafeAreaView>
+        );
+    }
+
     return (
-        <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-            {planNav === '1' ? <PlanWorkspaceHeader section="goals" /> : (<ScreenHeader
+        <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]} edges={workspace ? [] : ['top', 'left', 'right']}>
+            {!workspace && <ScreenHeader flat
                 title={t('dashboard.title')}
                 showBack
                 subtitle={stats.total === 0
                     ? t('dashboard.subtitleEmpty')
                     : t('dashboard.subtitle', { active: stats.active, rate: completionRate })}
-            />)}
+            />}
 
-            <ScrollView
+            <PlanRefresh workspace={workspace} refreshing={refreshing} onRefresh={onRefresh} color={colors.accent}>{(scrollProps) => (
+            <ScrollView {...scrollProps}
                 style={{ flex: 1 }}
                 contentContainerStyle={styles.content}
                 showsVerticalScrollIndicator={false}
-                refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />}
+                keyboardDismissMode="on-drag"
+                keyboardShouldPersistTaps="handled"
             >
                 {/* ── Calendar Strip ── */}
                 <GoalCalendar goals={goals} opportunities={bookmarkedOpps} />
@@ -451,7 +460,7 @@ export default function GoalsDashboard() {
 
                 {/* ── My Opportunities Card ── */}
                 <MyOpportunitiesCard
-                    count={bookmarkedOpps.length}
+                    count={savedOpportunities?.length ?? 0}
                     urgentCount={bookmarkedOpps.filter(o => {
                         if (!o.closeDate) return false;
                         const days = Math.ceil((new Date(o.closeDate).getTime() - nowTs) / (1000 * 60 * 60 * 24));
@@ -460,7 +469,7 @@ export default function GoalsDashboard() {
                 />
 
                 {/* ── Share Opportunities Banner ── */}
-                {planNav !== '1' && !dismissedBanner && (
+                {!workspace && !dismissedBanner && (
                     <AdBanner
                         config={SHARE_OPPORTUNITIES_BANNER}
                         onPress={() => router.push('/help')}
@@ -472,34 +481,9 @@ export default function GoalsDashboard() {
                 )}
 
                 {/* ── Integrated Search & Filter ── */}
-                <View style={[styles.searchBar, {
-                    backgroundColor: isSearchFocused ? (isDark ? 'rgba(255,255,255,0.08)' : '#ffffff') : inputBg,
-                    borderColor: isSearchFocused ? colors.accent : divider,
-                    shadowColor: isSearchFocused ? colors.accent : 'transparent',
-                    shadowOpacity: isSearchFocused ? 0.15 : 0,
-                    shadowRadius: 8,
-                    elevation: isSearchFocused ? 3 : 0,
-                }]}>
-                    <Search size={18} color={isSearchFocused ? colors.accent : textSecondary} style={{ marginRight: 10 }} />
-                    <TextInput
-                        style={[styles.searchInput, { color: textPrimary }]}
-                        placeholder={t('dashboard.searchPlaceholder')}
-                        placeholderTextColor={textSecondary}
-                        value={searchTerm}
-                        onChangeText={setSearchTerm}
-                        onFocus={() => setIsSearchFocused(true)}
-                        onBlur={() => setIsSearchFocused(false)}
-                    />
-                    {searchTerm.length > 0 && (
-                        <TouchableOpacity
-                            onPress={() => setSearchTerm('')}
-                            style={styles.clearBtn}
-                            accessibilityRole="button"
-                            accessibilityLabel={t('a11y.clearSearch')}
-                        >
-                            <X size={18} color={textSecondary} />
-                        </TouchableOpacity>
-                    )}
+                <SearchField placeholder={t('dashboard.searchPlaceholder')} value={searchTerm} onChangeText={setSearchTerm}
+                    onClear={searchTerm ? () => setSearchTerm('') : undefined} clearLabel={t('a11y.clearSearch')}
+                    trailing={<>
                     <View style={[styles.vDivider, { backgroundColor: divider }]} />
                     <TouchableOpacity
                         onPress={() => setShowFilterMenu(true)}
@@ -512,7 +496,7 @@ export default function GoalsDashboard() {
                             <View style={[styles.filterDot, { backgroundColor: colors.accent }]} />
                         )}
                     </TouchableOpacity>
-                </View>
+                    </>} />
 
                 {/* ── Active Filter Indicator ── */}
                 {statusFilter !== 'all' && (
@@ -576,8 +560,8 @@ export default function GoalsDashboard() {
                                 <Text style={[styles.sectionHint, { color: textSecondary }]}>{t('sections.roadmapsHint')}</Text>
                                 <View style={styles.grid}>
                                     {roadmapGoals.slice(0, 4).map((goal) => (
-                                        <View key={goal.id} style={{ width: planNav === '1' ? '100%' : GRID_ITEM_WIDTH }}>
-                                            <GoalCard goal={goal} compact={planNav !== '1'} getDaysUntil={getDaysUntil} />
+                                        <View key={goal.id} style={{ width: workspace ? '100%' : GRID_ITEM_WIDTH }}>
+                                            <GoalCard goal={goal} compact={!workspace} getDaysUntil={getDaysUntil} />
                                         </View>
                                     ))}
                                 </View>
@@ -661,6 +645,7 @@ export default function GoalsDashboard() {
 
                 <View style={{ height: 100 }} />
             </ScrollView>
+            )}</PlanRefresh>
 
             {/* ── Status Filter Menu ──
                 Lives outside the ScrollView: a Modal nested in scrollable
@@ -759,7 +744,7 @@ const styles = StyleSheet.create({
     },
     upcomingTitle: {
         fontSize: 16,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     upcomingBadge: {
         paddingHorizontal: 8,
@@ -771,7 +756,7 @@ const styles = StyleSheet.create({
     upcomingBadgeText: {
         color: '#f87171',
         fontSize: 11,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     upcomingScroll: {
         paddingRight: 8,
@@ -796,11 +781,11 @@ const styles = StyleSheet.create({
     },
     upcomingDays: {
         fontSize: 12,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     upcomingCardTitle: {
         fontSize: 13,
-        fontWeight: '600',
+        fontWeight: '500',
         lineHeight: 18,
         marginBottom: 4,
     },
@@ -832,23 +817,12 @@ const styles = StyleSheet.create({
         marginRight: 12,
     },
     statInfo: { flex: 1 },
-    statVal: { fontSize: 20, fontWeight: '800' },
+    statVal: { fontSize: 20, fontWeight: '500' },
     // 11pt is the scale's floor; 10pt uppercase was below it and unreadable
     // on the darker packs.
-    statLab: { fontSize: 11, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.3 },
+    statLab: { fontSize: 11, fontWeight: '500', letterSpacing: 0.3 },
 
     // Integrated Search Bar
-    searchBar: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: 14,
-        height: 52,
-        borderRadius: 14,
-        borderWidth: 1,
-        marginBottom: 12,
-    },
-    searchInput: { flex: 1, fontSize: 14, height: '100%' },
-    clearBtn: { padding: 8, marginRight: 2 },
     vDivider: { width: 1, height: 24, marginHorizontal: 10 },
     filterTrigger: { paddingHorizontal: 8, paddingVertical: 10, position: 'relative' },
     filterDot: {
@@ -870,11 +844,11 @@ const styles = StyleSheet.create({
     },
     activeFilterText: {
         fontSize: 13,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     clearFilterText: {
         fontSize: 13,
-        fontWeight: '600',
+        fontWeight: '500',
     },
 
     // Sections
@@ -886,7 +860,7 @@ const styles = StyleSheet.create({
         marginBottom: 16,
     },
     sectionTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, marginRight: 12 },
-    sectionTitle: { fontSize: 17, fontWeight: '700', flexShrink: 1 },
+    sectionTitle: { fontSize: 17, fontWeight: '500', flexShrink: 1 },
     // One line telling you where these rows came from — the two sections were
     // otherwise indistinguishable apart from an icon tint.
     sectionHint: { fontSize: 13, lineHeight: 18, marginTop: -6, marginBottom: 14 },
@@ -899,9 +873,9 @@ const styles = StyleSheet.create({
     },
     sectionCountText: {
         fontSize: 11,
-        fontWeight: '700',
+        fontWeight: '500',
     },
-    viewMore: { fontSize: 13, fontWeight: '600' },
+    viewMore: { fontSize: 13, fontWeight: '500' },
     grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
     listContainer: { gap: 12 },
 
@@ -935,8 +909,8 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         marginBottom: 20,
     },
-    menuTitle: { fontSize: 18, fontWeight: '700' },
-    clearFilterBtn: { fontSize: 15, fontWeight: '600' },
+    menuTitle: { fontSize: 18, fontWeight: '500' },
+    clearFilterBtn: { fontSize: 15, fontWeight: '500' },
     // 60pt rows with 17pt labels: the old 40pt / 16pt rows sat under the 44pt
     // touch minimum and three of them read as one dense block.
     menuItem: {
@@ -951,7 +925,7 @@ const styles = StyleSheet.create({
     },
     menuRadio: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, marginRight: 14, alignItems: 'center', justifyContent: 'center' },
     radioDot: { width: 11, height: 11, borderRadius: 6 },
-    menuLabel: { fontSize: 17, fontWeight: '600', flex: 1 },
+    menuLabel: { fontSize: 17, fontWeight: '500', flex: 1 },
     menuCount: {
         minWidth: 30,
         paddingHorizontal: 9,
@@ -959,7 +933,7 @@ const styles = StyleSheet.create({
         borderRadius: 999,
         alignItems: 'center',
     },
-    menuCountText: { fontSize: 13, fontWeight: '700' },
+    menuCountText: { fontSize: 13, fontWeight: '500' },
 
     // My Opportunities Card
     myOppsCard: {
@@ -984,7 +958,7 @@ const styles = StyleSheet.create({
         marginRight: 14,
     },
     myOppsInfo: { flex: 1 },
-    myOppsTitle: { color: '#FFFFFF', fontSize: 18, fontWeight: 'bold', marginBottom: 4 },
+    myOppsTitle: { color: '#FFFFFF', fontSize: 18, fontWeight: '500', marginBottom: 4 },
     myOppsSubtitle: { color: 'rgba(255,255,255,0.8)', fontSize: 13, fontWeight: '500' },
     myOppsArrow: {
         paddingHorizontal: 16,
@@ -992,7 +966,7 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(255,255,255,0.2)',
         borderRadius: 20,
     },
-    myOppsArrowText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+    myOppsArrowText: { color: '#FFFFFF', fontSize: 13, fontWeight: '500' },
     myOppsBgPattern: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
     myOppsCircle: { position: 'absolute', width: 80, height: 80, borderRadius: 40, backgroundColor: 'rgba(255,255,255,0.08)' },
 });

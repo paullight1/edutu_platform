@@ -133,7 +133,7 @@ export default function FeaturedOpportunitiesScreen() {
 
     return (
         <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'left', 'right']}>
-            <ScreenHeader
+            <ScreenHeader flat
                 title={t('home.featuredOpportunities', { defaultValue: 'Featured Opportunities' })}
                 showBack
             />
@@ -208,7 +208,7 @@ const styles = StyleSheet.create({
     },
     emptyTitle: {
         fontSize: 16,
-        fontWeight: '700',
+        fontWeight: '500',
         marginBottom: 6,
         textAlign: 'center',
     },

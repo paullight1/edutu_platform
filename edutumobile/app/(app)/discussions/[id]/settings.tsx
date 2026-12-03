@@ -231,7 +231,7 @@ export default function GroupSettingsScreen() {
       <ScreenHeader title={t('community:screens.settingsTitle')} showBack />
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <ScrollView
           testID="group-settings-scroll"

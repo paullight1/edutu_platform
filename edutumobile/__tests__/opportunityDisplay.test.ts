@@ -1,6 +1,7 @@
 import {
   MATCH_TIER_KEY,
   cleanLocation,
+  cleanOpportunityTitle,
   decodeHtmlEntities,
   decodeMaybe,
   getMatchTier,
@@ -52,6 +53,11 @@ describe('opportunity display helpers', () => {
       expect(decodeMaybe(undefined)).toBe('');
       expect(decodeMaybe('Plain')).toBe('Plain');
     });
+  });
+
+  it('cleans catalogue titles without crashing on malformed numeric entities', () => {
+    expect(cleanOpportunityTitle('  Media &#038; Communications   OpportunityView ↗ ')).toBe('Media & Communications');
+    expect(cleanOpportunityTitle('Grant &#99999999; announcement')).toBe('Grant &#99999999; announcement');
   });
 
   describe('cleanLocation', () => {

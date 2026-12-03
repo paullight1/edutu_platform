@@ -88,7 +88,7 @@ export default function ApplicationFollowUpPrompt() {
             ((returned && trackedId.current === row.id) ||
               Date.now() -
                 new Date(
-                  row.application_opened_at || row.applied_at,
+                  row.application_opened_at || row.created_at || row.applied_at || "",
                 ).getTime() >=
                 DAY),
         );

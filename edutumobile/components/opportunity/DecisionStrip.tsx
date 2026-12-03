@@ -1,6 +1,5 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { CalendarClock, Compass } from 'lucide-react-native';
 import { useTheme } from '../context/ThemeContext';
 
 type DecisionStripProps = {
@@ -45,8 +44,8 @@ export function DecisionStrip({
   deadlineTitle,
   deadlineNote,
 }: DecisionStripProps) {
-  const { colors, isDark } = useTheme();
-  const textSecondary = isDark ? '#94A3B8' : '#64748B';
+  const { colors } = useTheme();
+  const textSecondary = colors.textSecondary;
   const showFit = Boolean(fitLabel);
 
   return (
@@ -54,10 +53,7 @@ export function DecisionStrip({
       {showFit ? (
         <>
           <View style={styles.cell}>
-            <View style={styles.capRow}>
-              <Compass size={13} color={textSecondary} />
-              <Text style={[styles.cap, { color: textSecondary }]}>{fitTitle}</Text>
-            </View>
+            <Text style={[styles.cap, { color: textSecondary }]}>{fitTitle}</Text>
             <Text style={[styles.value, { color: fitColor }]} numberOfLines={1}>
               {fitLabel}
             </Text>
@@ -71,16 +67,13 @@ export function DecisionStrip({
       ) : null}
 
       <View style={styles.cell}>
-        <View style={styles.capRow}>
-          <CalendarClock size={13} color={textSecondary} />
-          <Text style={[styles.cap, { color: textSecondary }]}>{deadlineTitle}</Text>
-        </View>
+        <Text style={[styles.cap, { color: textSecondary }]}>{deadlineTitle}</Text>
         <Text style={[styles.value, { color: deadlineColor }]} numberOfLines={1}>
           {deadlineLabel}
         </Text>
-        <Text style={[styles.detail, { color: textSecondary }]} numberOfLines={2}>
-          {deadlineDetail}
-        </Text>
+        {deadlineDetail ? (
+          <Text style={[styles.detail, { color: textSecondary }]} numberOfLines={2}>{deadlineDetail}</Text>
+        ) : null}
         {deadlineNote ? (
           <Text style={[styles.note, { color: textSecondary }]} numberOfLines={2}>
             {deadlineNote}
@@ -95,14 +88,8 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'stretch', paddingVertical: 16 },
   cell: { flex: 1, gap: 3 },
   divider: { width: StyleSheet.hairlineWidth, marginHorizontal: 16 },
-  capRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  cap: {
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
-  },
-  value: { fontSize: 20, fontWeight: '800', marginTop: 2 },
+  cap: { fontSize: 13, fontWeight: '500' },
+  value: { fontSize: 20, fontWeight: '500', marginTop: 2 },
   detail: { fontSize: 13, lineHeight: 18 },
   note: { fontSize: 11, lineHeight: 15, marginTop: 4 },
 });

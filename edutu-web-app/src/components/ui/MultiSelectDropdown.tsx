@@ -18,8 +18,11 @@ interface MultiSelectDropdownProps {
   /** When true, a non-matching search term can be added as a custom value. */
   allowCustom?: boolean;
   /** Renders an emoji/flag prefix per option (e.g. country flags). */
+  displayValue?: (option: string) => string;
   optionPrefix?: (option: string) => string | undefined;
 }
+
+const originalLabel = (value: string) => value;
 
 const sameValue = (a: string, b: string) =>
   a.toLowerCase() === b.toLowerCase();
@@ -37,6 +40,7 @@ export default function MultiSelectDropdown({
   placeholder = "Select…",
   searchPlaceholder = "Search…",
   allowCustom = false,
+  displayValue = originalLabel,
   optionPrefix,
 }: MultiSelectDropdownProps) {
   const [open, setOpen] = useState(false);
@@ -58,15 +62,15 @@ export default function MultiSelectDropdown({
     const term = query.trim().toLowerCase();
     if (!term) return allOptions;
     return allOptions.filter((option) =>
-      option.toLowerCase().includes(term),
+      displayValue(option).toLowerCase().includes(term) || option.toLowerCase().includes(term),
     );
-  }, [allOptions, query]);
+  }, [allOptions, query, displayValue]);
 
   const trimmedQuery = query.trim();
   const canAddCustom =
     allowCustom &&
     trimmedQuery.length > 0 &&
-    !allOptions.some((option) => sameValue(option, trimmedQuery));
+    !allOptions.some((option) => sameValue(option, trimmedQuery) || sameValue(displayValue(option), trimmedQuery));
 
   const isSelected = (value: string) =>
     selected.some((entry) => sameValue(entry, value));
@@ -127,7 +131,7 @@ export default function MultiSelectDropdown({
                 className="inline-flex items-center gap-1 rounded-full bg-brand/10 py-0.5 pl-2.5 pr-1 text-xs font-semibold text-brand"
               >
                 {optionPrefix?.(value) ? `${optionPrefix(value)} ` : null}
-                {value}
+                {displayValue(value)}
                 <span
                   role="button"
                   tabIndex={0}
@@ -225,7 +229,7 @@ export default function MultiSelectDropdown({
                       {optionPrefix?.(option)
                         ? `${optionPrefix(option)} `
                         : null}
-                      {option}
+                      {displayValue(option)}
                     </span>
                     <span
                       className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition ${

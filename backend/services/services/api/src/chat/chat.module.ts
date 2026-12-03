@@ -32,5 +32,6 @@ import { CoachToolsService } from "./tools/coach-tools.service";
   ],
   controllers: [ChatController],
   providers: [ChatService, CoachToolsService],
+  exports: [ChatService],
 })
 export class ChatModule {}

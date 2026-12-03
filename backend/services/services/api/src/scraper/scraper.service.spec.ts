@@ -19,6 +19,30 @@ import axios from "axios";
 describe("ScraperService", () => {
   let service: ScraperService;
 
+  it.each([
+    ["Applicants must be at least 18 years old.", "", true],
+    ["Only women aged 18 or older may apply.", "", false],
+    [
+      "Applicants must be at least 18 years old.",
+      "Applicants need three years of research experience.",
+      false,
+    ],
+  ])(
+    "checks the extracted eligibility evidence against the source article",
+    async (quote, extraCondition, expected) => {
+      mockAiService.generateJson.mockResolvedValueOnce({
+        eligibility: {
+          age_min: 18,
+          rules_complete: true,
+          source_evidence: [quote],
+        },
+      });
+      const source = `Applicants must be at least 18 years old. ${extraCondition} Applications are accepted throughout the year.`;
+      const result = await (service as any).refineWithDeepSeek(source);
+      expect(result.eligibility.rules_complete).toBe(expected);
+    },
+  );
+
   const mockSchedulerRegistry = {
     deleteCronJob: jest.fn(),
     addCronJob: jest.fn(),
@@ -87,6 +111,59 @@ describe("ScraperService", () => {
 
     // Restore env
     Object.assign(process.env, originalEnv);
+  });
+
+  it("backfills the eligibility column used by ranking for a legacy active row", async () => {
+    const row = {
+      id: "legacy",
+      title: "AI fellowship",
+      source: "scraper",
+      apply_url: "https://example.org/fellowship",
+      metadata: {},
+    };
+    const selection = {
+      select: jest.fn().mockReturnThis(),
+      eq: jest.fn().mockReturnThis(),
+      is: jest.fn().mockReturnThis(),
+      or: jest.fn().mockReturnThis(),
+      order: jest.fn().mockReturnThis(),
+      limit: jest.fn().mockResolvedValue({ data: [row], error: null }),
+    };
+    const write = {
+      eq: jest.fn().mockReturnThis(),
+      is: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      maybeSingle: jest.fn().mockResolvedValue({ data: { id: row.id } }),
+    };
+    const update = jest.fn().mockReturnValue(write);
+    const internals = service as any;
+    internals.supabase = {
+      from: jest
+        .fn()
+        .mockReturnValueOnce(selection)
+        .mockReturnValueOnce({ update }),
+    };
+    const eligibility = {
+      age_min: 18,
+      rules_complete: true,
+      source_evidence: ["Applicants must be 18 or older."],
+    };
+    jest
+      .spyOn(internals, "enrichItem")
+      .mockResolvedValue({ ...row, eligibility, enrichment_status: "ai" });
+    jest
+      .spyOn(internals, "transformToOpportunity")
+      .mockReturnValue({ ...row, eligibility, validation_status: "valid" });
+    const result = await service.backfillIncompleteOpportunities(1, true);
+    expect(selection.is).toHaveBeenCalledWith(
+      "eligibility->>rules_complete",
+      null,
+    );
+    expect(update).toHaveBeenCalledWith({
+      eligibility,
+      updated_at: expect.any(String),
+    });
+    expect(result.updated).toBe(1);
   });
 
   it("should be defined", () => {

@@ -23,6 +23,7 @@ type Goal = {
 };
 
 const mockPush = jest.fn();
+const mockGetToken = jest.fn().mockResolvedValue('token');
 let mockGoalRows: Goal[] = [];
 
 jest.mock('expo-router', () => ({
@@ -31,6 +32,7 @@ jest.mock('expo-router', () => ({
 }));
 
 jest.mock('@clerk/clerk-expo', () => ({
+  useAuth: () => ({ getToken: mockGetToken }),
   useUser: () => ({ user: { id: 'user-1', fullName: 'Amina Okafor' }, isLoaded: true }),
 }));
 

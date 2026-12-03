@@ -193,7 +193,7 @@ export default function MentorApply() {
 
     return (
         <SafeAreaView style={[styles.container, { backgroundColor: bg }]} edges={['top']}>
-            <ScreenHeader title={t('mentorApply.title')} showBack onBack={handleBack} />
+            <ScreenHeader flat title={t('mentorApply.title')} showBack onBack={handleBack} />
 
             <View style={[styles.progressSection, { borderBottomColor: borderColor }]}>
                 <View style={styles.progressMeta}>
@@ -545,8 +545,8 @@ const styles = StyleSheet.create({
         justifyContent: 'space-between',
         marginBottom: 10,
     },
-    progressLabel: { fontSize: 13, fontWeight: '700', letterSpacing: -0.1 },
-    progressCount: { fontSize: 12, fontWeight: '600' },
+    progressLabel: { fontSize: 13, fontWeight: '500', letterSpacing: -0.1 },
+    progressCount: { fontSize: 12, fontWeight: '500' },
     progressTrack: { height: 4, borderRadius: 2, overflow: 'hidden' },
     progressFill: { height: 4, borderRadius: 2 },
     scrollContent: {
@@ -565,7 +565,7 @@ const styles = StyleSheet.create({
     },
     heroTitle: {
         fontSize: 36,
-        fontWeight: '800',
+        fontWeight: '500',
         lineHeight: 41,
         letterSpacing: -1.2,
         marginBottom: 14,
@@ -586,13 +586,13 @@ const styles = StyleSheet.create({
         padding: 16,
         borderRadius: 12,
     },
-    revenueValue: { color: BRAND_BLUE, fontSize: 34, fontWeight: '800', letterSpacing: -1.2 },
-    revenueLabel: { fontSize: 12, fontWeight: '700', marginTop: 4 },
+    revenueValue: { color: BRAND_BLUE, fontSize: 34, fontWeight: '500', letterSpacing: -1.2 },
+    revenueLabel: { fontSize: 12, fontWeight: '500', marginTop: 4 },
     secondaryStats: { flex: 1, justifyContent: 'center', paddingHorizontal: 8 },
     secondaryStat: { paddingVertical: 10 },
     secondaryDivider: { height: StyleSheet.hairlineWidth },
-    secondaryValue: { fontSize: 17, lineHeight: 21, fontWeight: '800', letterSpacing: -0.3 },
-    secondaryLabel: { fontSize: 11, lineHeight: 15, fontWeight: '600', marginTop: 3 },
+    secondaryValue: { fontSize: 17, lineHeight: 21, fontWeight: '500', letterSpacing: -0.3 },
+    secondaryLabel: { fontSize: 11, lineHeight: 15, fontWeight: '500', marginTop: 3 },
     reachRow: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -620,8 +620,8 @@ const styles = StyleSheet.create({
         marginTop: 22,
     },
     introCta: { marginTop: 'auto' },
-    primaryBtnText: { fontSize: 15, fontWeight: '800', color: '#fff', letterSpacing: -0.1 },
-    stepTitle: { fontSize: 30, lineHeight: 35, fontWeight: '800', letterSpacing: -0.8, marginBottom: 8 },
+    primaryBtnText: { fontSize: 15, fontWeight: '500', color: '#fff', letterSpacing: -0.1 },
+    stepTitle: { fontSize: 30, lineHeight: 35, fontWeight: '500', letterSpacing: -0.8, marginBottom: 8 },
     stepDesc: { fontSize: 14.5, lineHeight: 22, marginBottom: 28 },
     optionsList: { gap: 10, marginBottom: 4 },
     optionCard: {
@@ -635,9 +635,9 @@ const styles = StyleSheet.create({
         borderWidth: 1,
     },
     optionIcon: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-    optionText: { fontSize: 14, lineHeight: 20, fontWeight: '600', flex: 1 },
+    optionText: { fontSize: 14, lineHeight: 20, fontWeight: '500', flex: 1 },
     formGroup: { marginBottom: 20 },
-    label: { fontSize: 13, fontWeight: '700', marginBottom: 9 },
+    label: { fontSize: 13, fontWeight: '500', marginBottom: 9 },
     input: {
         minHeight: 52,
         paddingHorizontal: 16,
@@ -666,11 +666,11 @@ const styles = StyleSheet.create({
         borderWidth: 1,
     },
     typeIcon: { width: 36, height: 36, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-    typeLabel: { fontSize: 14, fontWeight: '700', marginTop: 10 },
+    typeLabel: { fontSize: 14, fontWeight: '500', marginTop: 10 },
     typeDesc: { fontSize: 11.5, lineHeight: 16, marginTop: 3 },
     reviewList: { marginBottom: 4, borderRadius: 16, borderWidth: 1, overflow: 'hidden' },
     reviewItem: { paddingHorizontal: 16, paddingVertical: 15 },
-    reviewLabel: { fontSize: 10.5, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 5 },
+    reviewLabel: { fontSize: 10.5, fontWeight: '500', letterSpacing: 0.8, marginBottom: 5 },
     reviewValue: { fontSize: 14, lineHeight: 20 },
     successContainer: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28 },
     successIconHalo: {
@@ -682,8 +682,8 @@ const styles = StyleSheet.create({
         marginBottom: 28,
     },
     successIcon: { width: 62, height: 62, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-    successTitle: { fontSize: 30, lineHeight: 36, fontWeight: '800', letterSpacing: -0.8, marginBottom: 10, textAlign: 'center' },
+    successTitle: { fontSize: 30, lineHeight: 36, fontWeight: '500', letterSpacing: -0.8, marginBottom: 10, textAlign: 'center' },
     successDesc: { maxWidth: 360, fontSize: 15, lineHeight: 23, textAlign: 'center', marginBottom: 32 },
     successBtn: { width: '100%', minHeight: 54, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, borderRadius: 14 },
-    successBtnText: { fontSize: 15, fontWeight: '800', color: '#fff' },
+    successBtnText: { fontSize: 15, fontWeight: '500', color: '#fff' },
 });

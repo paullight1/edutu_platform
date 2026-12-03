@@ -72,6 +72,25 @@ function lastCall(): [string, RequestInit] {
 }
 
 describe('communities service', () => {
+  it('requests bounded comment pages and posts one authenticated comment', async () => {
+    const previous = global.fetch;
+    global.fetch = mockFetch;
+    try {
+      mockFetch.mockClear();
+      mockFetch.mockResolvedValueOnce(ok({ post: { id: 'post' }, comments: [], nextOffset: 40 }));
+      mockFetch.mockResolvedValueOnce(ok({ id: 'comment', body: 'Reply' }));
+      const { fetchPostThread, sendPostComment } = loadCommunities();
+      await expect(fetchPostThread('group', 'post', 20, getAuthToken)).resolves.toMatchObject({ nextOffset: 40 });
+      expect(lastCall()[0]).toBe(`${API_BASE}/communities/groups/group/posts/post?limit=20&offset=20`);
+      await expect(sendPostComment('group', 'post', ' Reply ', getAuthToken)).resolves.toMatchObject({ id: 'comment' });
+      const [url, request] = lastCall();
+      expect(url).toBe(`${API_BASE}/communities/groups/group/posts/post/comments`);
+      expect(request).toMatchObject({ method: 'POST', headers: { Authorization: 'Bearer test-token' }, body: '{"body":"Reply"}' });
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    } finally {
+      global.fetch = previous;
+    }
+  });
   it('canonicalizes only supported HTTPS attachment metadata', () => {
     const {
       COMMUNITY_IMAGE_MAX_BYTES,

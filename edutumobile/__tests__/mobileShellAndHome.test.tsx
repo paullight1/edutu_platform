@@ -1,5 +1,6 @@
 import React from 'react';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import * as Notifications from 'expo-notifications';
 
 const mockReplace = jest.fn();
 const mockPush = jest.fn();
@@ -51,6 +52,7 @@ jest.mock('expo-router', () => {
     Stack,
     Redirect: ({ href }: { href: string }) => <Text>{`Redirect:${href}`}</Text>,
     useRouter: () => ({ push: mockPush, navigate: mockPush, replace: mockReplace }),
+    useFocusEffect: (effect: () => void | (() => void)) => React.useEffect(effect, [effect]),
     useSegments: () => mockSegments,
     usePathname: () => mockPathname,
     useGlobalSearchParams: () => mockGlobalSearchParams,
@@ -61,6 +63,7 @@ jest.mock('expo-router', () => {
 jest.mock('@clerk/clerk-expo', () => ({
   ClerkProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   ClerkLoaded: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  ClerkLoading: () => null,
   useAuth: () => mockAuthState,
   useUser: () => mockUserState,
 }));
@@ -246,6 +249,7 @@ jest.mock('../lib/homeCategoriesStore', () => ({
 }));
 
 jest.mock('../widgets/OpportunityWidget', () => ({}));
+jest.mock('../widgets/AutoApplyActivity', () => ({ getAutoApplyActivityFactory: () => null }));
 jest.mock('../cache', () => ({
   tokenCache: {},
 }));
@@ -363,6 +367,48 @@ describe('mobile app shell and home dashboard', () => {
     expect(getByText('Redirect:/(auth)/sign-in')).toBeTruthy();
   });
 
+  it('opens a cold-start Auto Apply alert once and lets an ongoing progress card be tapped again', async () => {
+    const id = 'a0000000-0000-4000-8000-000000000009';
+    const path = '/auto-apply/' + id;
+    const makeResponse = (source: string, identifier: string, version: number) => ({
+      actionIdentifier: 'default',
+      notification: { date: version, request: { identifier, content: {
+        data: { source, attemptId: id, attemptVersion: version, version },
+      } } },
+    }) as Notifications.NotificationResponse;
+    const getLast = jest.mocked(Notifications.getLastNotificationResponse);
+    const clearLast = jest.mocked(Notifications.clearLastNotificationResponse);
+    const listen = jest.mocked(Notifications.addNotificationResponseReceivedListener);
+    let latest: Notifications.NotificationResponse | null = makeResponse('auto-apply-action', 'alert', 4);
+    getLast.mockImplementation(() => latest);
+    clearLast.mockImplementation(() => { latest = null; });
+    try {
+      mockAuthState = { isLoaded: true, isSignedIn: true, userId: 'user-1', getToken: jest.fn().mockResolvedValue('token') };
+      mockUserState = { user: { id: 'user-1', unsafeMetadata: { onboardingComplete: true } } };
+      const screen = render(<AppLayout />);
+      await waitFor(() => expect(mockPush).toHaveBeenCalledWith(path + '?notice=4'));
+      screen.rerender(<AppLayout />);
+      expect(mockPush.mock.calls.filter(([route]) => route === path + '?notice=4')).toHaveLength(1);
+
+      const progress = makeResponse('auto-apply-progress', 'ongoing', 5);
+      for (let tap = 0; tap < 2; tap++) {
+        latest = progress;
+        act(() => listen.mock.lastCall?.[0](progress));
+        expect(latest).toBeNull();
+      }
+      expect(mockPush.mock.calls.filter(([route]) => route === path + '?notice=5')).toHaveLength(2);
+      const confirmation = makeResponse('application-status', 'receipt', 6);
+      Object.assign(confirmation.notification.request.content.data, {
+        status: 'submitted', submissionVerified: true, url: '/applied',
+      });
+      act(() => listen.mock.lastCall?.[0](confirmation));
+      expect(mockPush).toHaveBeenLastCalledWith(path + '?notice=6');
+    } finally {
+      getLast.mockReset().mockReturnValue(null);
+      clearLast.mockReset();
+    }
+  });
+
   it('shows the bottom navigation and AI shortcut for authenticated onboarded users', async () => {
     mockAuthState = {
       isLoaded: true,
@@ -392,6 +438,21 @@ describe('mobile app shell and home dashboard', () => {
     expect(getByTestId('feature-menu-page-dismiss', { includeHiddenElements: true })).toBeTruthy();
   });
 
+  it('does not refetch header deadlines when only the Clerk token getter changes', async () => {
+    mockAuthState = {
+      isLoaded: true, isSignedIn: true, userId: 'user-1',
+      getToken: jest.fn().mockResolvedValue('token'),
+    };
+    mockUserState = { user: { id: 'user-1', unsafeMetadata: { onboardingComplete: true } } };
+    const screen = render(<AppLayout />);
+    await waitFor(() => expect(screen.getByText('2 deadlines this week')).toBeTruthy());
+    const calls = mockFetchOpportunityDeadlines.mock.calls.length;
+    mockAuthState = { ...mockAuthState, getToken: jest.fn().mockResolvedValue('token') };
+    screen.rerender(<AppLayout />);
+    await waitFor(() => expect(screen.getByText('2 deadlines this week')).toBeTruthy());
+    expect(mockFetchOpportunityDeadlines).toHaveBeenCalledTimes(calls);
+  });
+
   it('uses the persisted profile name instead of a stale Clerk placeholder in the home greeting', async () => {
     mockAuthState = {
       isLoaded: true,
@@ -417,26 +478,47 @@ describe('mobile app shell and home dashboard', () => {
     expect(String(getByTestId('home-header-greeting').props.children)).not.toContain('Edutu');
   });
 
-  it.each(['/my-plan', '/applied', '/deadlines', '/roadmaps', '/goals'])('preserves global tabs while inside the plan workspace on %s', (path) => {
+  it.each([
+    ['/', 'Home'],
+    ['/opportunities', 'Explore'],
+    ['/my-plan', 'My Plan'],
+    ['/profile', 'More'],
+  ])('shows global tabs and selects the current root on %s', (path, label) => {
     mockAuthState = { isLoaded: true, isSignedIn: true, getToken: jest.fn().mockResolvedValue('token'), userId: 'user-1' };
     mockUserState = { user: { id: 'user-1', unsafeMetadata: { onboardingComplete: true } } };
     mockPathname = path;
-    mockGlobalSearchParams = path === '/my-plan' ? {} : { planNav: '1' };
     const screen = render(<AppLayout />);
-    expect(screen.getByRole('tab', { name: 'My Plan' }).props.accessibilityState.selected).toBe(true);
-    expect(screen.getByRole('tab', { name: 'Explore' })).toBeTruthy();
-    expect(screen.queryByText('Applications')).toBeNull();
-    fireEvent.press(screen.getByRole('tab', { name: 'Explore' }));
-    expect(mockPush).toHaveBeenCalledWith('/opportunities');
+    expect(screen.getByRole('tab', { name: label }).props.accessibilityState.selected).toBe(true);
+    expect(screen.getAllByRole('tab')).toHaveLength(4);
   });
 
-  it('keeps the journey detail above global navigation without a duplicate home header', () => {
+  it.each([
+    { path: '/my-plan/stage/pursuing' },
+    { path: '/my-plan/journey-one' },
+    { path: '/applied', params: { planNav: '1' } },
+    { path: '/deadlines', params: { planNav: '1' } },
+    { path: '/roadmaps' },
+    { path: '/goals' },
+    { path: '/goals/all-roadmaps' },
+    { path: '/goals/my-list' },
+    { path: '/my-opportunities' },
+    { path: '/opportunities', params: { category: 'programs' } },
+    { path: '/opportunities', params: { view: 'foryou' } },
+    { path: '/opportunities', params: { q: 'engineering' } },
+    { path: '/opportunities/opportunity-one' },
+    { path: '/contact' },
+    { path: '/feature/example' },
+    { path: '/profile/settings' },
+    { path: '/cv' },
+    { path: '/paywall' },
+    { path: '/chat' },
+  ])('keeps the global tab bar and Home header off focused routes $path $params', ({ path, params }) => {
     mockAuthState = { isLoaded: true, isSignedIn: true, getToken: jest.fn().mockResolvedValue('token'), userId: 'user-1' };
     mockUserState = { user: { id: 'user-1', unsafeMetadata: { onboardingComplete: true } } };
-    mockPathname = '/my-plan/journey-one';
-    mockGlobalSearchParams = {};
+    mockPathname = path;
+    mockGlobalSearchParams = params ?? {};
     const screen = render(<AppLayout />);
-    expect(screen.queryByTestId('nav-pill-surface')).toBeNull();
+    expect(screen.queryByRole('tab', { name: 'Home' })).toBeNull();
     expect(screen.queryByTestId('home-header-greeting')).toBeNull();
   });
 
@@ -461,10 +543,10 @@ describe('mobile app shell and home dashboard', () => {
     const { getAllByText, getByText, queryByText } = render(<Dashboard />);
 
     await waitFor(() => expect(getByText('Explore opportunities')).toBeTruthy());
-    expect(queryByText('Quick Actions')).toBeNull();
+    expect(queryByText('Quick actions')).toBeNull();
     expect(queryByText('Continue your progress')).toBeNull();
     expect(getByText('Best matches for you')).toBeTruthy();
-    expect(getByText('Recommended Opportunities')).toBeTruthy();
+    expect(getByText('Recommended opportunities')).toBeTruthy();
     expect(getAllByText('Global Fellowship').length).toBeGreaterThan(0);
     expect(getAllByText('Campus Internship').length).toBeGreaterThan(0);
 

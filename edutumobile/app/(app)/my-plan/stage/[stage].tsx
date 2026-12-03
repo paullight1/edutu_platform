@@ -1,6 +1,7 @@
+import { SearchField } from '../../../../components/ui/SearchField';
 import { useRef, useState } from 'react';
-import { FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
-import { ChevronLeft, ChevronRight, Search, X } from 'lucide-react-native';
+import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { ChevronLeft, ChevronRight } from 'lucide-react-native';
 import { useAuth } from '@clerk/clerk-expo';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -13,6 +14,13 @@ import { Skeleton } from '../../../../components/ui/Skeleton';
 import { usePlanJourneys } from '../../../../hooks/usePlanJourneys';
 import { getDeadlineBadge } from '@edutu/core/src/utils/deadline';
 import type { OpportunityJourneyView, OpportunityPublicStage } from '@edutu/core/src/types/opportunityJourney';
+
+const EMPTY_TITLES: Record<OpportunityPublicStage, string> = {
+  pursuing: 'No active pursuits yet',
+  discover: 'Your shortlist is empty',
+  applied: 'No applications yet',
+  outcome: 'No closed opportunities yet',
+};
 
 export default function PlanStageScreen() {
   const { stage: parameter } = useLocalSearchParams<{ stage: string }>();
@@ -52,6 +60,10 @@ function PlanStageContent({ stage }: { stage: OpportunityPublicStage }) {
   const first = (page - 1) * PLAN_PAGE_SIZE;
   const visible = filtered.slice(first, first + PLAN_PAGE_SIZE);
   const unavailable = !loading && !read?.data;
+  const hasFilters = Boolean(query || dueSoon);
+  const showResultRange = !loading && !unavailable && filtered.length > 0 && (hasFilters || totalPages > 1);
+  const showControls = entries.length > 0 || hasFilters;
+  const returnToPlan = stage === 'applied' || stage === 'outcome';
   const changePage = (next: number) => {
     setPage(next);
     list.current?.scrollToOffset({ offset: 0, animated: false });
@@ -60,69 +72,70 @@ function PlanStageContent({ stage }: { stage: OpportunityPublicStage }) {
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
-      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+      <View style={[styles.header, { paddingTop: insets.top + 6, backgroundColor: swatch.background }]}>
         <Pressable accessibilityRole="button" accessibilityLabel="Back to My Plan" style={styles.iconButton} onPress={back}>
           <ChevronLeft size={24} color={colors.foreground} />
         </Pressable>
-        <Text accessibilityRole="header" style={[styles.title, { color: colors.foreground }]}>{t(`myPlan.stages.${stage}`, { defaultValue: config.label })}</Text>
-        <View style={[styles.count, { backgroundColor: swatch.background }]}>
-          <Text style={{ color: swatch.ink, fontWeight: '700' }}>{read?.data ? entries.length : '—'}</Text>
+        <View style={styles.headingText}>
+          <Text accessibilityRole="header" style={[styles.title, { color: colors.foreground }]}>{t(`myPlan.stages.${stage}`, { defaultValue: config.label })}</Text>
+          {read?.data && <Text style={[styles.countText, { color: swatch.ink }]}>{entries.length}</Text>}
         </View>
-      </View>
-      <View style={styles.controls}>
-        <View style={[styles.search, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <Search size={18} color={colors.textSecondary} />
-          <TextInput accessibilityLabel="Search this plan list" placeholder="Search opportunities" placeholderTextColor={colors.textSecondary}
-            value={search} onChangeText={value => { setSearch(value); changePage(1); }}
-            style={[styles.searchInput, { color: colors.foreground }]} autoCorrect={false} returnKeyType="search" />
-          {search.length > 0 && <Pressable accessibilityRole="button" accessibilityLabel="Clear search" style={styles.iconButton} onPress={() => { setSearch(''); changePage(1); }}>
-            <X size={18} color={colors.textSecondary} />
-          </Pressable>}
-        </View>
-        {stage !== 'outcome' && <View style={styles.filters}>
-          {[false, true].map(value => <Pressable key={String(value)} accessibilityRole="button" accessibilityState={{ selected: dueSoon === value }}
-            onPress={() => { setDueSoon(value); changePage(1); }}
-            style={[styles.filter, { borderColor: dueSoon === value ? colors.accent : colors.border, backgroundColor: dueSoon === value ? swatch.background : colors.card }]}>
-            <Text style={{ color: dueSoon === value ? swatch.ink : colors.textSecondary, fontWeight: '600', fontSize: 13 }}>
-              {value ? `Due in 7 days · ${entries.filter(isDueSoon).length}` : `All · ${read?.data ? entries.length : '—'}`}
-            </Text>
-          </Pressable>)}
-        </View>}
       </View>
       <FlatList ref={list} data={visible} keyExtractor={item => item.journey.id}
-        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 120 }]}
+        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
         refreshControl={<RefreshControl refreshing={loading && entries.length > 0} onRefresh={refresh} tintColor={colors.accent} />}
-        ListHeaderComponent={<View style={styles.listHeading}>
-          {unavailable || read?.isStale ? <View>
-            <Text accessibilityRole="alert" style={{ color: colors.textSecondary }}>{!signedIn ? 'Sign in to view your plan.' : unavailable ? t('myPlan.loadError') : t('myPlan.stale')}</Text>
-            <Pressable accessibilityRole="button" style={styles.retry} onPress={refresh}><Text style={{ color: colors.accent }}>{t('myPlan.retry')}</Text></Pressable>
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        ListHeaderComponent={<>
+          {showControls && <View style={styles.controls}>
+            <SearchField accessibilityLabel="Search this plan list" placeholder="Search opportunities"
+              value={search} onChangeText={value => { setSearch(value); changePage(1); }}
+              onClear={search ? () => { setSearch(''); changePage(1); } : undefined} />
+            {stage !== 'outcome' && entries.length > 0 && <View style={styles.filters}>
+              {[false, true].map(value => <Pressable key={String(value)} accessibilityRole="button" accessibilityState={{ selected: dueSoon === value }}
+                onPress={() => { setDueSoon(value); changePage(1); }}
+                style={[styles.filter, { borderColor: colors.border, backgroundColor: dueSoon === value ? colors.muted : colors.card }]}>
+                <Text style={[styles.filterText, { color: dueSoon === value ? colors.foreground : colors.textSecondary }]}>
+                  {value ? `Due in 7 days · ${entries.filter(isDueSoon).length}` : `All · ${entries.length}`}
+                </Text>
+              </Pressable>)}
+            </View>}
+          </View>}
+          {unavailable || read?.isStale || showResultRange ? <View style={styles.listHeading}>
+            {unavailable || read?.isStale ? <View>
+              <Text accessibilityRole="alert" style={{ color: colors.textSecondary }}>{!signedIn ? 'Sign in to view your plan.' : unavailable ? t('myPlan.loadError') : t('myPlan.stale')}</Text>
+              <Pressable accessibilityRole="button" style={styles.retry} onPress={refresh}><Text style={{ color: colors.accent }}>{t('myPlan.retry')}</Text></Pressable>
+            </View> : null}
+            {showResultRange && <Text accessibilityLiveRegion="polite" style={{ color: colors.textSecondary, fontSize: 13 }}>
+              {totalPages > 1 ? `Showing ${first + 1}–${Math.min(first + PLAN_PAGE_SIZE, filtered.length)} of ${filtered.length}` : t('myPlan.matchCount', { count: filtered.length, defaultValue_one: '{{count}} match', defaultValue_other: '{{count}} matches' })}
+            </Text>}
           </View> : null}
-          {!loading && !unavailable && <Text accessibilityLiveRegion="polite" style={{ color: colors.textSecondary, fontSize: 13 }}>
-            {filtered.length ? `Showing ${first + 1}–${Math.min(first + PLAN_PAGE_SIZE, filtered.length)} of ${filtered.length}` : 'No matching opportunities'}
-          </Text>}
-        </View>}
+        </>}
         renderItem={({ item }) => <JourneyCard item={item} onContinue={() => router.push({ pathname: '/my-plan/[id]', params: { id: item.journey.id } })} />}
         ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
         ListEmptyComponent={loading ? <Skeleton height={126} borderRadius={16} /> : !unavailable ? (
           <StateView state={{ kind: 'empty', reason: 'firstRun' }} flow="applied" fill={false} sceneSize={100}
-            title={search || dueSoon ? 'No opportunities match' : t('myPlan.empty')}
-            body={search || dueSoon ? 'Try another search or clear your filters.' : t(`myPlan.empty_${stage}`)}
-            actionLabel={search || dueSoon ? 'Clear filters' : t('myPlan.explore')}
-            onAction={() => { if (search || dueSoon) { setSearch(''); setDueSoon(false); changePage(1); } else router.push('/opportunities'); }} />
+            title={hasFilters ? 'No opportunities match' : t(`myPlan.stageEmptyTitle.${stage}`, { defaultValue: EMPTY_TITLES[stage] })}
+            body={hasFilters ? 'Try another search or clear your filters.' : t(`myPlan.empty_${stage}`)}
+            actionLabel={hasFilters ? 'Clear filters' : returnToPlan ? t('myPlan.title') : t('myPlan.explore')}
+            onAction={() => {
+              if (hasFilters) { setSearch(''); setDueSoon(false); changePage(1); }
+              else if (returnToPlan) back();
+              else router.push('/opportunities');
+            }} />
         ) : null}
-        ListFooterComponent={filtered.length > 0 ? <View style={styles.footer}>
-          <View style={styles.pagination}>
+        ListFooterComponent={totalPages > 1 ? <View style={styles.footer}>
+          <View style={[styles.pagination, { backgroundColor: colors.card, borderColor: colors.border }]}>
             <Pressable accessibilityRole="button" accessibilityLabel="Previous page" accessibilityState={{ disabled: page === 1 }}
-              disabled={page === 1} onPress={() => changePage(page - 1)} style={[styles.pageButton, { borderColor: colors.border, opacity: page === 1 ? 0.4 : 1 }]}>
+              disabled={page === 1} onPress={() => changePage(page - 1)} style={[styles.pageButton, { opacity: page === 1 ? 0.4 : 1 }]}>
               <ChevronLeft size={18} color={colors.foreground} />
             </Pressable>
-            <Text accessibilityLiveRegion="polite" style={{ color: colors.foreground, fontWeight: '600' }}>Page {page} of {totalPages}</Text>
+            <Text accessibilityLiveRegion="polite" style={{ color: colors.foreground, fontWeight: '500' }}>Page {page} of {totalPages}</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="Next page" accessibilityState={{ disabled: page === totalPages }}
-              disabled={page === totalPages} onPress={() => changePage(page + 1)} style={[styles.pageButton, { borderColor: colors.border, opacity: page === totalPages ? 0.4 : 1 }]}>
+              disabled={page === totalPages} onPress={() => changePage(page + 1)} style={[styles.pageButton, { opacity: page === totalPages ? 0.4 : 1 }]}>
               <ChevronRight size={18} color={colors.foreground} />
             </Pressable>
           </View>
-          <Text style={{ color: colors.textSecondary, fontSize: 12 }}>{PLAN_PAGE_SIZE} opportunities per page</Text>
         </View> : null}
       />
     </View>
@@ -130,19 +143,19 @@ function PlanStageContent({ stage }: { stage: OpportunityPublicStage }) {
 }
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  header: { flexDirection: 'row', gap: 8, paddingHorizontal: 14, paddingBottom: 6, alignItems: 'center' },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingBottom: 9, marginBottom: 14, gap: 8 },
+  headingText: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   iconButton: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' },
-  title: { fontSize: 25, fontWeight: '700', flexShrink: 1 },
-  count: { borderRadius: 16, paddingHorizontal: 10, paddingVertical: 3 },
-  controls: { paddingHorizontal: 18, gap: 10, paddingBottom: 8 },
-  search: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 13, paddingLeft: 12, gap: 8 },
-  searchInput: { flex: 1, minWidth: 0, minHeight: 44, fontSize: 14, paddingRight: 10 },
-  filters: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  filter: { borderRadius: 20, paddingHorizontal: 12, minHeight: 44, justifyContent: 'center', borderWidth: 1 },
+  title: { fontSize: 26, fontWeight: '500', letterSpacing: -0.55, flexShrink: 1 },
+  countText: { fontSize: 13, fontWeight: '500', fontVariant: ['tabular-nums'] },
+  controls: { gap: 8, paddingBottom: 12 },
+  filters: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
+  filter: { borderRadius: 13, paddingHorizontal: 13, minHeight: 44, justifyContent: 'center', borderWidth: 1 },
+  filterText: { fontSize: 13, fontWeight: '500' },
   content: { paddingHorizontal: 18, flexGrow: 1 },
-  listHeading: { paddingVertical: 8, gap: 8 },
+  listHeading: { paddingBottom: 9, gap: 6 },
   retry: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
-  footer: { paddingTop: 16, alignItems: 'center', gap: 8 },
-  pagination: { flexDirection: 'row', gap: 20, alignItems: 'center' },
-  pageButton: { width: 44, height: 44, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  footer: { paddingTop: 14, alignItems: 'center' },
+  pagination: { flexDirection: 'row', gap: 12, alignItems: 'center', padding: 3, borderWidth: 1, borderRadius: 16 },
+  pageButton: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
 });

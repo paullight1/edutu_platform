@@ -1,11 +1,26 @@
-import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef, useLayoutEffect } from 'react';
+import { AppState } from 'react-native';
 import { SupabaseClient } from '@supabase/supabase-js';
 import { AppNotification } from '../types/notification';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as ExpoNotifications from 'expo-notifications';
+import { type GetAuthToken, requestProductApi } from '../services/productApi';
+import { isMobileCommunityNotification, MOBILE_COMMUNITY_ENABLED } from '../utils/communityVisibility';
 
-const NOTIFICATIONS_TABLE = 'user_notifications';
-const API_BASE_URL = (process.env.EXPO_PUBLIC_API_URL || 'https://edutu-platform.onrender.com').replace(/\/$/, '');
+const NOTIFICATION_CACHE_PREFIX = '@edutu_notifications_cache:';
+const NOTIFICATION_REFRESH_MS = 60_000;
+const notificationMemory = new Map<string, AppNotification[]>();
+const notificationFetchedAt = new Map<string, number>();
+const notificationRequests = new Map<string, Promise<AppNotification[] | null>>();
 
-type GetAuthToken = () => Promise<string | null>;
+function notificationCacheKey(userId: string): string {
+  return `${NOTIFICATION_CACHE_PREFIX}${userId}`;
+}
+
+function persistNotificationCache(userId: string, rows: AppNotification[]): void {
+  notificationMemory.set(userId, rows);
+  void AsyncStorage.setItem(notificationCacheKey(userId), JSON.stringify(rows)).catch(() => undefined);
+}
 
 type NotificationRow = {
   id: string;
@@ -19,6 +34,8 @@ type NotificationRow = {
   dedupe_key?: string | null;
   created_at?: string;
   read_at?: string | null;
+  readAt?: string | null;
+  createdAt?: string;
 };
 
 function mapNotification(row: NotificationRow): AppNotification {
@@ -30,88 +47,80 @@ function mapNotification(row: NotificationRow): AppNotification {
     severity: row.severity || 'info',
     metadata: row.metadata || row.data || undefined,
     dedupeKey: row.dedupe_key || undefined,
-    createdAt: row.created_at || new Date().toISOString(),
-    readAt: row.read_at || null,
+    createdAt: row.created_at || row.createdAt || new Date().toISOString(),
+    readAt: row.read_at || row.readAt || null,
   };
 }
 
-async function fetchBackendNotifications(getAuthToken?: GetAuthToken): Promise<AppNotification[] | null> {
-  if (!API_BASE_URL || !getAuthToken) return null;
-
-  const token = await getAuthToken();
-  if (!token) return null;
-
-  try {
-    const response = await fetch(`${API_BASE_URL}/notifications?limit=100`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    });
-
-    if (!response.ok) return null;
-
-    const data = (await response.json()) as NotificationRow[];
-    return (data ?? []).map(mapNotification);
-  } catch (error) {
-    if (__DEV__) {
-      console.warn('Backend notifications unavailable, falling back to Supabase:', error);
-    }
-    return null;
+async function fetchBackendNotifications(
+  userId: string,
+  getAuthToken?: GetAuthToken,
+  force = false,
+): Promise<AppNotification[] | null> {
+  const cached = notificationMemory.get(userId);
+  if (!force && cached && Date.now() - (notificationFetchedAt.get(userId) ?? 0) < NOTIFICATION_REFRESH_MS) {
+    return cached;
   }
+
+  const existing = notificationRequests.get(userId);
+  if (existing) return existing;
+
+  const request = requestProductApi<NotificationRow[]>(
+    '/notifications?limit=100',
+    {},
+    getAuthToken,
+    7000,
+  ).then((data) => {
+    if (!Array.isArray(data)) return null;
+    const rows = data.map(mapNotification);
+    notificationFetchedAt.set(userId, Date.now());
+    persistNotificationCache(userId, rows);
+    return rows;
+  }).finally(() => {
+    if (notificationRequests.get(userId) === request) notificationRequests.delete(userId);
+  });
+
+  notificationRequests.set(userId, request);
+  return request;
 }
 
 async function patchBackendNotification(id: string, read: boolean, getAuthToken?: GetAuthToken): Promise<boolean> {
-  if (!API_BASE_URL || !getAuthToken) return false;
-
-  const token = await getAuthToken();
-  if (!token) return false;
-
-  try {
-    const response = await fetch(`${API_BASE_URL}/notifications/${id}/read`, {
+  return (await requestProductApi(
+    `/notifications/${encodeURIComponent(id)}/read`,
+    {
       method: 'PATCH',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
       body: JSON.stringify({ read }),
-    });
-
-    return response.ok;
-  } catch {
-    return false;
-  }
+    },
+    getAuthToken,
+    7000,
+  )) !== null;
 }
 
 async function deleteBackendNotification(id: string, getAuthToken?: GetAuthToken): Promise<boolean> {
-  if (!API_BASE_URL || !getAuthToken) return false;
-
-  const token = await getAuthToken();
-  if (!token) return false;
-
-  try {
-    const response = await fetch(`${API_BASE_URL}/notifications/${id}`, {
+  return (await requestProductApi(
+    `/notifications/${encodeURIComponent(id)}`,
+    {
       method: 'DELETE',
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    });
-
-    return response.ok;
-  } catch {
-    return false;
-  }
+    },
+    getAuthToken,
+    7000,
+  )) !== null;
 }
 
 export function useNotifications(
-  supabase: SupabaseClient,
+  _supabase: SupabaseClient,
   userId: string | null,
   getAuthToken?: GetAuthToken,
 ) {
-  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const activeUser = useRef(userId);
+  useLayoutEffect(() => { activeUser.current = userId; }, [userId]);
+  const [notifications, setNotifications] = useState<AppNotification[]>(
+    () => (userId ? notificationMemory.get(userId) ?? [] : []),
+  );
   // Starts true: the mount effect immediately fetches when a user is present,
   // so rendering "loading" from the first frame avoids a synchronous setState
   // in the effect. The returned value derives to false while signed out.
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(() => Boolean(userId && !notificationMemory.has(userId)));
   const [error, setError] = useState<string | null>(null);
 
   // Clear the list the moment the user signs out — adjust-during-render
@@ -119,7 +128,9 @@ export function useNotifications(
   const [prevUserId, setPrevUserId] = useState(userId);
   if (prevUserId !== userId) {
     setPrevUserId(userId);
-    if (!userId) setNotifications([]);
+    const cached = userId ? notificationMemory.get(userId) ?? [] : [];
+    setNotifications(cached);
+    setIsLoading(Boolean(userId && !notificationMemory.has(userId)));
   }
 
   // Clerk's `getToken` is a fresh function reference on most renders. If the
@@ -135,13 +146,14 @@ export function useNotifications(
   // Internal fetch with no synchronous setState so the mount effect can call
   // it directly; the public loadNotifications below keeps the loading flip for
   // manual refresh callers (event-handler context).
-  const fetchNotifications = useCallback((): Promise<void> => {
+  const fetchNotifications = useCallback((force = false): Promise<void> => {
     if (!userId) return Promise.resolve();
 
     // Explicit promise chain (not async/await) so every state update visibly
     // happens in an async callback — safe to call from the mount effect.
-    return fetchBackendNotifications(getAuthTokenRef.current)
+    return fetchBackendNotifications(userId, getAuthTokenRef.current, force)
       .then((backendNotifications) => {
+        if (activeUser.current !== userId) return;
         // Clear any stale error once the (async) fetch is underway.
         setError(null);
         if (backendNotifications) {
@@ -149,142 +161,129 @@ export function useNotifications(
           return;
         }
 
-        return Promise.resolve(
-          supabase
-            .from(NOTIFICATIONS_TABLE)
-            .select('*')
-            .eq('user_id', userId)
-            .order('created_at', { ascending: false }),
-        )
-          .then(({ data, error }) => {
-            if (error) throw error;
-            setNotifications(((data ?? []) as NotificationRow[]).map(mapNotification));
-          })
-          .catch((supabaseError: unknown) => {
-            if (__DEV__) {
-              console.warn('Supabase notifications unavailable:', supabaseError);
-            }
-            setNotifications([]);
-            setError('Notifications temporarily unavailable');
-          });
+        throw new Error('Notifications temporarily unavailable');
       })
       .catch((err: unknown) => {
+        if (activeUser.current !== userId) return;
         if (__DEV__) {
           console.warn('Notifications load failed:', err);
         }
-        setNotifications([]);
+        // Keep the last known inbox on screen. A temporary backend failure
+        // should not replace useful cached content with an empty state.
         setError('Notifications temporarily unavailable');
       })
       .finally(() => {
-        setIsLoading(false);
+        if (activeUser.current === userId) setIsLoading(false);
       });
-  }, [supabase, userId]);
+  }, [userId]);
 
   const loadNotifications = useCallback(async () => {
     if (!userId) return;
     setIsLoading(true);
     setError(null);
-    return fetchNotifications();
+    return fetchNotifications(true);
   }, [userId, fetchNotifications]);
+
+  const refreshNotifications = useCallback(() => fetchNotifications(true), [fetchNotifications]);
 
   const markAsRead = useCallback(async (id: string) => {
     if (!userId) return;
 
     try {
       const backendUpdated = await patchBackendNotification(id, true, getAuthTokenRef.current);
+      if (activeUser.current !== userId) return;
       if (backendUpdated) {
         const timestamp = new Date().toISOString();
-        setNotifications(prev => prev.map(n => n.id === id ? { ...n, readAt: timestamp } : n));
+        setNotifications(prev => {
+          const next = prev.map(n => n.id === id ? { ...n, readAt: timestamp } : n);
+          persistNotificationCache(userId, next);
+          return next;
+        });
         return;
       }
 
-      const { error } = await supabase
-        .from(NOTIFICATIONS_TABLE)
-        .update({ read_at: new Date().toISOString() })
-        .eq('id', id)
-        .eq('user_id', userId);
-
-      if (error) throw error;
-      const timestamp = new Date().toISOString();
-      setNotifications(prev => prev.map(n => n.id === id ? { ...n, readAt: timestamp } : n));
+      throw new Error('Unable to mark notification as read');
     } catch (err: any) {
       console.error('Error marking notification as read:', err);
     }
-  }, [supabase, userId]);
+  }, [userId]);
 
   const deleteNotification = useCallback(async (id: string) => {
     if (!userId) return;
 
     try {
       const backendDeleted = await deleteBackendNotification(id, getAuthTokenRef.current);
+      if (activeUser.current !== userId) return;
       if (backendDeleted) {
-        setNotifications(prev => prev.filter(n => n.id !== id));
+        setNotifications(prev => {
+          const next = prev.filter(n => n.id !== id);
+          persistNotificationCache(userId, next);
+          return next;
+        });
         return;
       }
 
-      const { error } = await supabase
-        .from(NOTIFICATIONS_TABLE)
-        .delete()
-        .eq('id', id)
-        .eq('user_id', userId);
-
-      if (error) throw error;
-      setNotifications(prev => prev.filter(n => n.id !== id));
+      throw new Error('Unable to delete notification');
     } catch (err: any) {
       console.error('Error deleting notification:', err);
     }
-  }, [supabase, userId]);
+  }, [userId]);
 
   useEffect(() => {
+    let active = true;
+    if (userId && !notificationMemory.has(userId)) {
+      void AsyncStorage.getItem(notificationCacheKey(userId)).then((raw) => {
+        if (!active || !raw || activeUser.current !== userId || notificationMemory.has(userId)) return;
+        try {
+          const cached = JSON.parse(raw) as AppNotification[];
+          if (!Array.isArray(cached)) return;
+          notificationMemory.set(userId, cached);
+          setNotifications(cached);
+          setIsLoading(false);
+        } catch {
+          // Ignore invalid cache; live fetch remains authoritative.
+        }
+      }).catch(() => undefined);
+    }
     if (userId) {
-      fetchNotifications();
+      fetchNotifications(false);
     }
     if (!userId) return undefined;
 
-    // Realtime wakes the hook immediately after an API insert. The interval is
-    // deliberately only a recovery path for a dropped socket/background resume
-    // and keeps the bell correct even when the device reconnects silently.
-    const channelApi = supabase as SupabaseClient & {
-      channel?: (name: string) => {
-        on: (...args: any[]) => any;
-        subscribe: () => unknown;
-      };
-      removeChannel?: (channel: unknown) => Promise<unknown> | unknown;
-    };
-    const channel = channelApi.channel?.(`notifications:${userId}`);
-    if (channel) {
-      channel
-        .on('postgres_changes', {
-          event: '*',
-          schema: 'public',
-          table: 'notifications',
-        }, () => {
-          void fetchNotifications();
-        })
-        .subscribe();
-    }
+
+    const appStateSubscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void refreshNotifications();
+    });
+    const receivedSubscription = ExpoNotifications.addNotificationReceivedListener(notification => {
+      if (!MOBILE_COMMUNITY_ENABLED && isMobileCommunityNotification(notification?.request.content.data)) return;
+      void fetchNotifications(true);
+    });
     const recoveryTimer = setInterval(() => {
-      void fetchNotifications();
-    }, 15000);
+      if (AppState.currentState === 'active') void fetchNotifications(false);
+    }, NOTIFICATION_REFRESH_MS);
 
     return () => {
+      active = false;
+      appStateSubscription.remove();
+      receivedSubscription.remove();
       clearInterval(recoveryTimer);
-      if (channel && channelApi.removeChannel) {
-        void channelApi.removeChannel(channel);
-      }
     };
-  }, [userId, fetchNotifications, supabase]);
+  }, [userId, fetchNotifications, refreshNotifications]);
 
-  const unreadCount = useMemo(() => notifications.filter(n => !n.readAt).length, [notifications]);
+  const visibleNotifications = useMemo(() => MOBILE_COMMUNITY_ENABLED ? notifications : notifications.filter(
+    n => !isMobileCommunityNotification({ ...n.metadata, kind: n.kind }),
+  ), [notifications]);
+  const unreadCount = useMemo(() => visibleNotifications.filter(n => !n.readAt).length, [visibleNotifications]);
 
   return {
-    notifications,
+    notifications: visibleNotifications,
     unreadCount,
     // Never report "loading" while signed out — the mount effect only fetches
     // when a user is present.
     isLoading: userId ? isLoading : false,
     error,
     loadNotifications,
+    refreshNotifications,
     markAsRead,
     deleteNotification
   };

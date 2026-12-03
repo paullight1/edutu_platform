@@ -45,7 +45,7 @@ const journey = (
   opportunity: {
     title: "North Star",
     organization: "North Star Fund",
-    applyUrl: "https://example.org/apply",
+    verifiedProviderUrl: "https://example.org/apply",
   },
   tasks: [],
   nextAction:
@@ -86,6 +86,20 @@ describe("MyPlanDetailPage application confirmation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getTokenMock.mockResolvedValue("token");
+  });
+
+  it("opens an unverified source without advancing the application", async () => {
+    const item = journey("ready_to_apply");
+    item.opportunity = { apply_url: "https://news.example/story" };
+    vi.mocked(getOpportunityJourney).mockResolvedValue(item);
+    renderPage();
+    const link = await screen.findByRole("link", { name: /read source.*news.example/i });
+    expect(link).toHaveAttribute("href", "https://news.example/story");
+    link.addEventListener("click", event => event.preventDefault(), { once: true });
+    fireEvent.click(link);
+    expect(markApplicationOpened).not.toHaveBeenCalled();
+    expect(confirmApplication).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /myPlan.confirmSubmitted/i })).toBeVisible();
   });
 
   it("records opening only after the API confirms it and still asks the user to confirm submission", async () => {

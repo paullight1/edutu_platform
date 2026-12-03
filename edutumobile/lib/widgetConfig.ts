@@ -62,7 +62,7 @@ export const DEFAULT_WIDGETS: WidgetConfig[] = [
     id: 'widget-quick-actions-small',
     size: 'small',
     content: 'quick_actions',
-    title: 'Quick Actions',
+    title: 'Quick actions',
     maxItems: 2,
     showDeadline: false,
     showMatchScore: false,

@@ -1,10 +1,12 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { useOpportunities } from '../packages/core/src/hooks/useOpportunities';
-import { fetchOpportunities, getCachedOpportunitiesSnapshot } from '../packages/core/src/services/opportunities';
+import { subscribeProfileRecommendations, fetchOpportunities, getCachedOpportunitiesSnapshot, getMemoryOpportunitiesSnapshot } from '../packages/core/src/services/opportunities';
 import type { Opportunity } from '../packages/core/src/types/opportunity';
 
 jest.mock('../packages/core/src/services/opportunities', () => ({
   fetchOpportunities: jest.fn(),
+  subscribeProfileRecommendations: jest.fn(() => () => {}),
+  getMemoryOpportunitiesSnapshot: jest.fn(() => []),
   getCachedOpportunitiesSnapshot: jest.fn(),
 }));
 jest.mock('../packages/core/src/services/dismissedOpportunities', () => ({
@@ -24,8 +26,23 @@ describe('opportunity loading lifecycle', () => {
   const supabase = {} as never;
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.mocked(getMemoryOpportunitiesSnapshot).mockReturnValue([]);
     mockCached.mockResolvedValue([]);
     mockFetch.mockResolvedValue([row('fresh')]);
+  });
+
+  it('drops displayed matches after this account edits its profile', async () => {
+    const { result } = renderHook(() => useOpportunities({ supabase, userId: 'user-1' }));
+    await waitFor(() => expect(result.current.data[0]?.id).toBe('fresh'));
+    const network = deferred<Opportunity[]>();
+    mockFetch.mockReturnValue(network.promise);
+    const notify = jest.mocked(subscribeProfileRecommendations).mock.calls[0][0];
+    act(() => notify('user-2'));
+    expect(result.current.data[0]?.id).toBe('fresh');
+    act(() => notify('user-1'));
+    expect(result.current.data).toEqual([]);
+    await act(async () => { network.resolve([row('new-match')]); });
+    expect(result.current.data[0]?.id).toBe('new-match');
   });
 
   it('does not replace a fast network result with a late disk snapshot', async () => {
@@ -78,3 +95,13 @@ describe('opportunity loading lifecycle', () => {
     }));
   });
 });
+
+ it('paints an account memory snapshot on the first render while network and disk are pending', async () => {
+  jest.mocked(getMemoryOpportunitiesSnapshot).mockReturnValue([row('warm')]);
+  mockFetch.mockReturnValue(new Promise(() => {}));
+  mockCached.mockReturnValue(new Promise(() => {}));
+  const { result } = renderHook(() => useOpportunities({ supabase: {} as never, userId: 'user-1' }));
+  expect(result.current.data[0].id).toBe('warm');
+  expect(result.current.loading).toBe(false);
+  await act(async () => {});
+ });

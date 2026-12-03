@@ -1,5 +1,5 @@
 import React from "react";
-import { act, fireEvent, render, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, waitFor, within } from "@testing-library/react-native";
 import { Alert } from "react-native";
 
 const mockPush = jest.fn();
@@ -8,6 +8,7 @@ const mockReplace = jest.fn();
 const mockSignOut = jest.fn().mockResolvedValue(undefined);
 const mockGetToken = jest.fn().mockResolvedValue("token");
 const mockFetchProfile = jest.fn();
+const mockPatchProfile = jest.fn().mockResolvedValue({});
 const mockSetPackage = jest.fn();
 const mockOpenBrowserAsync = jest.fn().mockResolvedValue(undefined);
 const DEFAULT_NOTIF_SETTINGS = {
@@ -374,6 +375,7 @@ jest.mock(
   "@edutu/core/src/services/profile",
   () => ({
     ...jest.requireActual("@edutu/core/src/services/profile"),
+    updateProfile: (...args: unknown[]) => mockPatchProfile(...args),
     fetchProfile: (...args: unknown[]) => mockFetchProfile(...args),
   }),
   { virtual: true },
@@ -536,11 +538,12 @@ describe("mobile profile routes", () => {
   });
 
   it("routes from the profile overview into primary destinations and shows stats", async () => {
-    const { getByText, queryByText } = render(<ProfileScreen />);
+    const { getByText, queryByText, getByTestId, getByRole } = render(<ProfileScreen />);
 
     await waitFor(() => expect(getByText("More")).toBeTruthy());
-    expect(getByText("Quick Actions")).toBeTruthy();
-    expect(getByText("Other features")).toBeTruthy();
+    expect(getByText("Quick actions")).toBeTruthy();
+    expect(getByText("Opportunity tools")).toBeTruthy();
+    expect(within(getByTestId("more-feature-hub")).getAllByRole("button")).toHaveLength(4);
     expect(queryByText("Community groups")).toBeNull();
     expect(queryByText("Chats")).toBeNull();
     expect(queryByText("Build Your Perfect CV")).toBeNull();
@@ -557,19 +560,20 @@ describe("mobile profile routes", () => {
     // The stat cards and Edit Profile action moved to /profile/view; the
     // overview keeps the header + primary navigation menu.
 
-    pressNearestTouchTarget(getByText("Theme & app preferences"));
+    expect(queryByText("Theme & app preferences")).toBeNull();
+    fireEvent.press(getByRole("button", { name: "Settings" }));
     expect(mockPush).toHaveBeenCalledWith("/profile/settings");
 
     // Renamed Creator Studio -> Mentor Studio; the route is still /creator-dashboard.
     pressNearestTouchTarget(getByText("Mentor Studio"));
     expect(mockPush).toHaveBeenCalledWith("/creator-dashboard");
 
-    pressNearestTouchTarget(getByText("Log Out"));
+    pressNearestTouchTarget(getByText("Log out"));
     await waitFor(() => expect(mockSignOut).toHaveBeenCalled());
   });
 
-  it("shows admin tools when the profile role query returns admin", async () => {
-    mockRole = "admin";
+  it("shows admin tools when the authenticated profile API returns admin", async () => {
+    mockFetchProfile.mockResolvedValue({ fullName: "Ada Lovelace", role: "admin" });
 
     const { getByText } = render(<ProfileScreen />);
 
@@ -593,9 +597,11 @@ describe("mobile profile routes", () => {
   });
 
   it("loads profile data and saves updates from the edit screen", async () => {
-    const { getByPlaceholderText, getByText } = render(<EditProfileScreen />);
+    mockFetchProfile.mockResolvedValue({ ...mockProfileRow, fullName: "Amina Okafor", interests: ["Robotics"] });
+    const { getByPlaceholderText, getByDisplayValue, getByText } = render(<EditProfileScreen />);
 
-    await waitFor(() => expect(getByText("Edit Profile")).toBeTruthy());
+    await waitFor(() => expect(getByDisplayValue("Robotics")).toBeTruthy());
+    fireEvent.changeText(getByDisplayValue("Robotics"), "Design, Economics");
     fireEvent.changeText(
       getByPlaceholderText("Your full name"),
       "Ada Lovelace",
@@ -606,18 +612,9 @@ describe("mobile profile routes", () => {
       pressNearestTouchTarget(getByText("Save Changes"));
     });
 
-    await waitFor(() =>
-      expect(mockSupabase.from).toHaveBeenCalledWith("profiles"),
-    );
-    expect(mockUpsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        user_id: "user-1",
-        full_name: "Ada Lovelace",
-        cgpa: 3.9,
-        country: "Nigeria",
-      }),
-      { onConflict: "user_id" },
-    );
+    await waitFor(() => expect(mockPatchProfile).toHaveBeenCalledWith(mockGetToken, {
+      fullName: "Ada Lovelace", cgpa: 3.9, interests: ["Design", "Economics"],
+    }));
     expect(mockUpdateUser).toHaveBeenCalledWith(
       expect.objectContaining({
         firstName: "Ada",
@@ -647,6 +644,24 @@ describe("mobile profile routes", () => {
     expect(getByText("Astrophysics")).toBeTruthy();
     expect(queryByText("Nigeria")).toBeNull();
     expect(queryByText("Engineering")).toBeNull();
+  });
+
+  it("preserves push intent when Android permission is temporarily denied", async () => {
+    mockLoadSettings.mockResolvedValue({ ...DEFAULT_NOTIF_SETTINGS, pushEnabled: true });
+    (require('expo-notifications').getPermissionsAsync as jest.Mock).mockResolvedValueOnce({ status: 'denied' });
+    const { getAllByRole } = render(<SettingsScreen />);
+    await waitFor(() => expect(getAllByRole('switch')[0].props.value).toBe(false));
+    await waitFor(() => expect(mockSaveSettings).toHaveBeenCalledWith(expect.objectContaining({ pushEnabled: true })));
+    expect(mockSavePreferences).not.toHaveBeenCalled();
+  });
+
+  it("preserves push intent when permission is denied and the server is offline", async () => {
+    mockLoadSettings.mockResolvedValue({ ...DEFAULT_NOTIF_SETTINGS, pushEnabled: true });
+    mockGetPreferences.mockRejectedValueOnce(new Error('offline'));
+    (require('expo-notifications').getPermissionsAsync as jest.Mock).mockResolvedValueOnce({ status: 'denied' });
+    const { getAllByRole } = render(<SettingsScreen />);
+    await waitFor(() => expect(getAllByRole('switch')[0].props.value).toBe(false));
+    expect(mockSaveSettings).not.toHaveBeenCalledWith({ pushEnabled: false });
   });
 
   it("turning push off unregisters this device and saves the preference server-side", async () => {
@@ -775,17 +790,10 @@ describe("mobile profile routes", () => {
       quietHours: { start: "22:00", end: "08:00" },
     });
 
-    const { getByText, getAllByRole } = render(<SettingsScreen />);
-    await waitFor(() => expect(getByText("Settings")).toBeTruthy());
-
-    // Reconciled from the server: the window is real, so the switch reads on.
-    await waitFor(() =>
-      expect(getAllByRole("switch")[3].props.value).toBe(true),
-    );
-
-    await act(async () => {
-      fireEvent(getAllByRole("switch")[3], "valueChange", false);
-    });
+    const { getByRole } = render(<SettingsScreen />);
+    const quietHoursSwitch = () => getByRole("switch", { name: /quiet hours/i });
+    await waitFor(() => expect(quietHoursSwitch().props.value).toBe(true));
+    await act(async () => fireEvent(quietHoursSwitch(), "valueChange", false));
 
     await waitFor(() =>
       expect(mockSavePreferences).toHaveBeenCalledWith(expect.anything(), {
@@ -797,9 +805,9 @@ describe("mobile profile routes", () => {
   it("offers a manual deletion request when automated deletion fails", async () => {
     mockSupabase.functions.invoke.mockResolvedValue({ error: new Error('unavailable') });
     const { getByText } = render(<SettingsScreen />);
-    await waitFor(() => expect(getByText('Delete Account')).toBeTruthy());
-    fireEvent.press(getByText('Delete Account'));
-    const confirmation = alertSpy.mock.calls.find((call) => call[0] === 'Delete Account');
+    await waitFor(() => expect(getByText('Delete account')).toBeTruthy());
+    fireEvent.press(getByText('Delete account'));
+    const confirmation = alertSpy.mock.calls.find((call) => call[0] === 'Delete account');
     const deleteAction = confirmation?.[2]?.find((button: any) => button.style === 'destructive');
     await deleteAction?.onPress?.();
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith(
@@ -852,17 +860,17 @@ describe("mobile profile routes", () => {
       }),
     );
 
-    pressNearestTouchTarget(getByText("Privacy Policy"));
+    pressNearestTouchTarget(getByText("Privacy policy"));
     expect(mockOpenBrowserAsync).toHaveBeenCalledWith(
       "https://edutu.org/privacy",
     );
 
-    pressNearestTouchTarget(getByText("Terms of Service"));
+    pressNearestTouchTarget(getByText("Terms of service"));
     expect(mockOpenBrowserAsync).toHaveBeenCalledWith(
       "https://edutu.org/terms",
     );
 
-    pressNearestTouchTarget(getByText("Help Center"));
+    pressNearestTouchTarget(getByText("Help center"));
     expect(mockPush).toHaveBeenCalledWith("/help");
   });
 });

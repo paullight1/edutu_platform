@@ -1,3 +1,4 @@
+import { WorkspaceIllustration } from "../workspace/WorkspaceIllustration";
 import { WorkspaceText } from "../workspace/shared";
 import { useDraftRecovery, DraftRecovery } from "../workspace/useDraftRecovery";
 import AccessSummary from "../feature-access/AccessSummary";
@@ -295,6 +296,7 @@ function CopilotWorkspace({ opportunityId }: { opportunityId: string | null }) {
         </>
       ) : !kit ? (
         <section className="tool-empty">
+          <WorkspaceIllustration scene="plans" />
           <h2>
             <WorkspaceText value="prepareThisApplication" />
           </h2>

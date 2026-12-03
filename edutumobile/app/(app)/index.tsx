@@ -1,8 +1,8 @@
-import { View, Text, ScrollView, StyleSheet, Dimensions, Image, ImageBackground, RefreshControl, TouchableOpacity, FlatList, Modal, Pressable, NativeSyntheticEvent, NativeScrollEvent } from "react-native";
+import { View, Text, ScrollView, StyleSheet, Dimensions, Image, ImageBackground, RefreshControl, TouchableOpacity, FlatList, Modal, Pressable, NativeSyntheticEvent, NativeScrollEvent, Alert } from "react-native";
 import React, { useCallback, useEffect, useState, useMemo, useRef } from "react";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuth, useUser } from "@clerk/clerk-expo";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import {
     ChevronRight,
     Target,
@@ -16,7 +16,6 @@ import {
 } from "lucide-react-native";
 import { useTheme } from "../../components/context/ThemeContext";
 import { SceneRenderer, StateView } from '../../components/state';
-import { LinearGradient } from "expo-linear-gradient";
 import Animated, {
     FadeIn,
     FadeInDown,
@@ -24,7 +23,7 @@ import Animated, {
     runOnJS,
     useAnimatedStyle,
     useSharedValue,
-    withSpring,
+    withTiming,
 } from "react-native-reanimated";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import { haptics } from "../../lib/haptics";
@@ -33,10 +32,12 @@ import { supabase } from "../../lib/supabase";
 import { useOpportunities } from "@edutu/core/src/hooks/useOpportunities";
 import { useProfileCompleteness } from "@edutu/core/src/hooks/useProfileCompleteness";
 import { Opportunity, type MatchReasonKind } from "@edutu/core/src/types/opportunity";
-import { toSafeUUID } from "@edutu/core/src/utils/auth";
+import { fetchSavedOpportunities, getCachedSavedOpportunities, saveOpportunity, unsaveOpportunity } from "@edutu/core/src/services/bookmarks";
+import { cleanLocation, cleanOpportunityTitle } from "../../lib/opportunityDisplay";
 import { recordOpportunitySignal, type DismissReason } from "@edutu/core/src/services/opportunitySignals";
 import { dismissOpportunity } from "@edutu/core/src/services/dismissedOpportunities";
-import { fetchFeaturedOpportunities, getCachedFeaturedOpportunities } from "@edutu/core/src/services/opportunities";
+import { isVerifiedOpportunity } from "@edutu/core/src/utils/eligibility";
+import { rememberOpportunityPreview } from "../../lib/opportunityPreview";
 import { shareOpportunity } from "../../lib/shareOpportunity";
 import { useGuestMode } from "../../lib/guestModeStore";
 import { useAuthWall } from "../../components/context/AuthWallContext";
@@ -46,6 +47,8 @@ import { runImpressionChecks } from "../../lib/impressions";
 import { getDeadlineBadge, urgencyColor } from "@edutu/core/src/utils/deadline";
 import { getMatchTier, MATCH_TIER_KEY } from "@edutu/core/src/utils/matchTier";
 import { AnimatedPressable } from "../../components/ui/AnimatedPressable";
+import { visualTokens } from "../../lib/visualTokens";
+import { withAlpha } from "../../components/ui/BottomScrim";
 import Shimmer, { ShimmerCard } from "../../components/ui/Shimmer";
 import { syncAndUpdateOpportunityWidgetSnapshot } from "../../lib/opportunityWidgetSync";
 import {
@@ -57,7 +60,7 @@ import {
     type HomeCategoryTile,
 } from "../../lib/discoveryCategories";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { DISCOVERY_TILE_GLYPHS, DISCOVERY_TILE_GRADIENTS } from "../../lib/discoveryTileGlyphs";
+import { DISCOVERY_TILE_GLYPHS } from "../../lib/discoveryTileGlyphs";
 import { useHomeCategories } from "../../lib/homeCategoriesStore";
 import { HomeBlocks } from "../../components/home/HomeBlocks";
 import { useTranslation } from "react-i18next";
@@ -94,7 +97,7 @@ const EDITOR_TILE_WIDTH: Record<DiscoveryTileSize, number> = {
 // Icon faces are a fixed compact square (centered in their quarter-width
 // slot) so the smallest size actually renders smallest — deriving it from the
 // slot width made icon tiles taller than card tiles.
-const ICON_SQUARE = 60;
+const ICON_SQUARE = 48;
 const EDITOR_FACE_HEIGHT: Record<DiscoveryTileSize, number> = {
     icon: ICON_SQUARE,
     card: 62, // matches the homepage discoveryCard height
@@ -109,10 +112,6 @@ const EDITOR_TILE_SIZE_STEPS: Array<{ size: DiscoveryTileSize; width: number }> 
 // How far past the narrowest/widest step the finger can stretch a tile —
 // gives the drag an elastic end-stop instead of a hard wall.
 const RESIZE_OVERDRAG = 14;
-
-function getUserLookupIds(userId: string): string[] {
-    return Array.from(new Set([userId, toSafeUUID(userId)]));
-}
 
 function DiscoveryCardFace({ item, title }: { item: DiscoveryCategory; title: string }) {
     if (item.image) {
@@ -129,41 +128,29 @@ function DiscoveryCardFace({ item, title }: { item: DiscoveryCategory; title: st
         );
     }
     return (
-        <LinearGradient
-            colors={item.colors}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.discoveryImageBg}
-        >
+        <View style={[styles.discoveryImageBg, { backgroundColor: item.accent }]}>
             <Text style={styles.discoveryTitle} numberOfLines={1}>{title}</Text>
-        </LinearGradient>
+        </View>
     );
 }
 
-// Size-aware tile face: icon = gradient square with a glyph, card = the
+// Size-aware tile face: icon = compact shortcut, card = the
 // classic half-width card, long = full-width banner with glyph + chevron.
 function DiscoveryTileFace({ item, size, title }: { item: DiscoveryCategory; size: DiscoveryTileSize; title: string }) {
     const glyph = DISCOVERY_TILE_GLYPHS[item.id];
 
     if (size === 'icon') {
         return (
-            <LinearGradient
-                colors={DISCOVERY_TILE_GRADIENTS[item.id]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.iconTileSquare}
-            >
-                <Ionicons name={glyph} size={24} color="#FFFFFF" />
-            </LinearGradient>
+            <View style={styles.iconTileSquare}>
+                <Ionicons name={glyph} size={22} color={item.accent} />
+            </View>
         );
     }
 
     if (size === 'long') {
         const row = (
             <View style={styles.longTileRow}>
-                <View style={styles.longTileGlyph}>
-                    <Ionicons name={glyph} size={18} color="#FFFFFF" />
-                </View>
+                <Ionicons name={glyph} size={18} color="#FFFFFF" />
                 <Text style={styles.longTileTitle} numberOfLines={1}>{title}</Text>
                 <ChevronRight size={18} color="rgba(255,255,255,0.85)" />
             </View>
@@ -182,14 +169,9 @@ function DiscoveryTileFace({ item, size, title }: { item: DiscoveryCategory; siz
             );
         }
         return (
-            <LinearGradient
-                colors={item.colors}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.longTileBg}
-            >
+            <View style={[styles.longTileBg, { backgroundColor: item.accent }]}>
                 {row}
-            </LinearGradient>
+            </View>
         );
     }
 
@@ -202,7 +184,7 @@ function DiscoveryTileGrid({ router, entries, textPrimary }: { router: any; entr
     const { t } = useTranslation('home');
     return (
         <View style={styles.discoveryGrid}>
-            {entries.map(({ tile, category }, index) => {
+            {entries.map(({ tile, category }) => {
                 const title = t(category.homeTitleKey, { defaultValue: category.fallbackTitle });
                 const onPress = () => router.push({ pathname: '/opportunities', params: { category: category.id } });
                 if (tile.size === 'icon') {
@@ -210,8 +192,9 @@ function DiscoveryTileGrid({ router, entries, textPrimary }: { router: any; entr
                         <AnimatedPressable
                             key={`${category.id}-${tile.size}`}
                             onPress={onPress}
+                            accessibilityRole="button"
+                            accessibilityLabel={title}
                             style={styles.iconTileWrap}
-                            entering={FadeInDown.delay(index * 60).duration(360).springify()}
                             hapticFeedback="medium"
                             scaleTo={0.94}
                         >
@@ -234,8 +217,9 @@ function DiscoveryTileGrid({ router, entries, textPrimary }: { router: any; entr
                     <AnimatedPressable
                         key={`${category.id}-${tile.size}`}
                         onPress={onPress}
+                        accessibilityRole="button"
+                        accessibilityLabel={title}
                         style={tile.size === 'long' ? styles.longTileCard : styles.discoveryCard}
-                        entering={FadeInDown.delay(index * 60).duration(360).springify()}
                         hapticFeedback="medium"
                         scaleTo={0.96}
                     >
@@ -304,7 +288,7 @@ type TileRect = { x: number; y: number; w: number; h: number };
 const EDITOR_ICON_LABEL_HEIGHT = 21;
 // Snappy but soft — shared by every tile movement so the whole board feels
 // like one physical system.
-const TILE_SPRING = { damping: 22, stiffness: 260, mass: 0.7 };
+const TILE_MOTION = { duration: 200 };
 
 /**
  * Derives every tile's rect from the draft order (same wrap rules as the
@@ -389,13 +373,13 @@ function EditorTile({
     // width while the edge handle owns it.
     useEffect(() => {
         committedW.value = rect.w;
-        faceH.value = withSpring(EDITOR_FACE_HEIGHT[tile.size], TILE_SPRING);
+        faceH.value = withTiming(EDITOR_FACE_HEIGHT[tile.size], TILE_MOTION);
         if (!resizeActive.value) {
-            pw.value = withSpring(rect.w, TILE_SPRING);
+            pw.value = withTiming(rect.w, TILE_MOTION);
         }
         if (!held) {
-            px.value = withSpring(rect.x, TILE_SPRING);
-            py.value = withSpring(rect.y, TILE_SPRING);
+            px.value = withTiming(rect.x, TILE_MOTION);
+            py.value = withTiming(rect.y, TILE_MOTION);
         }
     }, [rect.x, rect.y, rect.w, tile.size, held, px, py, pw, faceH, committedW, resizeActive]);
 
@@ -406,7 +390,7 @@ function EditorTile({
         .onStart(() => {
             startX.value = px.value;
             startY.value = py.value;
-            scale.value = withSpring(1.05, TILE_SPRING);
+            scale.value = withTiming(1.05, TILE_MOTION);
             runOnJS(onDragStart)(tile.id);
         })
         .onUpdate((event) => {
@@ -415,7 +399,7 @@ function EditorTile({
             runOnJS(onDragMove)(tile.id, event.translationX, event.translationY);
         })
         .onFinalize(() => {
-            scale.value = withSpring(1, TILE_SPRING);
+            scale.value = withTiming(1, TILE_MOTION);
             runOnJS(onDragEnd)(tile.id);
         });
 
@@ -450,7 +434,7 @@ function EditorTile({
         })
         .onFinalize(() => {
             resizeActive.value = false;
-            pw.value = withSpring(committedW.value, TILE_SPRING);
+            pw.value = withTiming(committedW.value, TILE_MOTION);
             runOnJS(onResizeEnd)(tile.id);
         });
     /* eslint-enable react-hooks/immutability */
@@ -580,7 +564,7 @@ function HomeCategoriesEditor({
 
     const canvasHeight = useSharedValue(layout.height);
     useEffect(() => {
-        canvasHeight.value = withSpring(layout.height, TILE_SPRING);
+        canvasHeight.value = withTiming(layout.height, TILE_MOTION);
     }, [layout.height, canvasHeight]);
     const canvasStyle = useAnimatedStyle(() => ({ height: canvasHeight.value }));
 
@@ -793,6 +777,11 @@ function HomeCategoriesEditor({
 }
 
 // ─── Opportunity Card Component ─────────────────────────────────────────────
+function opportunityCardTint(category: Opportunity['category'], isDark: boolean) {
+    const accent = getDiscoveryCategory(category?.trim())?.accent ?? '#6366F1';
+    return withAlpha(accent, isDark ? 0.16 : 0.09);
+}
+
 function OpportunityCard({ item, isDark, textPrimary, textSecondary, accent = '#6366F1', onPress, onBookmark, onShare, onNotInterested, bookmarked = false, horizontal = false, index = 0 }: {
     item: Opportunity;
     isDark: boolean;
@@ -815,7 +804,7 @@ function OpportunityCard({ item, isDark, textPrimary, textSecondary, accent = '#
     const imageUri = imageFailed ? undefined : item.image ?? undefined;
     const hasImage = Boolean(imageUri);
     const deadlineBadge = useMemo(() => getDeadlineBadge(item.deadline), [item.deadline]);
-    const deadlineText = deadlineBadge.shortLabel;
+    const deadlineText = deadlineBadge.level === 'none' ? t('opportunityCard.noDeadline', { defaultValue: 'Deadline not listed' }) : deadlineBadge.shortLabel;
     const deadlineColor = deadlineBadge.level === 'none'
         ? (isDark ? '#94A3B8' : '#64748B')
         : urgencyColor(deadlineBadge.level);
@@ -823,12 +812,12 @@ function OpportunityCard({ item, isDark, textPrimary, textSecondary, accent = '#
     const topMatchReason = item.matchReasons?.[0];
     const matchPct = Math.round(item.match ?? 0);
     const showMatch = matchPct >= 40;
-    const showMatchReason = Boolean(topMatchReason) && showMatch;
+    const showMatchReason = Boolean(topMatchReason) && isVerifiedOpportunity(item);
 
     // The org field often mirrors the title; only show the pill when it adds
     // something new, so the title isn't duplicated on the card.
     const orgLabel = (item.organization ?? "").trim();
-    const titleLabel = (item.title ?? "").trim();
+    const titleLabel = cleanOpportunityTitle(item.title);
     const org = orgLabel.toLowerCase();
     const title = titleLabel.toLowerCase();
     const showOrg =
@@ -838,7 +827,7 @@ function OpportunityCard({ item, isDark, textPrimary, textSecondary, accent = '#
         !org.startsWith(title);
 
     const category = (item.category ?? "").trim();
-    const locationLabel = item.isRemote ? t('opportunityCard.remote') : (item.location ?? "").trim();
+    const locationLabel = item.isRemote ? t('opportunityCard.remote') : cleanLocation(item.location);
     // A match badge takes the top-left slot when we have a score; otherwise the
     // org pill fills it. The other value drops to a secondary line below the
     // title so no content is lost.
@@ -846,12 +835,13 @@ function OpportunityCard({ item, isDark, textPrimary, textSecondary, accent = '#
 
     return (
         <AnimatedPressable
+            accessible={false}
             onPress={onPress}
             onLongPress={onNotInterested}
             style={[styles.opportunityCard, horizontal && styles.oppRailCard, {
-                backgroundColor: isDark ? "rgba(255,255,255,0.03)" : "#FFFFFF",
+                backgroundColor: opportunityCardTint(item.category, isDark),
             }]}
-            entering={FadeInDown.delay(index * 60).duration(350).springify()}
+            entering={FadeInDown.duration(200)}
         >
             {hasImage ? (
                 <View>
@@ -873,7 +863,7 @@ function OpportunityCard({ item, isDark, textPrimary, textSecondary, accent = '#
                     {showMatch ? (
                         <View style={[styles.oppMatchBadge, { backgroundColor: isDark ? "rgba(99,102,241,0.18)" : "rgba(99,102,241,0.10)" }]}>
                             <Target size={9} color={accent} strokeWidth={2.6} />
-                            <Text style={[styles.oppMatchBadgeText, { color: accent }]}>{t('opportunityCard.' + MATCH_TIER_KEY[getMatchTier(matchPct)])}</Text>
+                            <Text style={[styles.oppMatchBadgeText, { color: accent }]} numberOfLines={1}>{t('opportunityCard.' + MATCH_TIER_KEY[getMatchTier(matchPct)])}</Text>
                         </View>
                     ) : showOrg ? (
                         <View style={[styles.oppOrgBadge, { backgroundColor: isDark ? "rgba(99,102,241,0.15)" : "#F0F0FF" }]}>
@@ -885,11 +875,13 @@ function OpportunityCard({ item, isDark, textPrimary, textSecondary, accent = '#
                     <View style={styles.oppCardActions}>
                         {onShare && (
                             <TouchableOpacity
+                                accessibilityRole="button"
+                                accessibilityLabel={t('opportunityCard.share', { defaultValue: 'Share opportunity' })}
                                 onPress={(e) => {
                                     e.stopPropagation();
                                     onShare();
                                 }}
-                                hitSlop={6}
+                                hitSlop={{ top: 4, bottom: 4 }}
                                 style={styles.bookmarkBtn}
                             >
                                 <Share2 size={15} color={textSecondary} />
@@ -897,11 +889,16 @@ function OpportunityCard({ item, isDark, textPrimary, textSecondary, accent = '#
                         )}
                         {onBookmark && (
                             <TouchableOpacity
+                                accessibilityRole="button"
+                                accessibilityState={{ selected: bookmarked }}
+                                accessibilityLabel={bookmarked
+                                    ? t('opportunityCard.removeSave', { defaultValue: 'Remove from saved opportunities' })
+                                    : t('opportunityCard.save', { defaultValue: 'Save opportunity' })}
                                 onPress={(e) => {
                                     e.stopPropagation();
                                     onBookmark();
                                 }}
-                                hitSlop={6}
+                                hitSlop={{ top: 4, bottom: 4 }}
                                 style={styles.bookmarkBtn}
                             >
                                 <BookmarkPlus size={16} color={bookmarked ? '#6366F1' : textSecondary} fill={bookmarked ? '#6366F1' : 'transparent'} />
@@ -909,7 +906,9 @@ function OpportunityCard({ item, isDark, textPrimary, textSecondary, accent = '#
                         )}
                     </View>
                 </View>
-                <Text style={[styles.oppTitle, { color: textPrimary }]} numberOfLines={2}>{item.title}</Text>
+                <Text accessibilityRole="button" numberOfLines={2}
+                    onPress={(event) => { event?.stopPropagation(); onPress?.(); }}
+                    style={[styles.oppTitle, { color: textPrimary }]}>{titleLabel}</Text>
                 {showOrgLine ? (
                     <Text style={[styles.oppOrgLine, { color: textSecondary }]} numberOfLines={1}>{orgLabel}</Text>
                 ) : null}
@@ -938,9 +937,7 @@ function OpportunityCard({ item, isDark, textPrimary, textSecondary, accent = '#
                             {deadlineText}
                         </Text>
                     </View>
-                    <View style={styles.oppArrowBtn}>
-                        <ChevronRight size={14} color="#FFFFFF" />
-                    </View>
+
                 </View>
             </View>
         </AnimatedPressable>
@@ -951,159 +948,76 @@ function OpportunityCard({ item, isDark, textPrimary, textSecondary, accent = '#
 // Two-column poster rail that pages two cards at a time and auto-advances
 // like a streaming-app row.
 const FEATURED_CARD_WIDTH = CARD_WIDTH;
-const FEATURED_CARD_HEIGHT = 150;
 const FEATURED_ITEM_SNAP = FEATURED_CARD_WIDTH + CARD_GAP;
 const FEATURED_PAGE_SNAP = FEATURED_ITEM_SNAP * 2;
-const FEATURED_AUTO_ADVANCE_MS = 4500;
 
-function FeaturedPosterCard({ item, isDark, onPress, onBookmark, onShare, bookmarked = false, index = 0, hero = false }: {
+function FeaturedPosterCard({ item, onPress, onBookmark, onShare, bookmarked, hero = false }: {
     item: Opportunity;
-    isDark: boolean;
-    onPress?: () => void;
-    onBookmark?: () => void;
-    onShare?: () => void;
-    bookmarked?: boolean;
-    index?: number;
-    /** Full-width cinematic spotlight, used when a single item is featured. */
+    onPress: () => void;
+    onBookmark: () => void;
+    onShare: () => void;
+    bookmarked: boolean;
     hero?: boolean;
 }) {
     const { t } = useTranslation('home');
-    const [imageFailed, setImageFailed] = useState(false);
-    const imageUri = imageFailed ? undefined : item.image ?? undefined;
-    const deadlineBadge = useMemo(() => getDeadlineBadge(item.deadline), [item.deadline]);
-    const deadlineColor = deadlineBadge.level === 'none' ? '#CBD5E1' : urgencyColor(deadlineBadge.level);
-    const matchPct = bestShotScore(item);
-    const category = (item.category ?? '').trim();
-    const orgLabel = (item.organization ?? '').trim();
-    const locationLabel = item.isRemote ? t('opportunityCard.remote') : (item.location ?? '').trim();
-    const heroSub = [orgLabel, locationLabel].filter(Boolean).join(' · ');
-    const overlay = (
-        <>
-            {/* Dark tint + scrim so white text stays readable over any poster */}
-            <View style={styles.posterTint} />
-            <LinearGradient
-                colors={["rgba(2,6,23,0.2)", "transparent", "rgba(2,6,23,0.72)", "rgba(2,6,23,0.96)"]}
-                locations={[0, 0.3, 0.66, 1]}
-                style={StyleSheet.absoluteFill}
-            />
-            <View style={[styles.posterTopRow, hero && styles.posterTopRowHero]}>
-                {category ? (
-                    <View style={styles.posterCategoryChip}>
-                        <Text style={styles.posterCategoryText} numberOfLines={1} maxFontSizeMultiplier={1.2}>{category.toUpperCase()}</Text>
-                    </View>
-                ) : <View />}
-                <View style={styles.posterTopActions}>
-                    {hero && onShare && (
-                        <TouchableOpacity
-                            onPress={(e) => { e.stopPropagation(); onShare(); }}
-                            hitSlop={8}
-                            style={styles.posterActionBtn}
-                        >
-                            <Share2 size={13} color="#FFFFFF" />
-                        </TouchableOpacity>
-                    )}
-                    {onBookmark && (
-                        <TouchableOpacity
-                            onPress={(e) => { e.stopPropagation(); onBookmark(); }}
-                            hitSlop={8}
-                            style={styles.posterActionBtn}
-                        >
-                            <BookmarkPlus size={13} color={bookmarked ? '#A5B4FC' : '#FFFFFF'} fill={bookmarked ? '#A5B4FC' : 'transparent'} />
-                        </TouchableOpacity>
-                    )}
-                </View>
-            </View>
-            <View style={[styles.posterBottom, hero && styles.posterBottomHero]}>
-                {matchPct > 0 && (
-                    <View style={styles.posterMatchBadge}>
-                        <Target size={8} color="#C7D2FE" strokeWidth={2.6} />
-                        <Text style={styles.posterMatchText} maxFontSizeMultiplier={1.2}>{matchPct}% match</Text>
-                    </View>
-                )}
-                <Text style={hero ? styles.posterTitleHero : styles.posterTitle} numberOfLines={2} maxFontSizeMultiplier={1.2}>{item.title}</Text>
-                {hero && heroSub ? (
-                    <Text style={styles.posterSubHero} numberOfLines={1} maxFontSizeMultiplier={1.2}>{heroSub}</Text>
-                ) : null}
-                <View style={styles.posterFooterRow}>
-                    <View style={styles.deadlineRow}>
-                        <View style={[styles.deadlineDot, { backgroundColor: deadlineColor }]} />
-                        <Text style={[styles.posterDeadline, { color: deadlineColor }]} maxFontSizeMultiplier={1.2}>{deadlineBadge.shortLabel}</Text>
-                    </View>
-                    {!hero && onShare ? (
-                        <TouchableOpacity
-                            onPress={(e) => { e.stopPropagation(); onShare(); }}
-                            hitSlop={8}
-                            style={styles.posterActionBtn}
-                        >
-                            <Share2 size={13} color="#FFFFFF" />
-                        </TouchableOpacity>
-                    ) : null}
-                </View>
-            </View>
-        </>
-    );
+    const { colors, isDark } = useTheme();
+    const [failedImage, setFailedImage] = useState<string | null>(null);
+    const image = hero && item.image && failedImage !== item.image ? item.image : null;
+    const deadline = getDeadlineBadge(item.deadline);
+    const title = cleanOpportunityTitle(item.title);
+    const score = bestShotScore(item);
+    const fit = score > 0 ? t('opportunityCard.' + MATCH_TIER_KEY[getMatchTier(score)]) : null;
+    const bookmarkLabel = bookmarked
+        ? t('opportunityCard.removeSave', { defaultValue: 'Remove from saved opportunities' })
+        : t('opportunityCard.save', { defaultValue: 'Save opportunity' });
 
     return (
-        <AnimatedPressable
-            onPress={onPress}
-            style={[styles.posterCard, hero && styles.posterCardHero]}
-            entering={FadeInDown.delay(index * 70).duration(360).springify()}
-            hapticFeedback="light"
-            scaleTo={0.97}
-        >
-            {imageUri ? (
-                <ImageBackground
-                    source={{ uri: imageUri }}
-                    style={styles.posterFill}
-                    imageStyle={hero ? styles.posterImageRadiusHero : styles.posterImageRadius}
-                    resizeMode="cover"
-                    onError={() => setImageFailed(true)}
-                >
-                    {overlay}
-                </ImageBackground>
-            ) : (
-                <LinearGradient colors={isDark ? ["#1E1B4B", "#312E81", "#0F172A"] : ["#4338CA", "#6366F1", "#312E81"]} style={styles.posterFill}>
-                    {overlay}
-                </LinearGradient>
-            )}
-        </AnimatedPressable>
+        <View style={[styles.posterCard, hero && styles.posterCardHero, { backgroundColor: opportunityCardTint(item.category, isDark), borderColor: colors.border }]}>
+            <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress}
+                style={({ pressed }) => [styles.posterOpen, pressed && { opacity: 0.8 }]}>
+                {image ? (
+                    <Image source={{ uri: image }} style={[styles.posterPhoto, hero && styles.posterPhotoHero]}
+                        accessible={false} resizeMode="cover" onError={() => setFailedImage(image)} />
+                ) : null}
+                <View style={[styles.posterBody, !image && styles.posterTextOnly]}>
+                    <Text style={[styles.posterMetadata, { color: colors.textSecondary }]} numberOfLines={1}>
+                        {[item.category?.trim(), fit].filter(Boolean).join(' · ')}
+                    </Text>
+                    <Text style={[styles.posterTitle, { color: colors.foreground }]} numberOfLines={hero ? 2 : 3}>{title}</Text>
+                </View>
+            </Pressable>
+            <View style={[styles.posterFooterRow, { borderTopColor: colors.border }]}>
+                <Text style={[styles.posterDeadline, { color: colors.textSecondary }]} numberOfLines={2}>
+                    {deadline.level === 'none' ? t('opportunityCard.noDeadline', { defaultValue: 'Deadline not listed' }) : deadline.shortLabel}
+                </Text>
+                <Pressable accessibilityRole="button" accessibilityLabel={bookmarkLabel}
+                    accessibilityState={{ selected: bookmarked }} onPress={onBookmark} style={styles.posterAction}>
+                    <BookmarkPlus size={16} style={styles.posterBookmarkIcon} color={bookmarked ? colors.accent : colors.textSecondary} fill={bookmarked ? colors.accent + '30' : 'transparent'} />
+                </Pressable>
+                <Pressable accessibilityRole="button" accessibilityLabel={t('opportunityCard.share', { defaultValue: 'Share opportunity' })}
+                    onPress={onShare} style={styles.posterAction}>
+                    <Share2 size={16} style={styles.posterShareIcon} color={colors.textSecondary} />
+                </Pressable>
+            </View>
+        </View>
     );
 }
 
-function FeaturedCarousel({ data, isDark, bookmarkedIds, onOpen, onBookmark, onShare, getAuthToken }: {
+function FeaturedCarousel({ data, bookmarkedIds, onOpen, onBookmark, onShare, getAuthToken }: {
     data: Opportunity[];
-    isDark: boolean;
     bookmarkedIds: string[];
     onOpen: (item: Opportunity) => void;
     onBookmark: (id: string) => void;
     onShare: (item: Opportunity) => void;
     getAuthToken?: () => Promise<string | null | undefined>;
 }) {
-    const listRef = useRef<FlatList<Opportunity>>(null);
-    const pageRef = useRef(0);
-    const [paused, setPaused] = useState(false);
+    const { isDark } = useTheme();
     const [activePage, setActivePage] = useState(0);
     const pageCount = Math.ceil(data.length / 2);
 
-    // Auto-advance a page (two cards) at a time; user swipes pause it and the
-    // momentum-end handler re-syncs the page before resuming.
-    useEffect(() => {
-        if (paused || pageCount < 2) return;
-        const timer = setInterval(() => {
-            pageRef.current = (pageRef.current + 1) % pageCount;
-            setActivePage(pageRef.current);
-            listRef.current?.scrollToOffset({ offset: pageRef.current * FEATURED_PAGE_SNAP, animated: true });
-            // New page = new cards on screen — let their impression checks run.
-            setTimeout(() => runImpressionChecks(true), 450);
-        }, FEATURED_AUTO_ADVANCE_MS);
-        return () => clearInterval(timer);
-    }, [paused, pageCount]);
-
     const handleMomentumEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
         const page = Math.max(0, Math.min(pageCount - 1, Math.round(e.nativeEvent.contentOffset.x / FEATURED_PAGE_SNAP)));
-        pageRef.current = page;
         setActivePage(page);
-        setPaused(false);
         runImpressionChecks(true);
     };
 
@@ -1120,8 +1034,6 @@ function FeaturedCarousel({ data, isDark, bookmarkedIds, onOpen, onBookmark, onS
             >
                 <FeaturedPosterCard
                     item={item}
-                    isDark={isDark}
-                    index={0}
                     hero
                     bookmarked={bookmarkedIds.includes(item.id)}
                     onPress={() => onOpen(item)}
@@ -1135,7 +1047,6 @@ function FeaturedCarousel({ data, isDark, bookmarkedIds, onOpen, onBookmark, onS
     return (
         <View>
             <FlatList
-                ref={listRef}
                 data={data}
                 horizontal
                 keyExtractor={(item) => item.id}
@@ -1144,7 +1055,6 @@ function FeaturedCarousel({ data, isDark, bookmarkedIds, onOpen, onBookmark, onS
                 snapToAlignment="start"
                 decelerationRate="fast"
                 contentContainerStyle={styles.posterRail}
-                onScrollBeginDrag={() => setPaused(true)}
                 onMomentumScrollEnd={handleMomentumEnd}
                 getItemLayout={(_, index) => ({ length: FEATURED_ITEM_SNAP, offset: FEATURED_ITEM_SNAP * index, index })}
                 renderItem={({ item, index }) => (
@@ -1156,8 +1066,6 @@ function FeaturedCarousel({ data, isDark, bookmarkedIds, onOpen, onBookmark, onS
                     >
                         <FeaturedPosterCard
                             item={item}
-                            isDark={isDark}
-                            index={index}
                             bookmarked={bookmarkedIds.includes(item.id)}
                             onPress={() => onOpen(item)}
                             onBookmark={() => onBookmark(item.id)}
@@ -1187,10 +1095,9 @@ function FeaturedCarousel({ data, isDark, bookmarkedIds, onOpen, onBookmark, onS
 
 // ─── Best matches for you ────────────────────────────────────────────────────
 // Keep this focused: the strongest three profile-ranked opportunities belong
-// here while the broader feed remains available in Recommended Opportunities.
+// here while the broader feed remains available in Recommended opportunities.
 const BEST_SHOT_MIN_MATCH = 60;
 const HOME_BEST_MATCH_LIMIT = 3;
-const HOME_FEATURED_SUPPLEMENT_LIMIT = 1;
 const HOME_RECOMMENDED_RESERVE_LIMIT = 4;
 const BEST_SHOT_CARD_WIDTH = Math.min(Math.round(width * 0.72), 290);
 
@@ -1257,7 +1164,7 @@ function _BestShotCard({ item, isDark, textPrimary, textSecondary, onPress, inde
         <AnimatedPressable
             onPress={onPress}
             accessibilityRole="button"
-            accessibilityLabel={`${item.title}, ${matchPct}% match`}
+            accessibilityLabel={`${cleanOpportunityTitle(item.title)}, ${matchPct}% match`}
             style={[
                 styles.bestShotCard,
                 hasImage
@@ -1269,7 +1176,7 @@ function _BestShotCard({ item, isDark, textPrimary, textSecondary, onPress, inde
                         borderColor: isDark ? 'rgba(99,102,241,0.35)' : 'rgba(99,102,241,0.25)',
                     },
             ]}
-            entering={FadeInDown.delay(index * 80).duration(360).springify()}
+            entering={FadeInDown.duration(200)}
             hapticFeedback="medium"
             scaleTo={0.97}
         >
@@ -1280,11 +1187,7 @@ function _BestShotCard({ item, isDark, textPrimary, textSecondary, onPress, inde
                     {/* `hasImage` guards this branch, but it's a plain boolean so
                         TS can't narrow item.image — coerce null away for the type. */}
                     <Image source={{ uri: item.image ?? undefined }} style={StyleSheet.absoluteFill} resizeMode="cover" />
-                    <LinearGradient
-                        colors={['rgba(9,9,14,0.10)', 'rgba(9,9,14,0.58)', 'rgba(9,9,14,0.95)']}
-                        locations={[0, 0.5, 1]}
-                        style={StyleSheet.absoluteFill}
-                    />
+                    <View style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(visualTokens.imageScrim, 0.66) }]} />
                 </View>
             ) : null}
             <View style={[styles.bestShotContent, hasImage && styles.bestShotContentPoster]}>
@@ -1302,7 +1205,7 @@ function _BestShotCard({ item, isDark, textPrimary, textSecondary, onPress, inde
                 </View>
                 <View>
                     {artHasTitle ? null : (
-                        <Text style={[styles.bestShotTitle, { color: titleColor }]} numberOfLines={2}>{item.title}</Text>
+                        <Text style={[styles.bestShotTitle, { color: titleColor }]} numberOfLines={2}>{cleanOpportunityTitle(item.title)}</Text>
                     )}
                     {topReason ? (
                         <Text style={[styles.bestShotReason, { color: reasonColor }]} numberOfLines={2}>
@@ -1339,8 +1242,8 @@ function BestShotEmptySlot({ isDark, textSecondary, variant, onCompleteProfile, 
         ? "No strong match yet"
         : "Complete your profile";
     const emptyDesc = isSearching
-        ? "We'll notify you when a better fit appears."
-        : "Get more accurate opportunity matches.";
+        ? "Browse all opportunities while you wait for a match."
+        : "Add your interests and study details to help us find matches.";
     const onPress = isSearching ? onBrowse : onCompleteProfile;
     const a11yLabel = isSearching
         ? "No strong match yet. Browse all opportunities."
@@ -1356,7 +1259,7 @@ function BestShotEmptySlot({ isDark, textSecondary, variant, onCompleteProfile, 
                 backgroundColor: isDark ? 'rgba(99,102,241,0.06)' : '#F7F7FF',
                 borderColor: isDark ? 'rgba(99,102,241,0.32)' : 'rgba(99,102,241,0.28)',
             }]}
-            entering={FadeInDown.duration(360).springify()}
+            entering={FadeInDown.duration(200)}
             hapticFeedback="light"
             scaleTo={0.98}
         >
@@ -1405,29 +1308,23 @@ function BestForYouSection({ items, loading, profileComplete, isDark, textPrimar
     onBrowse: () => void;
     getAuthToken?: () => Promise<string | null | undefined>;
 }) {
+    const { colors } = useTheme();
+    const { t } = useTranslation('profile');
     // While the feed is still loading, don't flash the empty state — wait for
     // real data before rendering anything.
     if (loading && items.length === 0) return null;
 
     return (
         <Animated.View
-            entering={FadeInDown.duration(400).delay(80)}
+            entering={FadeInDown.duration(200).delay(80)}
             style={styles.sectionSpacing}
             testID="best-matches-section"
         >
             <View style={styles.sectionHeader}>
                 <View style={styles.sectionTitleGroup}>
-                    <View style={[styles.sectionIcon, { backgroundColor: isDark ? 'rgba(99,102,241,0.15)' : '#F0F0FF' }]}>
-                        <Target size={16} color="#6366F1" strokeWidth={2.4} />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                        <Text style={[styles.sectionTitle, { color: textPrimary }]} numberOfLines={1} maxFontSizeMultiplier={1.3}>
-                            Best matches for you
-                        </Text>
-                        <Text style={[styles.sectionSubtitle, { color: textSecondary }]} numberOfLines={1}>
-                            {profileComplete ? 'Ranked from your profile' : 'Complete your profile for sharper matches'}
-                        </Text>
-                    </View>
+                    <Text style={[styles.sectionTitle, { color: textPrimary }]} numberOfLines={1} maxFontSizeMultiplier={1.3}>
+                        Best matches for you
+                    </Text>
                 </View>
                 {items.length > 0 ? (
                     <AnimatedPressable
@@ -1443,10 +1340,13 @@ function BestForYouSection({ items, loading, profileComplete, isDark, textPrimar
                     </AnimatedPressable>
                 ) : null}
             </View>
+            <TouchableOpacity accessibilityRole="button" onPress={onCompleteProfile}
+                style={{ alignSelf: 'flex-start', paddingVertical: 8 }}>
+                <Text style={{ fontWeight: '500', color: colors.primary }}>{t('edit.editMatching')}</Text>
+            </TouchableOpacity>
             {items.length > 0 ? (
                 <FeaturedCarousel
                     data={items}
-                    isDark={isDark}
                     bookmarkedIds={bookmarkedIds}
                     onOpen={onOpen}
                     onBookmark={onBookmark}
@@ -1473,8 +1373,8 @@ type HomeFocusModel = {
     image: string | null;
 };
 
-function NextMoveCard({ model, isDark, onPress }: { model: HomeFocusModel; isDark: boolean; onPress: () => void }) {
-    const { t } = useTranslation('home');
+function NextMoveCard({ model, onPress }: { model: HomeFocusModel; onPress: () => void }) {
+    const { colors } = useTheme();
     const hasImage = Boolean(model.image);
     return (
         <AnimatedPressable
@@ -1484,7 +1384,7 @@ function NextMoveCard({ model, isDark, onPress }: { model: HomeFocusModel; isDar
             accessibilityHint="Opens opportunity details"
             style={styles.nextMoveCard}
             testID="recent-opportunity-card"
-            entering={FadeInDown.duration(420).springify()}
+            entering={FadeInDown.duration(200)}
             hapticFeedback="light"
             scaleTo={0.985}
         >
@@ -1492,10 +1392,8 @@ function NextMoveCard({ model, isDark, onPress }: { model: HomeFocusModel; isDar
                 style={[
                     styles.nextMoveFill,
                     {
-                        backgroundColor: isDark ? '#102A59' : '#E7F1FF',
-                        borderColor: hasImage
-                            ? 'rgba(255,255,255,0.20)'
-                            : isDark ? 'rgba(56,189,248,0.42)' : 'rgba(37,99,235,0.22)',
+                        backgroundColor: colors.card,
+                        borderColor: colors.border,
                     },
                 ]}
             >
@@ -1506,52 +1404,16 @@ function NextMoveCard({ model, isDark, onPress }: { model: HomeFocusModel; isDar
                         resizeMode="cover"
                     />
                 ) : null}
-                <LinearGradient
-                    pointerEvents="none"
-                    colors={hasImage
-                        ? ['rgba(3,8,20,0.94)', 'rgba(5,14,34,0.78)', 'rgba(5,14,34,0.42)']
-                        : isDark ? ['#17366F', '#102A59', '#151D45'] : ['#E7F1FF', '#EEF0FF', '#FFFFFF']}
-                    locations={[0, 0.58, 1]}
-                    start={{ x: 0, y: 0.5 }}
-                    end={{ x: 1, y: 0.5 }}
-                    style={StyleSheet.absoluteFill}
-                />
-                {!hasImage ? (
-                    <View style={styles.nextMoveArt} pointerEvents="none">
-                        <View style={[styles.nextMoveOrbit, { borderColor: isDark ? 'rgba(125,211,252,0.28)' : 'rgba(37,99,235,0.16)' }]} />
-                        <View style={[styles.nextMoveArtCore, { backgroundColor: isDark ? 'rgba(14,165,233,0.16)' : 'rgba(37,99,235,0.10)' }]}>
-                            <Target size={28} color={isDark ? '#7DD3FC' : '#2563EB'} strokeWidth={2.2} />
-                        </View>
-                    </View>
-                ) : null}
+                <View pointerEvents="none" style={[StyleSheet.absoluteFill, {
+                    backgroundColor: hasImage ? withAlpha(visualTokens.imageScrim, 0.74) : colors.card,
+                }]} />
                 <View pointerEvents="none" style={styles.nextMoveCopy}>
-                    <Text style={[styles.nextMoveEyebrow, { color: hasImage || isDark ? '#7DD3FC' : '#2563EB' }]}>
-                        {t('home.nextMove', { defaultValue: 'YOUR NEXT MOVE' })}
-                    </Text>
-                    <Text style={[styles.nextMoveTitle, { color: hasImage || isDark ? '#F8FAFC' : '#0F172A' }]} numberOfLines={2}>
+                    <Text style={[styles.nextMoveTitle, { color: hasImage ? visualTokens.onImage : colors.foreground }]} numberOfLines={2}>
                         {model.title}
                     </Text>
-                    <Text style={[styles.nextMoveSupporting, { color: hasImage || isDark ? '#FBBF24' : '#B45309' }]} numberOfLines={1}>
+                    <Text style={[styles.nextMoveSupporting, { color: hasImage ? visualTokens.onImage : colors.textSecondary }]} numberOfLines={1}>
                         {model.supporting}
                     </Text>
-                </View>
-                <View
-                    pointerEvents="none"
-                    accessible={false}
-                    style={[
-                        styles.nextMoveArrow,
-                        {
-                            backgroundColor: hasImage || isDark
-                                ? 'rgba(255,255,255,0.18)'
-                                : 'rgba(37,99,235,0.12)',
-                        },
-                    ]}
-                >
-                    <ChevronRight
-                        size={23}
-                        color={hasImage || isDark ? '#FFFFFF' : '#2563EB'}
-                        strokeWidth={2.6}
-                    />
                 </View>
             </View>
         </AnimatedPressable>
@@ -1577,7 +1439,14 @@ export default function Dashboard() {
     const textPrimary = colors.foreground;
     const textSecondary = isDark ? '#94A3B8' : '#64748B';
 
-    const [bookmarkedIds, setBookmarkedIds] = useState<string[]>([]);
+    const [bookmarkSnapshot, setBookmarkSnapshot] = useState<{ userId: string; ids: string[] }>();
+    const bookmarkedIds = bookmarkSnapshot?.userId === userId ? bookmarkSnapshot?.ids ?? [] : [];
+    const bookmarkWrites = useRef(new Set<string>());
+    const bookmarkRevision = useRef(0);
+    const currentUser = useRef(userId);
+    useEffect(() => { currentUser.current = userId; }, [userId]);
+    const tokenGetter = useRef(getToken);
+    useEffect(() => { tokenGetter.current = getToken; }, [getToken]);
     const [recentlyOpenedOpportunity, setRecentlyOpenedOpportunity] = useState<RecentlyOpenedOpportunity | null>(null);
     const [opportunityRotationSeed, setOpportunityRotationSeed] = useState(() => createOpportunityRotationSeed());
     const [categoryEditorVisible, setCategoryEditorVisible] = useState(false);
@@ -1593,24 +1462,23 @@ export default function Dashboard() {
         [homeTiles],
     );
 
-    useEffect(() => {
-        const fetchBookmarks = async () => {
-            if (!userId) return;
-            try {
-                const lookupIds = getUserLookupIds(userId);
-                const { data: bookmarks } = await supabase
-                    .from('bookmarks')
-                    .select('opportunity_id')
-                    .in('user_id', lookupIds);
-
-                const uniqueBookmarkIds = Array.from(new Set(bookmarks?.map(b => b.opportunity_id) || []));
-                setBookmarkedIds(uniqueBookmarkIds);
-            } catch (err) {
-                console.error("Bookmarks fetch failed", err);
+    useFocusEffect(useCallback(() => {
+        if (!userId) return;
+        let active = true;
+        const revision = bookmarkRevision.current;
+        const publish = (items: { opportunity_id: string }[]) => {
+            if (active && bookmarkRevision.current === revision) {
+                setBookmarkSnapshot({ userId, ids: [...new Set(items.map(item => item.opportunity_id))] });
             }
         };
-        fetchBookmarks();
-    }, [userId]);
+        void (async () => {
+            const cached = await getCachedSavedOpportunities(userId);
+            if (!active) return;
+            if (cached.length) publish(cached);
+            publish(await fetchSavedOpportunities(supabase, userId, tokenGetter.current));
+        })().catch(() => undefined);
+        return () => { active = false; };
+    }, [userId]));
 
     const syncOpportunityWidget = useCallback(async (freshOpportunities: Opportunity[]) => {
         await syncAndUpdateOpportunityWidgetSnapshot({
@@ -1620,7 +1488,7 @@ export default function Dashboard() {
     }, [userId]);
 
     // Fetch real opportunities from API (already filtered by backend/core logic)
-    const { data: opportunities, loading: opportunitiesLoading, refresh, noteDismissed } = useOpportunities({
+    const { data: opportunities, loading: opportunitiesLoading, error: opportunitiesError, refresh, noteDismissed } = useOpportunities({
         supabase,
         userId,
         getAuthToken: getToken,
@@ -1667,7 +1535,7 @@ export default function Dashboard() {
     // the 60% confidence gate is only used while the profile is incomplete.
     const rankedMatchCandidates = useMemo(
         () => opportunities
-            .filter(hasSubstantiveMatch)
+            .filter((item) => isVerifiedOpportunity(item) && hasSubstantiveMatch(item))
             .slice()
             .sort((a, b) => bestShotScore(b) - bestShotScore(a)),
         [opportunities],
@@ -1692,49 +1560,21 @@ export default function Dashboard() {
             : rankedMatchCandidates.filter((item) => bestShotScore(item) >= BEST_SHOT_MIN_MATCH);
         return eligibleCandidates.slice(0, personalizedBestLimit);
     }, [personalizedBestLimit, profileReady, rankedMatchCandidates]);
-    // Featured is still fetched from its editorial source, but no longer gets
-    // a standalone Home section. It becomes a fallback/addition to Best for You.
-    const [featuredOpportunities, setFeaturedOpportunities] = useState<Opportunity[]>([]);
-    useEffect(() => {
-        let isActive = true;
-        void getCachedFeaturedOpportunities().then((cached) => {
-            if (isActive && cached.length > 0) setFeaturedOpportunities(cached);
-        });
-        void fetchFeaturedOpportunities(10).then((rows) => {
-            if (isActive) setFeaturedOpportunities(rows);
-        });
-        return () => {
-            isActive = false;
-        };
-    }, []);
-
-    const opportunityIds = useMemo(
-        () => new Set(opportunities.map((item) => item.id)),
-        [opportunities],
-    );
     const bestForYou = useMemo(() => {
-        // Only use featured opportunities as a supplement when they are not
-        // already in the personalized feed. A featured feed item that was not
-        // selected as a top match stays available to Recommended instead of
-        // silently consuming its inventory.
-        const featuredSupplement = featuredOpportunities
-            .filter((item) => !opportunityIds.has(item.id))
-            .slice(0, HOME_FEATURED_SUPPLEMENT_LIMIT);
-        const candidates = [...personalizedBestMatches, ...featuredSupplement];
         const seen = new Set<string>();
-        return candidates.filter((item) => {
+        return personalizedBestMatches.filter((item) => {
             if (seen.has(item.id)) return false;
             seen.add(item.id);
             return true;
-        }).slice(0, HOME_BEST_MATCH_LIMIT + HOME_FEATURED_SUPPLEMENT_LIMIT);
-    }, [featuredOpportunities, opportunityIds, personalizedBestMatches]);
+        }).slice(0, HOME_BEST_MATCH_LIMIT);
+    }, [personalizedBestMatches]);
     const bestForYouIds = useMemo(() => new Set(bestForYou.map((o) => o.id)), [bestForYou]);
 
     // Recommended remains a separate final section, as requested. Excluding
     // the merged rail prevents the same opportunity appearing twice on Home.
     const otherOpportunities = useMemo(() => {
         return rotateOpportunityFeed(
-            opportunities.filter((o) => !bestForYouIds.has(o.id)),
+            opportunities.filter((o) => isVerifiedOpportunity(o) && !bestForYouIds.has(o.id)),
             opportunityRotationSeed,
         ).slice(0, 10);
     }, [opportunities, bestForYouIds, opportunityRotationSeed]);
@@ -1771,46 +1611,35 @@ export default function Dashboard() {
             authWall?.promptAuth('save');
             return;
         }
-        if (!user) return;
+        if (!userId) return;
+        const key = userId + ':' + opportunityId;
+        if (bookmarkWrites.current.has(key)) return;
+        bookmarkWrites.current.add(key);
+
+        const isBookmarked = bookmarkedIds.includes(opportunityId);
+        const updateBookmark = isBookmarked ? unsaveOpportunity : saveOpportunity;
         try {
-            const lookupIds = getUserLookupIds(user.id);
-            const isBookmarked = bookmarkedIds.includes(opportunityId);
-
-            if (isBookmarked) {
-                await supabase
-                    .from('bookmarks')
-                    .delete()
-                    .in('user_id', lookupIds)
-                    .eq('opportunity_id', opportunityId);
-                void recordOpportunitySignal({
-                    opportunityId,
-                    signalType: 'save',
-                    signalValue: -1,
-                    source: 'mobile_home',
-                    context: 'home_card_unsave',
-                }, getToken);
-                setBookmarkedIds(prev => prev.filter(id => id !== opportunityId));
-            } else {
-                await supabase
-                    .from('bookmarks')
-                    .delete()
-                    .in('user_id', lookupIds)
-                    .eq('opportunity_id', opportunityId);
-
-                await supabase
-                    .from('bookmarks')
-                    .insert({ user_id: user.id, opportunity_id: opportunityId });
-                void recordOpportunitySignal({
-                    opportunityId,
-                    signalType: 'save',
-                    signalValue: 3,
-                    source: 'mobile_home',
-                    context: 'home_card_save',
-                }, getToken);
-                setBookmarkedIds(prev => [...prev, opportunityId]);
+            const saved = await updateBookmark(supabase, userId, opportunityId, getToken);
+            if (currentUser.current !== userId) return;
+            if (!saved) throw new Error('Save was not confirmed');
+            bookmarkRevision.current += 1;
+            setBookmarkSnapshot((previous) => {
+                const ids = previous?.userId === userId ? previous.ids : [];
+                return { userId, ids: isBookmarked ? ids.filter(id => id !== opportunityId) : [...new Set([...ids, opportunityId])] };
+            });
+            void recordOpportunitySignal({
+                opportunityId,
+                signalType: 'save',
+                signalValue: isBookmarked ? -1 : 3,
+                source: 'mobile_home',
+                context: isBookmarked ? 'home_card_unsave' : 'home_card_save',
+            }, getToken);
+        } catch {
+            if (currentUser.current === userId) {
+                Alert.alert(t('opportunityCard.bookmarkFailed', { defaultValue: "Couldn't update saved opportunities" }));
             }
-        } catch (error) {
-            console.error('Error toggling bookmark:', error);
+        } finally {
+            bookmarkWrites.current.delete(key);
         }
     };
 
@@ -1865,12 +1694,11 @@ export default function Dashboard() {
                 {nextMove ? (
                     <NextMoveCard
                         model={nextMove}
-                        isDark={isDark}
                         onPress={() => router.push(nextMove.route as never)}
                     />
                 ) : null}
 
-                <Animated.View entering={FadeInDown.duration(400).delay(50)}>
+                <Animated.View entering={FadeInDown.duration(200).delay(50)}>
                     <View style={styles.sectionHeader}>
                         <Text style={[styles.sectionTitle, { color: textPrimary }]}>{t('home.exploreOpportunities')}</Text>
                         <TouchableOpacity
@@ -1882,6 +1710,7 @@ export default function Dashboard() {
                                 { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)' },
                                 !homeCategoriesLoaded && styles.editCategoriesBtnDisabled,
                             ]}
+                            accessibilityRole="button"
                             accessibilityLabel={t('home.discoveryEditor.title', { defaultValue: 'Customize categories' })}
                         >
                             <Pencil size={14} color={textSecondary} />
@@ -1918,6 +1747,7 @@ export default function Dashboard() {
                     textSecondary={textSecondary}
                     bookmarkedIds={bookmarkedIds}
                     onOpen={(item) => {
+                        rememberOpportunityPreview(item, user?.id);
                         recordOpportunityOpen(item.id);
                         router.push(`/opportunities/${item.id}`);
                     }}
@@ -1932,20 +1762,16 @@ export default function Dashboard() {
                     Home jobs so they cannot displace the user's next action. */}
                 <HomeBlocks opportunities={opportunities ?? []} />
 
-                {/* Recommended Opportunities remains the final content section. */}
+                {/* Recommended opportunities remains the final content section. */}
                 {otherOpportunities.length > 0 ? (
                     <Animated.View
-                        entering={FadeInDown.duration(400).delay(100)}
-                        style={styles.sectionSpacing}
+                            style={styles.sectionSpacing}
                         testID="recommended-opportunities-section"
                     >
                         <View style={styles.sectionHeader}>
                             <View style={styles.sectionTitleGroup}>
-                                <View style={[styles.sectionIcon, { backgroundColor: isDark ? 'rgba(99,102,241,0.15)' : '#F0F0FF' }]}>
-                                    <Target size={16} color="#6366F1" />
-                                </View>
                                 <Text style={[styles.sectionTitle, { color: textPrimary }]} numberOfLines={1} maxFontSizeMultiplier={1.3}>
-                                    {t('home.recommendedOpportunities', { defaultValue: 'Recommended Opportunities' })}
+                                    {t('home.recommendedOpportunities', { defaultValue: 'Recommended opportunities' })}
                                 </Text>
                             </View>
                             <AnimatedPressable
@@ -1977,13 +1803,14 @@ export default function Dashboard() {
                                         textSecondary={textSecondary}
                                         index={idx}
                                         onPress={() => {
+                                            rememberOpportunityPreview(item, user?.id);
                                             recordOpportunityOpen(item.id);
                                             router.push(`/opportunities/${item.id}`);
                                         }}
                                         onBookmark={() => toggleBookmark(item.id)}
                                         onShare={() => handleShareOpportunity(item)}
                                         onNotInterested={() => setDismissTarget(item)}
-                                        bookmarked={bookmarkedIds.includes(item.id)}
+                                bookmarked={bookmarkedIds.includes(item.id)}
                                     />
                                 </ImpressionView>
                             ))}
@@ -2005,17 +1832,19 @@ export default function Dashboard() {
                     </View>
                 )}
 
-                {/* Empty State for No Recommendations */}
+                {/* Distinguish an unavailable feed from a successful empty result. */}
                 {otherOpportunities.length === 0 && !opportunitiesLoading && (
                     <StateView
-                        state={{ kind: 'empty', reason: 'firstRun' }}
+                        state={opportunitiesError
+                            ? { kind: 'error', cause: 'server' }
+                            : { kind: 'empty', reason: 'firstRun' }}
                         flow="home"
                         fill={false}
                         sceneSize={170}
-                        title={t('home.emptyTitle')}
-                        body={t('home.emptyDescription')}
-                        actionLabel={t('home.emptyCta')}
-                        onAction={() => router.push('/opportunities')}
+                        title={opportunitiesError ? t('common:loadState.errorTitle') : t('home.emptyTitle')}
+                        body={opportunitiesError ? undefined : t('home.emptyDescription')}
+                        actionLabel={opportunitiesError ? t('common:actions.retry') : t('home.emptyCta')}
+                        onAction={opportunitiesError ? refreshOpportunities : () => router.push('/opportunities')}
                     />
                 )}
 
@@ -2048,14 +1877,9 @@ const styles = StyleSheet.create({
     },
     sectionLabel: {
         fontSize: 10,
-        fontWeight: 'bold',
-        textTransform: 'uppercase',
-        letterSpacing: 0.5,
-    },
-    sectionSubtitle: {
-        marginTop: 2,
-        fontSize: 12,
         fontWeight: '500',
+
+        letterSpacing: 0.5,
     },
     filterChip: {
         paddingHorizontal: 16,
@@ -2066,7 +1890,7 @@ const styles = StyleSheet.create({
     },
     filterChipText: {
         fontSize: 13,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     greetingBlock: {
         marginTop: 24,
@@ -2087,7 +1911,7 @@ const styles = StyleSheet.create({
     profileStatusText: {
         flex: 1,
         fontSize: 12,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     profileBannerWrapper: {
         marginBottom: 18,
@@ -2110,46 +1934,15 @@ const styles = StyleSheet.create({
         overflow: 'hidden',
         padding: 14,
     },
-    nextMoveArt: {
-        position: 'absolute',
-        right: 10,
-        top: 20,
-        width: 84,
-        height: 84,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    nextMoveOrbit: {
-        position: 'absolute',
-        width: 82,
-        height: 52,
-        borderWidth: 1,
-        borderRadius: 60,
-        transform: [{ rotate: '-18deg' }],
-    },
-    nextMoveArtCore: {
-        width: 46,
-        height: 46,
-        borderRadius: 16,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
     nextMoveCopy: {
         transform: [{ translateY: 10 }],
-    },
-    nextMoveEyebrow: {
-        fontSize: 10,
-        lineHeight: 13,
-        fontWeight: '800',
-        letterSpacing: 1,
-        marginBottom: 6,
     },
     nextMoveTitle: {
         width: '72%',
         minHeight: 38,
         fontSize: 17,
         lineHeight: 20,
-        fontWeight: '900',
+        fontWeight: '500',
         letterSpacing: -0.3,
     },
     nextMoveSupporting: {
@@ -2157,17 +1950,7 @@ const styles = StyleSheet.create({
         marginTop: 5,
         fontSize: 12,
         lineHeight: 16,
-        fontWeight: '700',
-    },
-    nextMoveArrow: {
-        position: 'absolute',
-        right: 14,
-        bottom: 14,
-        width: 42,
-        height: 42,
-        borderRadius: 21,
-        alignItems: 'center',
-        justifyContent: 'center',
+        fontWeight: '500',
     },
     discoveryGrid: {
         flexDirection: 'row',
@@ -2175,7 +1958,7 @@ const styles = StyleSheet.create({
         alignItems: 'flex-start',
         columnGap: CARD_GAP,
         rowGap: CARD_GAP,
-        marginBottom: 16,
+        marginBottom: 4,
     },
     discoveryCard: {
         width: CARD_WIDTH,
@@ -2199,7 +1982,7 @@ const styles = StyleSheet.create({
         alignSelf: 'center',
         marginTop: 7,
     },
-    // Icon-size tile: gradient glyph square with the label underneath.
+    // Icon-size tile: a compact shortcut with its label underneath.
     iconTileWrap: {
         width: ICON_TILE_WIDTH,
     },
@@ -2211,7 +1994,7 @@ const styles = StyleSheet.create({
     iconTileSquare: {
         width: ICON_SQUARE,
         height: ICON_SQUARE,
-        borderRadius: 17,
+        borderRadius: 14,
         alignItems: 'center',
         justifyContent: 'center',
         alignSelf: 'center',
@@ -2219,7 +2002,7 @@ const styles = StyleSheet.create({
     iconTileLabel: {
         marginTop: 6,
         fontSize: 11,
-        fontWeight: '600',
+        fontWeight: '500',
         textAlign: 'center',
     },
     // Long-size tile: full-width banner row.
@@ -2242,19 +2025,11 @@ const styles = StyleSheet.create({
         gap: 12,
         paddingHorizontal: 14,
     },
-    longTileGlyph: {
-        width: 34,
-        height: 34,
-        borderRadius: 12,
-        backgroundColor: 'rgba(255,255,255,0.22)',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
     longTileTitle: {
         flex: 1,
         color: '#FFFFFF',
         fontSize: 16,
-        fontWeight: '800',
+        fontWeight: '500',
         letterSpacing: 0.3,
         textShadowColor: 'rgba(0,0,0,0.6)',
         textShadowOffset: { width: 0, height: 1 },
@@ -2277,7 +2052,7 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         fontSize: 14,
         lineHeight: 18,
-        fontWeight: '800',
+        fontWeight: '500',
         letterSpacing: 0.2,
         textAlign: 'center',
         textShadowColor: 'rgba(0,0,0,0.7)',
@@ -2382,11 +2157,6 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(255,255,255,0.92)',
         borderWidth: 1,
         borderColor: 'rgba(2,6,23,0.35)',
-        shadowColor: '#000',
-        shadowOpacity: 0.25,
-        shadowRadius: 3,
-        shadowOffset: { width: 0, height: 1 },
-        elevation: 3,
     },
     editorAddBadge: {
         top: 5,
@@ -2397,13 +2167,13 @@ const styles = StyleSheet.create({
         marginTop: 5,
         fontSize: 10,
         lineHeight: 16,
-        fontWeight: '600',
+        fontWeight: '500',
         textAlign: 'center',
     },
     editorMoreTitle: {
         fontSize: 12,
-        fontWeight: '700',
-        textTransform: 'uppercase',
+        fontWeight: '500',
+
         letterSpacing: 0.6,
         marginBottom: 10,
     },
@@ -2432,7 +2202,7 @@ const styles = StyleSheet.create({
     },
     editorTitle: {
         fontSize: 18,
-        fontWeight: '800',
+        fontWeight: '500',
     },
     editorSubtitle: {
         fontSize: 13,
@@ -2451,7 +2221,7 @@ const styles = StyleSheet.create({
     editorSaveText: {
         color: '#FFFFFF',
         fontSize: 15,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     sectionTitleGroup: {
         flexDirection: 'row',
@@ -2460,17 +2230,10 @@ const styles = StyleSheet.create({
         flex: 1,
         minWidth: 0,
     },
-    sectionIcon: {
-        width: 28,
-        height: 28,
-        borderRadius: 10,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
     sectionTitle: {
         flex: 1,
         fontSize: 15,
-        fontWeight: '600',
+        fontWeight: '500',
         minWidth: 0,
     },
     // ─── Banner Styles ─────────────────────────────────────────────────────
@@ -2510,7 +2273,7 @@ const styles = StyleSheet.create({
     bannerTitle: {
         color: '#FFFFFF',
         fontSize: 20,
-        fontWeight: 'bold',
+        fontWeight: '500',
         marginBottom: 4,
     },
     bannerSubtitle: {
@@ -2573,12 +2336,14 @@ const styles = StyleSheet.create({
     },
     oppCategoryChipText: {
         fontSize: 9,
-        fontWeight: '700',
+        fontWeight: '500',
         color: '#FFFFFF',
-        textTransform: 'uppercase',
+
         letterSpacing: 0.3,
     },
     oppMatchBadge: {
+        flexShrink: 1,
+        minWidth: 0,
         alignSelf: 'flex-start',
         flexDirection: 'row',
         alignItems: 'center',
@@ -2588,12 +2353,13 @@ const styles = StyleSheet.create({
         borderRadius: 7,
     },
     oppMatchBadgeText: {
+        flexShrink: 1,
         fontSize: 10,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     oppOrgLine: {
         fontSize: 10,
-        fontWeight: '600',
+        fontWeight: '500',
         marginTop: -4,
         marginBottom: 6,
     },
@@ -2612,7 +2378,7 @@ const styles = StyleSheet.create({
     },
     oppLocationText: {
         fontSize: 10,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     oppCategoryPill: {
         paddingHorizontal: 8,
@@ -2621,7 +2387,7 @@ const styles = StyleSheet.create({
     },
     oppCategoryPillText: {
         fontSize: 9,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     oppRail: {
         marginHorizontal: -20,
@@ -2641,15 +2407,11 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         marginBottom: 7,
     },
-    oppCardActions: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 2,
-    },
-    bookmarkBtn: {
-        padding: 4,
-    },
+    oppCardActions: { flexDirection: 'row', alignItems: 'center', flexShrink: 0 },
+    bookmarkBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
     oppOrgBadge: {
+        flexShrink: 1,
+        minWidth: 0,
         alignSelf: 'flex-start',
         paddingHorizontal: 10,
         paddingVertical: 3,
@@ -2658,19 +2420,19 @@ const styles = StyleSheet.create({
     },
     oppOrgText: {
         fontSize: 9,
-        fontWeight: '600',
+        fontWeight: '500',
         color: '#6366F1',
     },
     oppTitle: {
         fontSize: 12,
         lineHeight: 16,
-        fontWeight: '600',
+        fontWeight: '500',
         marginBottom: 8,
     },
     oppMatchReason: {
         fontSize: 10,
         lineHeight: 13,
-        fontWeight: '600',
+        fontWeight: '500',
         color: '#10B981',
         marginTop: -4,
         marginBottom: 8,
@@ -2696,14 +2458,6 @@ const styles = StyleSheet.create({
         fontSize: 10,
         fontWeight: '500',
     },
-    oppArrowBtn: {
-        backgroundColor: '#6366F1',
-        width: 26,
-        height: 26,
-        borderRadius: 13,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
     oppListContainer: {
         gap: 12,
     },
@@ -2721,122 +2475,24 @@ const styles = StyleSheet.create({
         paddingRight: 20,
     },
     posterCard: {
-        width: FEATURED_CARD_WIDTH,
-        height: FEATURED_CARD_HEIGHT,
-        borderRadius: 16,
-        overflow: 'hidden',
-        marginRight: CARD_GAP,
-        backgroundColor: '#0F172A',
+        width: FEATURED_CARD_WIDTH, minHeight: 136, marginRight: CARD_GAP,
+        overflow: 'hidden', borderWidth: 1, borderRadius: 14,
     },
-    posterFill: {
-        flex: 1,
-        justifyContent: 'space-between',
-    },
-    posterImageRadius: {
-        borderRadius: 16,
-    },
-    posterTint: {
-        ...StyleSheet.absoluteFillObject,
-        backgroundColor: 'rgba(2,6,23,0.35)',
-    },
-    posterTopRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        padding: 8,
-    },
-    posterCategoryChip: {
-        backgroundColor: 'rgba(2,6,23,0.6)',
-        paddingHorizontal: 8,
-        paddingVertical: 3,
-        borderRadius: 999,
-        maxWidth: FEATURED_CARD_WIDTH * 0.68,
-    },
-    posterCategoryText: {
-        color: '#E2E8F0',
-        fontSize: 8,
-        fontWeight: '800',
-        letterSpacing: 0.6,
-    },
-    posterActionBtn: {
-        width: 26,
-        height: 26,
-        borderRadius: 13,
-        backgroundColor: 'rgba(2,6,23,0.6)',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    posterBottom: {
-        padding: 8,
-        paddingTop: 0,
-    },
-    posterMatchBadge: {
-        alignSelf: 'flex-start',
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 3,
-        backgroundColor: 'rgba(99,102,241,0.5)',
-        paddingHorizontal: 6,
-        paddingVertical: 2,
-        borderRadius: 6,
-        marginBottom: 4,
-    },
-    posterMatchText: {
-        color: '#E0E7FF',
-        fontSize: 9,
-        fontWeight: '700',
-    },
-    posterTitle: {
-        color: '#FFFFFF',
-        fontSize: 12,
-        lineHeight: 16,
-        fontWeight: '700',
-        marginBottom: 6,
-    },
+    posterCardHero: { width: '100%', marginRight: 0, minHeight: 0 },
+    posterOpen: { flex: 1 },
+    posterPhoto: { width: '100%', height: 72 },
+    posterPhotoHero: { height: 108 },
+    posterBody: { paddingHorizontal: 10, paddingVertical: 10, gap: 5, flex: 1, justifyContent: 'center' },
+    posterTextOnly: { justifyContent: 'flex-start', paddingTop: 14 },
+    posterMetadata: { fontSize: 11, lineHeight: 15, fontWeight: '500' },
+    posterTitle: { fontSize: 14, lineHeight: 18, fontWeight: '500' },
     posterFooterRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
+        flexDirection: 'row', alignItems: 'center', borderTopWidth: StyleSheet.hairlineWidth, paddingLeft: 10,
     },
-    posterDeadline: {
-        fontSize: 10,
-        fontWeight: '600',
-    },
-    // Hero spotlight variant (single featured item)
-    posterCardHero: {
-        width: '100%',
-        height: 200,
-        borderRadius: 20,
-        marginRight: 0,
-    },
-    posterImageRadiusHero: {
-        borderRadius: 20,
-    },
-    posterTopRowHero: {
-        padding: 14,
-    },
-    posterTopActions: {
-        flexDirection: 'row',
-        gap: 6,
-    },
-    posterBottomHero: {
-        padding: 14,
-        paddingTop: 0,
-    },
-    posterTitleHero: {
-        color: '#FFFFFF',
-        fontSize: 17,
-        lineHeight: 22,
-        fontWeight: '800',
-        marginBottom: 10,
-    },
-    posterSubHero: {
-        color: '#CBD5E1',
-        fontSize: 12,
-        fontWeight: '500',
-        marginTop: -7,
-        marginBottom: 10,
-    },
+    posterDeadline: { flex: 1, fontSize: 11, lineHeight: 14, fontWeight: '500' },
+    posterAction: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+    posterBookmarkIcon: { marginLeft: 10 },
+    posterShareIcon: { marginRight: 10 },
     posterFillerIcon: {
         width: 38,
         height: 38,
@@ -2874,7 +2530,7 @@ const styles = StyleSheet.create({
     },
     featuredEmptyTitle: {
         fontSize: 14.5,
-        fontWeight: '700',
+        fontWeight: '500',
         lineHeight: 19,
     },
     featuredEmptyHint: {
@@ -2930,7 +2586,7 @@ const styles = StyleSheet.create({
     viewMoreText: {
         color: '#6366F1',
         fontSize: 12,
-        fontWeight: '700',
+        fontWeight: '500',
         lineHeight: 15,
         flexShrink: 0,
         includeFontPadding: false,
@@ -2955,7 +2611,7 @@ const styles = StyleSheet.create({
     },
     emptyStateTitle: {
         fontSize: 18,
-        fontWeight: 'bold',
+        fontWeight: '500',
         marginBottom: 8,
     },
     emptyStateDesc: {
@@ -2978,7 +2634,7 @@ const styles = StyleSheet.create({
     emptyStateBtnText: {
         color: '#FFFFFF',
         fontSize: 14,
-        fontWeight: 'bold',
+        fontWeight: '500',
     },
     // Notification Styles
     notificationList: {
@@ -3005,11 +2661,11 @@ const styles = StyleSheet.create({
     matchBadgeText: {
         color: '#FFFFFF',
         fontSize: 10,
-        fontWeight: 'bold',
+        fontWeight: '500',
     },
     notificationTitle: {
         fontSize: 16,
-        fontWeight: 'bold',
+        fontWeight: '500',
         marginBottom: 4,
     },
     notificationDesc: {
@@ -3062,15 +2718,15 @@ const styles = StyleSheet.create({
     bestShotMatchText: {
         color: '#FFFFFF',
         fontSize: 11,
-        fontWeight: '800',
+        fontWeight: '500',
     },
     bestShotDeadline: {
         fontSize: 11,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     bestShotTitle: {
         fontSize: 15,
-        fontWeight: '800',
+        fontWeight: '500',
         lineHeight: 20,
     },
     bestShotReason: {
@@ -3110,7 +2766,7 @@ const styles = StyleSheet.create({
     },
     bestShotEmptyTitle: {
         fontSize: 14,
-        fontWeight: '800',
+        fontWeight: '500',
         lineHeight: 20,
     },
     bestShotEmptyDesc: {

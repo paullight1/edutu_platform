@@ -134,6 +134,23 @@ describe('useRealtimeVoiceSession', () => {
     expect(mockSessions[2].setMuted).toHaveBeenCalledWith(true);
   });
 
+  it('waits for unmute before reserving another minute when the muted session expires', async () => {
+    const { result } = setup();
+    await act(async () => result.current.begin());
+    const first = mockSessions[0];
+
+    act(() => result.current.toggleMute());
+    await act(async () => first.options.handlers.onExpiring());
+
+    expect(first.close).toHaveBeenCalledTimes(1);
+    expect(mockSessions).toHaveLength(1);
+    expect(result.current.muted).toBe(true);
+
+    await act(async () => result.current.toggleMute());
+    expect(mockSessions).toHaveLength(2);
+    expect(mockSessions[1].setMuted).toHaveBeenCalledWith(false);
+  });
+
   it('reconnects when the selected Realtime voice changes because voices are session-locked', async () => {
     const { result, rerender } = renderHook(
       ({ voice }: { voice: string }) => useRealtimeVoiceSession({

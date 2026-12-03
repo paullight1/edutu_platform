@@ -1,6 +1,7 @@
+import { useAnimatedValue } from '../../hooks/useAnimatedValue';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Animated, useAnimatedValue,
+  Animated,
   Dimensions,
   Platform,
   Pressable,

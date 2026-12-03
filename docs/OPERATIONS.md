@@ -74,9 +74,13 @@ UI can use the deployed public opportunity catalog. Put these overrides in
 `edutu-web-app/.env.local` and restart Vite:
 
 ```env
+VITE_API_URL=http://127.0.0.1:3010
+VITE_BACKEND_URL=http://127.0.0.1:3010
 VITE_DEV_OPPORTUNITIES_API_URL=/__api
 VITE_LOCAL_API_PROXY_TARGET=https://backend.edutu.org
 ```
+
+Use the port of your local Nest API for the first two values. The API must use the same Clerk development instance as the web app and a development database for profiles and plan entitlements.
 
 This uses the existing Vite proxy so public reads do not depend on production
 CORS allowing localhost. Opportunity reads omit cookies and authorization;
@@ -129,6 +133,10 @@ checkout pages directly; there is no separate payment-shell service to deploy.
 Use each Dokploy service's configuration for build settings, runtime
 variables, deploy status, and rollback. Mobile releases use EAS Build,
 TestFlight, and Play Store.
+
+## Auto Apply staging
+
+The [Auto Apply deployment handoff](operations/auto-apply-staging-handoff.md) records the deployed and verified state, the staging services and credentials needed, the release checks, and a task for the next Codex chat.
 
 ## Environment Checklist
 

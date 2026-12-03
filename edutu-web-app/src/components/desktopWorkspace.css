@@ -64,11 +64,6 @@
     border-radius: 10px;
     font-size: 12px;
   }
-  .learner-sidebar-footer button[aria-haspopup="menu"] > span:first-child {
-    border-radius: 10px;
-    font-size: 12px;
-  }
-
   .dashboard-screen > div > main {
     column-gap: 24px;
     row-gap: 24px;

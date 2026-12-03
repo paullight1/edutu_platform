@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { useWebPush } from "../hooks/useWebPush";
 
 /**
@@ -10,6 +11,7 @@ import { useWebPush } from "../hooks/useWebPush";
  * could not do anything, and the browser will not re-prompt.
  */
 export default function WebPushSettings() {
+  const { t } = useTranslation();
   const { state, busy, enable, disable } = useWebPush();
 
   if (
@@ -33,15 +35,15 @@ export default function WebPushSettings() {
       type="button"
       role="switch"
       aria-checked={on}
-      aria-label="New match notifications"
+      aria-label={t("settings.matches")}
       disabled={busy}
       onClick={handleToggle}
-      className="flex min-h-11 w-full items-center gap-4 border-b border-subtle px-4 py-3 text-left transition hover:bg-surface-elevated disabled:cursor-not-allowed disabled:opacity-50"
+      className="flex min-h-11 w-full items-center gap-4 border-b border-subtle px-4 py-3 text-start transition hover:bg-surface-elevated disabled:cursor-not-allowed disabled:opacity-50"
     >
       <span className="min-w-0 flex-1">
-        <span className="block text-sm font-semibold text-text-primary">New matches</span>
-        <span className="mt-0.5 block truncate text-xs text-text-muted">
-          {on ? "On · alerts for opportunities that fit" : "Alerts for opportunities that fit"}
+        <span className="block text-sm font-medium text-text-primary">{t("settings.matches")}</span>
+        <span className="mt-0.5 block text-xs text-text-muted">
+          {t("settings.matchHint")}
         </span>
       </span>
       <span

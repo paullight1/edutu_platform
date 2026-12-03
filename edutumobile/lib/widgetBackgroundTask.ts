@@ -27,9 +27,8 @@ const MINIMUM_INTERVAL_MINUTES = 6 * 60;
 
 TaskManager.defineTask(WIDGET_REFRESH_TASK, async () => {
   try {
-    // Headless-safe: opportunities fall back to the unauthenticated feed and
-    // on-device cache, deadlines to their last synced list, trending to the
-    // public API — no auth token required for any of them.
+    // The headless run refreshes public feeds. WidgetKit advances the dated
+    // deadline timeline from the last authenticated refresh.
     await syncWidgetSuite({});
     return BackgroundTask.BackgroundTaskResult.Success;
   } catch {

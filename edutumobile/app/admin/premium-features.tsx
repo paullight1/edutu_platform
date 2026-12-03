@@ -1,3 +1,4 @@
+import { SearchField } from '../../components/ui/SearchField';
 import { View, Text, FlatList, StyleSheet, ActivityIndicator, Alert, ScrollView, TouchableOpacity, Modal, TextInput, Switch } from "react-native";
 import React, { useState, useCallback, useEffect } from "react";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -8,7 +9,6 @@ import {
     Pencil,
     X,
     Loader2,
-    Search,
     Flag,
 } from "lucide-react-native";
 import { useTheme } from "../../components/context/ThemeContext";
@@ -258,61 +258,6 @@ function AdminPremiumFeaturesContent() {
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
             <ScreenHeader title={t('admin.premiumFeatures.title')} subtitle={t('admin.premiumFeatures.subtitle')} showBack />
 
-            <View style={styles.header}>
-                <View style={styles.statsRow}>
-                    <View style={[styles.statCard, { backgroundColor: cardBg, borderColor }]}>
-                        <Text style={[styles.statValue, { color: textPrimary }]}>{stats.total}</Text>
-                        <Text style={[styles.statLabel, { color: textSecondary }]}>{t('admin.premiumFeatures.stats.total')}</Text>
-                    </View>
-                    <View style={[styles.statCard, { backgroundColor: cardBg, borderColor }]}>
-                        <Text style={[styles.statValue, { color: '#10B981' }]}>{stats.enabled}</Text>
-                        <Text style={[styles.statLabel, { color: textSecondary }]}>{t('admin.premiumFeatures.stats.enabled')}</Text>
-                    </View>
-                    <View style={[styles.statCard, { backgroundColor: cardBg, borderColor }]}>
-                        <Text style={[styles.statValue, { color: '#F59E0B' }]}>{stats.proOnly}</Text>
-                        <Text style={[styles.statLabel, { color: textSecondary }]}>{t('admin.premiumFeatures.stats.proOnly')}</Text>
-                    </View>
-                </View>
-
-                <View style={[styles.searchBar, { backgroundColor: cardBg, borderColor }]}>
-                    <Search size={18} color={textSecondary} />
-                    <TextInput
-                        style={[styles.searchInput, { color: textPrimary }]}
-                        value={searchQuery}
-                        onChangeText={setSearchQuery}
-                        placeholder={t('admin.premiumFeatures.searchPlaceholder')}
-                        placeholderTextColor={textSecondary}
-                    />
-                    {searchQuery.length > 0 && (
-                        <TouchableOpacity onPress={() => setSearchQuery('')}>
-                            <X size={16} color={textSecondary} />
-                        </TouchableOpacity>
-                    )}
-                </View>
-
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroll} contentContainerStyle={{ gap: 8 }}>
-                    {filters.map(f => (
-                        <TouchableOpacity
-                            key={f.key}
-                            style={[
-                                styles.filterChip,
-                                { borderColor },
-                                filter === f.key && { backgroundColor: colors.primary, borderColor: colors.primary }
-                            ]}
-                            onPress={() => setFilter(f.key)}
-                        >
-                            <Text style={[
-                                styles.filterChipText,
-                                { color: textSecondary },
-                                filter === f.key && { color: '#FFFFFF' }
-                            ]}>
-                                {f.label}
-                            </Text>
-                        </TouchableOpacity>
-                    ))}
-                </ScrollView>
-            </View>
-
             {loading ? (
                 <View style={styles.loadingContainer}>
                     <Loader2 size={32} color={colors.primary} />
@@ -323,6 +268,52 @@ function AdminPremiumFeaturesContent() {
                     data={filteredFeatureFlags}
                     keyExtractor={item => item.id}
                     renderItem={renderFeatureFlag}
+                    keyboardDismissMode="on-drag"
+                    keyboardShouldPersistTaps="handled"
+                    ListHeaderComponent={
+                        <View style={styles.header}>
+                            <View style={styles.statsRow}>
+                                <View style={[styles.statCard, { backgroundColor: cardBg, borderColor }]}>
+                                    <Text style={[styles.statValue, { color: textPrimary }]}>{stats.total}</Text>
+                                    <Text style={[styles.statLabel, { color: textSecondary }]}>{t('admin.premiumFeatures.stats.total')}</Text>
+                                </View>
+                                <View style={[styles.statCard, { backgroundColor: cardBg, borderColor }]}>
+                                    <Text style={[styles.statValue, { color: '#10B981' }]}>{stats.enabled}</Text>
+                                    <Text style={[styles.statLabel, { color: textSecondary }]}>{t('admin.premiumFeatures.stats.enabled')}</Text>
+                                </View>
+                                <View style={[styles.statCard, { backgroundColor: cardBg, borderColor }]}>
+                                    <Text style={[styles.statValue, { color: '#F59E0B' }]}>{stats.proOnly}</Text>
+                                    <Text style={[styles.statLabel, { color: textSecondary }]}>{t('admin.premiumFeatures.stats.proOnly')}</Text>
+                                </View>
+                            </View>
+
+                            <SearchField placeholder={t('admin.premiumFeatures.searchPlaceholder')} value={searchQuery}
+                                onChangeText={setSearchQuery} onClear={searchQuery ? () => setSearchQuery('') : undefined} />
+
+                            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroll} contentContainerStyle={{ gap: 8 }}>
+                                {filters.map(f => (
+                                    <TouchableOpacity
+                                        key={f.key}
+                                        style={[
+                                            styles.filterChip,
+                                            { borderColor },
+                                            filter === f.key && { backgroundColor: colors.primary, borderColor: colors.primary }
+                                        ]}
+                                        onPress={() => setFilter(f.key)}
+                                    >
+                                        <Text style={[
+                                            styles.filterChipText,
+                                            { color: textSecondary },
+                                            filter === f.key && { color: '#FFFFFF' }
+                                        ]}>
+                                            {f.label}
+                                        </Text>
+                                    </TouchableOpacity>
+                                ))}
+                            </ScrollView>
+                        </View>
+
+                    }
                     contentContainerStyle={styles.listContent}
                     showsVerticalScrollIndicator={false}
                     ListEmptyComponent={
@@ -420,13 +411,11 @@ export default function AdminPremiumFeatures() {
 
 const styles = StyleSheet.create({
     container: { flex: 1 },
-    header: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 },
+    header: { paddingTop: 16, paddingBottom: 8 },
     statsRow: { flexDirection: 'row', gap: 8, marginBottom: 16 },
     statCard: { flex: 1, padding: 12, borderRadius: 14, alignItems: 'center', borderWidth: 1 },
     statValue: { fontSize: 22, fontWeight: '800' },
     statLabel: { fontSize: 10, fontWeight: '600', marginTop: 2 },
-    searchBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 10, borderRadius: 14, borderWidth: 1, marginBottom: 12, gap: 10 },
-    searchInput: { flex: 1, fontSize: 14 },
     filterScroll: { marginBottom: 4 },
     filterChip: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12, borderWidth: 1 },
     filterChipText: { fontSize: 13, fontWeight: '600' },

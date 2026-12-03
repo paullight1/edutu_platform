@@ -195,7 +195,11 @@ export async function bootstrap() {
   app.enableShutdownHooks();
 
   const port = process.env.PORT ?? 3000;
-  await app.listen(port);
+  if (process.env.API_BIND_HOST) {
+    await app.listen(port, process.env.API_BIND_HOST);
+  } else {
+    await app.listen(port);
+  }
   new Logger("Bootstrap").log(`API server running on http://localhost:${port}`);
 }
 

@@ -7,7 +7,7 @@ import {
   type FormEvent,
 } from "react";
 import { useAuth as useClerkAuth, useUser } from "@clerk/clerk-react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
   Bookmark,
   CheckCircle2,
@@ -16,7 +16,6 @@ import {
   LogOut,
   PencilLine,
   RefreshCw,
-  Save,
   Send,
   Settings,
   ShieldAlert,
@@ -24,7 +23,7 @@ import {
 } from "lucide-react";
 import { useAuth as useAppAuth } from "../hooks/useAuth";
 import {
-  getProductApiToken,
+  withProductSession,
   isInvalidOrExpiredTokenError,
 } from "../lib/clerkToken";
 import { isProductApiUnavailableError } from "../services/productApi";
@@ -33,8 +32,8 @@ import { COUNTRIES } from "../data/countries";
 import MultiSelectDropdown from "./ui/MultiSelectDropdown";
 import PullToRefresh from "./ui/PullToRefresh";
 import ProfileQuickStats from "./ProfileQuickStats";
+import { clearRecommendationCache } from "../hooks/usePersonalizedOpportunities";
 import { useProfileStats } from "../hooks/useProfileStats";
-import Button from "./ui/Button";
 import Input from "./ui/Input";
 import Label from "./ui/Label";
 import Textarea from "./ui/Textarea";
@@ -44,6 +43,8 @@ import {
   type BackendProfile,
   type ProfileUpdateInput,
 } from "../services/profile";
+import { ProfileEditorSections } from "./profile/ProfileEditorSections";
+import "./profile/profileEditor.css";
 import { ProfileDetailsSummary } from "./profile/ProfileDetailsSummary";
 import { ProfileCompleteness } from "./profile/ProfileCompleteness";
 
@@ -196,26 +197,18 @@ const ALL_COUNTRY_NAMES = [
   ),
 ];
 
-const FIELD_LABEL_CLASS_NAME = "font-semibold text-text-primary";
-const FIELD_INPUT_CLASS_NAME =
-  "h-11 rounded-xl border border-subtle bg-surface-layer px-3 pr-10 font-semibold text-text-secondary";
-const DATE_INPUT_CLASS_NAME =
-  "h-11 rounded-xl border border-subtle bg-surface-layer px-3 font-semibold text-text-secondary";
-const SKILLS_TEXTAREA_CLASS_NAME =
-  "resize-none rounded-xl border border-subtle px-3 py-3 pr-10 font-semibold leading-6 text-text-secondary";
-
 export default function ProfilePage() {
   const navigate = useNavigate();
   const { getToken } = useClerkAuth();
   const { user: clerkUser } = useUser();
   const { user, signOut } = useAppAuth();
-  // One fetch feeds both the quick-stats tiles and the Recent Activity card.
-  const profileStats = useProfileStats();
+
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [profile, setProfile] = useState<BackendProfile | null>(null);
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [country, setCountry] = useState("");
+  const [citizenship, setCitizenship] = useState("");
   const [school, setSchool] = useState("");
   const [courseOfStudy, setCourseOfStudy] = useState("");
   const [degree, setDegree] = useState("");
@@ -227,7 +220,33 @@ export default function ProfilePage() {
   const [skillsText, setSkillsText] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [isEditing, setIsEditing] = useState(false);
+  const location = useLocation();
+  const [params, setParams] = useSearchParams();
+  const isEditing = params.get("edit") === "matches";
+  const profileStats = useProfileStats({ enabled: !isEditing });
+  const editorHeading = useRef<HTMLHeadingElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const previousEditing = useRef(false);
+  const currentEntry = useRef<string | null>(location.key);
+  useEffect(() => {
+    currentEntry.current = location.key;
+    return () => { currentEntry.current = null; };
+  }, [location.key]);
+
+  function openEditor() {
+    const next = new URLSearchParams(params);
+    next.set("edit", "matches");
+    setParams(next, { state: { ...location.state, profileEditorFromOverview: true } });
+  }
+  function closeEditor() {
+    if (location.state?.profileEditorFromOverview) {
+      navigate(-1);
+    } else {
+      const next = new URLSearchParams(params);
+      next.delete("edit");
+      setParams(next, { replace: true, state: location.state });
+    }
+  }
   const [error, setError] = useState<string | null>(null);
   const [sessionBroken, setSessionBroken] = useState(false);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
@@ -241,6 +260,7 @@ export default function ProfilePage() {
       JSON.stringify([
         fullName,
         country,
+        citizenship,
         school,
         courseOfStudy,
         degree,
@@ -254,6 +274,7 @@ export default function ProfilePage() {
     [
       fullName,
       country,
+      citizenship,
       school,
       courseOfStudy,
       degree,
@@ -274,7 +295,7 @@ export default function ProfilePage() {
     if (!baselinePendingRef.current) return;
     baselinePendingRef.current = false;
     setBaseline(formSnapshot);
-  }, [formSnapshot]);
+  });
 
   useEffect(
     () => () => {
@@ -291,36 +312,19 @@ export default function ProfilePage() {
 
   const scrollToStatus = useCallback(() => {
     requestAnimationFrame(() => {
-      statusRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      statusRef.current?.scrollIntoView?.({ block: "center" });
     });
   }, []);
 
-  const resolveToken = useCallback(async () => {
-    const token = await getProductApiToken(getToken, { forceRefresh: true });
-    // Message is a sentinel: isInvalidOrExpiredTokenError routes it to the
-    // session banner instead of the generic error banner.
-    if (!token) throw new Error("Invalid or expired token");
-    return token;
-  }, [getToken]);
-
   const withFreshTokenRetry = useCallback(
-    async <T,>(request: (token: string) => Promise<T>) => {
-      try {
-        return await request(await resolveToken());
-      } catch (requestError) {
-        if (!isInvalidOrExpiredTokenError(requestError)) {
-          throw requestError;
-        }
-
-        return request(await resolveToken());
-      }
-    },
-    [resolveToken],
+    <T,>(request: (token: string) => Promise<T>) => withProductSession(getToken, request),
+    [getToken],
   );
 
   const hydrateForm = useCallback(
-    (nextProfile: BackendProfile) => {
-      setProfile(nextProfile);
+    (savedProfile: BackendProfile | null) => {
+      const nextProfile: Partial<BackendProfile> = savedProfile ?? { fullName: clerkUser?.fullName, email: clerkUser?.primaryEmailAddress?.emailAddress };
+      setProfile(savedProfile);
       setFullName(
         nextProfile.fullName ||
           nextProfile.full_name ||
@@ -332,6 +336,7 @@ export default function ProfilePage() {
       setCountry(
         typeof nextProfile.country === "string" ? nextProfile.country : "",
       );
+      setCitizenship(nextProfile.citizenship ?? "");
       setSchool(
         typeof nextProfile.school === "string" ? nextProfile.school : "",
       );
@@ -365,7 +370,7 @@ export default function ProfilePage() {
       );
       baselinePendingRef.current = true;
     },
-    [user?.email, user?.name],
+    [clerkUser?.fullName, clerkUser?.primaryEmailAddress?.emailAddress, user?.email, user?.name],
   );
 
   /**
@@ -406,6 +411,16 @@ export default function ProfilePage() {
     void loadProfile();
   }, [loadProfile]);
 
+  useEffect(() => {
+    if (isEditing && !previousEditing.current) {
+      editorHeading.current?.focus();
+    } else if (!isEditing && previousEditing.current) {
+      hydrateForm(profile);
+      editButton.current?.focus();
+    }
+    previousEditing.current = isEditing;
+  }, [isEditing, profile, hydrateForm]);
+
   const skills = useMemo(() => parseSkills(skillsText), [skillsText]);
   const calculatedAge = useMemo(() => calculateAge(dateOfBirth), [dateOfBirth]);
   const completeness = profile?.completeness;
@@ -424,6 +439,8 @@ export default function ProfilePage() {
 
   const saveProfile = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (saving || loading || !isDirty) return;
+    const entry = location.key;
     setSaving(true);
     setError(null);
     setSavedMessage(null);
@@ -438,7 +455,8 @@ export default function ProfilePage() {
       degree: degree.trim() || null,
       cgpa: parseOptionalNumber(cgpa),
       gradYear: parseOptionalNumber(gradYear),
-      dateOfBirth: dateOfBirth || null,
+      ...(dateOfBirth !== formatDateInput(profile?.dateOfBirth) ? { dateOfBirth: dateOfBirth || null } : {}),
+      ...(citizenship !== (profile?.citizenship ?? "") ? { citizenship: citizenship || null } : {}),
       interestedCountries:
         interestedCountries.length > 0 ? interestedCountries : null,
       interests: interests.length > 0 ? interests : null,
@@ -451,6 +469,7 @@ export default function ProfilePage() {
           updateBackendProfile(token, payload),
         ),
       );
+      clearRecommendationCache();
       // Ride-along sync of the engine's preferred categories/regions —
       // best-effort, never blocks or fails the profile save itself.
       void withFreshTokenRetry((token) =>
@@ -460,8 +479,10 @@ export default function ProfilePage() {
         }),
       ).catch(() => {});
       setSessionBroken(false);
-      showSaved("Profile saved — your matches will use the new details.");
-      setIsEditing(false);
+      if (currentEntry.current === entry) {
+        showSaved("Profile saved. Your matches will use these details.");
+        closeEditor();
+      }
     } catch (saveError) {
       if (isInvalidOrExpiredTokenError(saveError)) {
         setSessionBroken(true);
@@ -470,7 +491,7 @@ export default function ProfilePage() {
       }
     } finally {
       setSaving(false);
-      scrollToStatus();
+      if (currentEntry.current === entry) scrollToStatus();
     }
   };
 
@@ -490,8 +511,8 @@ export default function ProfilePage() {
       .map((application) => ({
         id: `application-${application.id}`,
         title: `Tracked ${application.opportunity_title}`,
-        date: formatTimeAgo(application.applied_at),
-        timestamp: new Date(application.applied_at).getTime(),
+        date: formatTimeAgo(application.created_at || application.applied_at || ""),
+        timestamp: new Date(application.created_at || application.applied_at || "").getTime(),
         icon: <Send size={16} />,
       }));
 
@@ -505,10 +526,11 @@ export default function ProfilePage() {
     <div data-release-draft-managed data-release-busy={saving || isDirty} className="min-h-[100dvh] bg-surface-body text-text-primary">
       <PullToRefresh
         onRefresh={loadProfile}
-        disabled={loading || saving}
+        disabled={isEditing || loading || saving}
         className="min-h-[calc(100dvh-4rem)]"
       >
         <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+          {!isEditing && <>
           <header className="mb-5 hidden items-end justify-between lg:flex">
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
@@ -621,6 +643,8 @@ export default function ProfilePage() {
             </section>
           )}
 
+          </>}
+
           <div ref={statusRef} aria-live="polite">
             {sessionBroken ? (
               <div className="mt-5 rounded-2xl border border-warning/30 bg-warning/10 p-4">
@@ -682,289 +706,109 @@ export default function ProfilePage() {
             ) : null}
           </div>
 
-          <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
+          <div className={isEditing ? "profile-editor" : "mt-5 grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]"}>
             <form
               onSubmit={saveProfile}
-              className="min-w-0 rounded-[20px] border border-subtle bg-surface-layer p-4 sm:p-6"
+              aria-labelledby="profile-details-heading"
+              className="min-w-0 rounded-xl border border-subtle bg-surface-layer p-4 sm:p-6"
             >
-              <div className="mb-4 flex items-start justify-between gap-3 sm:mb-5 sm:gap-4">
-                <div className="min-w-0">
-                  <h2 className="font-display text-lg font-semibold tracking-tight">
-                    Profile details
-                  </h2>
-                  <p className="mt-1 max-w-prose text-sm leading-5 text-text-muted sm:leading-6">
-                    Used to tailor your opportunity matches.
-                  </p>
-                </div>
-                {!isEditing ? (
-                  <button
-                    type="button"
-                    onClick={() => setIsEditing(true)}
-                    disabled={loading}
-                    className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-[18px] bg-brand/10 px-3 text-xs font-semibold text-brand transition hover:bg-brand/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 disabled:cursor-wait disabled:opacity-60"
-                  >
-                    <PencilLine size={14} /> Edit profile
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <h2 id="profile-details-heading" ref={editorHeading} tabIndex={-1}
+                  className="font-display text-xl font-medium tracking-tight text-text-primary">
+                  {isEditing ? "Edit profile" : "Profile details"}
+                </h2>
+                {!isEditing && (
+                  <button type="button" ref={editButton} onClick={openEditor} disabled={loading}
+                    className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-medium text-brand hover:bg-surface-elevated disabled:opacity-60">
+                    <PencilLine size={16} aria-hidden="true" /> Edit profile
                   </button>
-                ) : null}
+                )}
               </div>
               {isEditing ? (
-              <fieldset className="grid min-w-0 gap-4 sm:grid-cols-2">
-                <div className="block">
-                  <Label
-                    htmlFor="profile-full-name"
-                    className={FIELD_LABEL_CLASS_NAME}
-                  >
-                    Full name
-                  </Label>
-                  <div className="relative mt-2">
-                    <Input
-                      id="profile-full-name"
-                      value={fullName}
-                      onChange={(event) => setFullName(event.target.value)}
-                      className={FIELD_INPUT_CLASS_NAME}
-                      placeholder="Your name"
-                    />
-                    <PencilLine
-                      size={16}
-                      className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-text-muted"
-                    />
-                  </div>
-                </div>
-
-                <div className="block">
-                  <Label htmlFor="profile-email" className={FIELD_LABEL_CLASS_NAME}>
-                    Email
-                  </Label>
-                  <div className="relative mt-2">
-                    <Input
-                      id="profile-email"
-                      type="email"
-                      value={email}
-                      readOnly
-                      disabled
-                      className={`${FIELD_INPUT_CLASS_NAME} cursor-not-allowed opacity-70`}
-                      placeholder="you@example.com"
-                    />
-                  </div>
-                  <span className="mt-1 block text-xs font-medium text-text-muted">
-                    Linked to your sign-in — it can't be edited here.
-                  </span>
-                </div>
-
-                <div className="block">
-                  <Label htmlFor="profile-country" className={FIELD_LABEL_CLASS_NAME}>
-                    Country
-                  </Label>
-                  <div className="relative mt-2">
-                    <select
-                      id="profile-country"
-                      value={country}
-                      onChange={(event) => setCountry(event.target.value)}
-                      className="h-11 w-full rounded-xl border border-subtle bg-surface-layer px-3 font-semibold text-text-secondary outline-none focus:border-brand-500/50"
-                    >
-                      <option value="">Select your country…</option>
-                      {/* Keep an unlisted saved value selectable instead of silently clearing it. */}
-                      {country &&
-                      !COUNTRIES.some((entry) => entry.name === country) ? (
-                        <option value={country}>{country}</option>
-                      ) : null}
-                      {COUNTRIES.map((entry) => (
-                        <option key={entry.name} value={entry.name}>
-                          {entry.flag} {entry.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="block">
-                  <Label htmlFor="profile-school" className={FIELD_LABEL_CLASS_NAME}>
-                    School
-                  </Label>
-                  <div className="relative mt-2">
-                    <Input
-                      id="profile-school"
-                      value={school}
-                      onChange={(event) => setSchool(event.target.value)}
-                      className={FIELD_INPUT_CLASS_NAME}
-                      placeholder="University or school"
-                    />
-                    <PencilLine
-                      size={16}
-                      className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-text-muted"
-                    />
-                  </div>
-                </div>
-
-                <div className="block">
-                  <Label
-                    htmlFor="profile-course-of-study"
-                    className={FIELD_LABEL_CLASS_NAME}
-                  >
-                    Course of study
-                  </Label>
-                  <div className="relative mt-2">
-                    <Input
-                      id="profile-course-of-study"
-                      value={courseOfStudy}
-                      onChange={(event) => setCourseOfStudy(event.target.value)}
-                      className={FIELD_INPUT_CLASS_NAME}
-                      placeholder="Computer science, medicine, law"
-                    />
-                    <PencilLine
-                      size={16}
-                      className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-text-muted"
-                    />
-                  </div>
-                </div>
-
-                <div className="block">
-                  <Label htmlFor="profile-degree" className={FIELD_LABEL_CLASS_NAME}>
-                    Degree level
-                  </Label>
-                  <div className="relative mt-2">
-                    <Input
-                      id="profile-degree"
-                      value={degree}
-                      onChange={(event) => setDegree(event.target.value)}
-                      className={FIELD_INPUT_CLASS_NAME}
-                      placeholder="Undergraduate, masters, PhD"
-                    />
-                    <PencilLine
-                      size={16}
-                      className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-text-muted"
-                    />
-                  </div>
-                </div>
-
-                <div className="block">
-                  <Label htmlFor="profile-cgpa" className={FIELD_LABEL_CLASS_NAME}>
-                    CGPA
-                  </Label>
-                  <div className="relative mt-2">
-                    <Input
-                      id="profile-cgpa"
-                      inputMode="decimal"
-                      value={cgpa}
-                      onChange={(event) => setCgpa(event.target.value)}
-                      className={FIELD_INPUT_CLASS_NAME}
-                      placeholder="4.5"
-                    />
-                    <PencilLine
-                      size={16}
-                      className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-text-muted"
-                    />
-                  </div>
-                </div>
-
-                <div className="block">
-                  <Label
-                    htmlFor="profile-grad-year"
-                    className={FIELD_LABEL_CLASS_NAME}
-                  >
-                    Graduation year
-                  </Label>
-                  <div className="relative mt-2">
-                    <Input
-                      id="profile-grad-year"
-                      inputMode="numeric"
-                      value={gradYear}
-                      onChange={(event) => setGradYear(event.target.value)}
-                      className={FIELD_INPUT_CLASS_NAME}
-                      placeholder="2027"
-                    />
-                    <PencilLine
-                      size={16}
-                      className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-text-muted"
-                    />
-                  </div>
-                </div>
-
-                <div className="block">
-                  <Label
-                    htmlFor="profile-date-of-birth"
-                    className={FIELD_LABEL_CLASS_NAME}
-                  >
-                    Date of birth
-                  </Label>
-                  <div className="relative mt-2">
-                    <Input
-                      id="profile-date-of-birth"
-                      type="date"
-                      value={dateOfBirth}
-                      onChange={(event) => setDateOfBirth(event.target.value)}
-                      className={DATE_INPUT_CLASS_NAME}
-                    />
-                  </div>
-                  {calculatedAge !== null ? (
-                    <span className="mt-1 block text-xs font-medium text-text-muted">
-                      Age {calculatedAge}
-                    </span>
-                  ) : null}
-                </div>
-
-                <div className="block sm:col-span-2">
-                  <span className={`block text-sm ${FIELD_LABEL_CLASS_NAME}`}>
-                    Interested countries
-                  </span>
-                  <p className="mb-2 mt-1 text-xs font-medium text-text-muted">
-                    Pick the countries you'd study or work in.
-                  </p>
-                  <MultiSelectDropdown
-                    label="Interested countries"
-                    options={ALL_COUNTRY_NAMES}
-                    selected={interestedCountries}
-                    onToggle={(value) =>
-                      setInterestedCountries((current) =>
-                        toggleTag(current, value),
-                      )
-                    }
-                    placeholder="Select countries…"
-                    searchPlaceholder="Search countries…"
-                    optionPrefix={countryFlag}
-                  />
-                </div>
-
-                <div className="block sm:col-span-2">
-                  <span className={`block text-sm ${FIELD_LABEL_CLASS_NAME}`}>
-                    Opportunity interests
-                  </span>
-                  <p className="mb-2 mt-1 text-xs font-medium text-text-muted">
-                    Pick everything you want Edutu to hunt for.
-                  </p>
-                  <MultiSelectDropdown
-                    label="Opportunity interests"
-                    options={INTEREST_OPTIONS}
-                    selected={interests}
-                    onToggle={(value) =>
-                      setInterests((current) => toggleTag(current, value))
-                    }
-                    placeholder="Select interests…"
-                    searchPlaceholder="Search or add your own…"
-                    allowCustom
-                  />
-                </div>
-
-                <div className="block sm:col-span-2">
-                  <Label htmlFor="profile-skills" className={FIELD_LABEL_CLASS_NAME}>
-                    Skills
-                  </Label>
-                  <div className="relative mt-2">
-                    <Textarea
-                      id="profile-skills"
-                      value={skillsText}
-                      onChange={(event) => setSkillsText(event.target.value)}
-                      rows={5}
-                      className={SKILLS_TEXTAREA_CLASS_NAME}
-                      placeholder="Scholarship essays, data analysis, community leadership"
-                    />
-                    <PencilLine
-                      size={16}
-                      className="pointer-events-none absolute right-3 top-4 text-text-muted"
-                    />
-                  </div>
-                </div>
-              </fieldset>
+                <fieldset disabled={loading || saving} className="min-w-0">
+                  <legend className="sr-only">Profile details</legend>
+                  <ProfileEditorSections initialSection={params.get("section")} panels={{
+                    Personal: <>
+                      <div className="sm:col-span-2">
+                        <Label htmlFor="profile-full-name">Full name</Label>
+                        <Input id="profile-full-name" autoComplete="name" value={fullName}
+                          onChange={event => setFullName(event.target.value)} />
+                      </div>
+                      <div>
+                        <Label htmlFor="profile-country">Country of residence</Label>
+                        <select id="profile-country" autoComplete="country-name" value={country} onChange={event => setCountry(event.target.value)}>
+                          <option value="">Select a country</option>
+                          {country && !COUNTRIES.some(entry => entry.name === country) && <option>{country}</option>}
+                          {COUNTRIES.map(entry => <option key={entry.name} value={entry.name}>{entry.name}</option>)}
+                        </select>
+                      </div>
+                      <div>
+                        <Label htmlFor="profile-citizenship">Country of citizenship</Label>
+                        <select id="profile-citizenship" aria-describedby="citizenship-help" value={citizenship} onChange={event => setCitizenship(event.target.value)}>
+                          <option value="">Unspecified</option>
+                          {citizenship && !COUNTRIES.some(entry => entry.name === citizenship) && <option>{citizenship}</option>}
+                          {COUNTRIES.map(entry => <option key={entry.name} value={entry.name}>{entry.name}</option>)}
+                        </select>
+                        <p id="citizenship-help" className="mt-1.5 text-xs text-text-muted">Optional. Used for citizenship requirements.</p>
+                      </div>
+                      <div>
+                        <Label htmlFor="profile-date-of-birth">Date of birth</Label>
+                        <Input id="profile-date-of-birth" autoComplete="bday" type="date" value={dateOfBirth}
+                          onChange={event => setDateOfBirth(event.target.value)} />
+                        {calculatedAge !== null && <p className="mt-1.5 text-xs text-text-muted">Age {calculatedAge}</p>}
+                      </div>
+                      {email && <dl className="min-w-0 self-center">
+                        <dt className="text-sm font-medium text-text-secondary">Sign-in email</dt>
+                        <dd className="mt-1 break-all text-sm text-text-primary">{email}</dd>
+                      </dl>}
+                    </>,
+                    Education: <>
+                      <div className="sm:col-span-2">
+                        <Label htmlFor="profile-school">School or university</Label>
+                        <Input id="profile-school" value={school} onChange={event => setSchool(event.target.value)} />
+                      </div>
+                      <div>
+                        <Label htmlFor="profile-course-of-study">Course of study</Label>
+                        <Input id="profile-course-of-study" placeholder="e.g. Computer science" value={courseOfStudy}
+                          onChange={event => setCourseOfStudy(event.target.value)} />
+                      </div>
+                      <div>
+                        <Label htmlFor="profile-degree">Degree level</Label>
+                        <Input id="profile-degree" placeholder="e.g. Undergraduate" value={degree} onChange={event => setDegree(event.target.value)} />
+                      </div>
+                      <div>
+                        <Label htmlFor="profile-cgpa">Cumulative GPA</Label>
+                        <Input id="profile-cgpa" type="number" min={0} max={10} step="any" inputMode="decimal" value={cgpa}
+                          onChange={event => setCgpa(event.target.value)} />
+                      </div>
+                      <div>
+                        <Label htmlFor="profile-grad-year">Graduation year</Label>
+                        <Input id="profile-grad-year" type="number" min={1900} max={2200} inputMode="numeric"
+                          value={gradYear} onChange={event => setGradYear(event.target.value)} />
+                      </div>
+                    </>,
+                    Preferences: <>
+                      <div className="sm:col-span-2">
+                        <span className="profile-field-label">Where you want to study or work</span>
+                        <MultiSelectDropdown label="Where you want to study or work" options={ALL_COUNTRY_NAMES}
+                          selected={interestedCountries} onToggle={value => setInterestedCountries(current => toggleTag(current, value))}
+                          placeholder="Select countries" searchPlaceholder="Search countries" optionPrefix={countryFlag} />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <span className="profile-field-label">Opportunity interests</span>
+                        <MultiSelectDropdown label="Opportunity interests" options={INTEREST_OPTIONS}
+                          selected={interests} onToggle={value => setInterests(current => toggleTag(current, value))}
+                          placeholder="Select interests" searchPlaceholder="Search or add an interest" allowCustom />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <Label htmlFor="profile-skills">Skills</Label>
+                        <Textarea id="profile-skills" rows={3} aria-describedby="profile-skills-help"
+                          value={skillsText} onChange={event => setSkillsText(event.target.value)} />
+                        <p id="profile-skills-help" className="mt-1.5 text-xs text-text-muted">Separate skills with a comma or a new line.</p>
+                      </div>
+                    </>,
+                  }} />
+                </fieldset>
               ) : loading && !profile ? (
                 <p className="text-sm text-text-muted" role="status">
                   Loading profile details…
@@ -997,43 +841,21 @@ export default function ProfilePage() {
               )}
 
               {isEditing ? (
-                <div className="mt-5 flex flex-wrap items-center gap-3">
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    disabled={saving || loading || !isDirty}
-                  >
-                    {saving ? (
-                      <Loader2 size={17} className="animate-spin" />
-                    ) : (
-                      <Save size={17} />
-                    )}
-                    {saving
-                      ? "Saving…"
-                      : isDirty
-                        ? "Save changes"
-                        : "Saved"}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() => {
-                      void loadProfile();
-                      setIsEditing(false);
-                    }}
-                  >
+                <div className="profile-editor-actions">
+                  <button type="button" onClick={closeEditor} disabled={saving}
+                    className="border border-subtle px-5 text-sm font-medium text-text-secondary hover:bg-surface-elevated disabled:opacity-60">
                     Cancel
-                  </Button>
-                  {isDirty ? (
-                    <span className="text-xs font-semibold text-text-muted">
-                      Unsaved changes
-                    </span>
-                  ) : null}
+                  </button>
+                  <button type="submit" disabled={saving || loading || !isDirty}
+                    className="inline-flex items-center justify-center gap-2 bg-brand px-5 text-sm font-medium text-white disabled:opacity-50">
+                    {saving && <Loader2 size={16} aria-hidden="true" className="motion-safe:animate-spin" />}
+                    {saving ? "Saving…" : "Save changes"}
+                  </button>
                 </div>
               ) : null}
             </form>
 
-            <aside className="space-y-5">
+            {!isEditing && <aside className="space-y-5">
               <div className="rounded-[20px] border border-subtle bg-surface-layer p-3">
                 <p className="px-2 pb-1 pt-2 text-xs font-semibold uppercase tracking-[0.14em] text-text-muted">
                   Account
@@ -1132,7 +954,7 @@ export default function ProfilePage() {
                   </div>
                 </div>
               ) : null}
-            </aside>
+            </aside>}
           </div>
         </main>
       </PullToRefresh>

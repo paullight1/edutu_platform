@@ -14,6 +14,7 @@ export type ApplicationStatus =
   // Terminal: the org never replied and the user is closing the loop. Grouped
   // with rejected/withdrawn (never in the active pipeline).
   | 'no_response';
+export type RecordedStatus = ApplicationStatus | 'under_review' | 'needs_confirmation';
 type DatabaseApplicationStatus = ApplicationStatus;
 
 /** The active pipeline stages, in order, for kanban-style rendering. */
@@ -30,8 +31,9 @@ export interface ApplicationRecord {
   opportunity_id: string;
   opportunity_title: string;
   opportunity_category: string;
-  status: ApplicationStatus;
-  applied_at: string;
+  status: RecordedStatus;
+  applied_at: string | null;
+  created_at?: string | null;
   notes: string | null;
   application_opened_at?: string | null;
   version?: number;
@@ -82,15 +84,16 @@ function extractApiRows<T>(
   return response?.applications ?? response?.items ?? response?.data ?? [];
 }
 
-function toAppStatus(status: string): ApplicationStatus {
+function toAppStatus(status?: string): RecordedStatus {
   switch (status) {
     case 'interested':
     case 'preparing':
       return 'draft';
     case 'applied':
       return 'submitted';
-    case 'interviewing':
     case 'under_review':
+      return 'under_review';
+    case 'interviewing':
       return 'interview';
     case 'accepted':
       return 'offer';
@@ -107,7 +110,7 @@ function toAppStatus(status: string): ApplicationStatus {
     case 'no_response':
       return status;
     default:
-      return 'submitted';
+      return 'needs_confirmation';
   }
 }
 
@@ -146,15 +149,13 @@ function mapApiApplication(
       row.metadata?.opportunityCategory ??
       opportunity?.category ??
       'General',
-    status: toAppStatus(row.status ?? 'applied'),
+    status: toAppStatus(row.status),
     applied_at:
       row.applied_at ??
       row.appliedAt ??
       row.submitted_at ??
-      row.submittedAt ??
-      row.created_at ??
-      row.createdAt ??
-      new Date().toISOString(),
+      row.submittedAt ?? null,
+    created_at: row.created_at ?? row.createdAt ?? null,
     notes: row.notes ?? null,
     application_opened_at:
       row.application_opened_at ?? row.metadata?.application_opened_at ?? null,
@@ -201,7 +202,7 @@ export interface ApplicationPage {
   nextCursor: string | null;
   total: number;
   filteredTotal: number;
-  counts: Partial<Record<ApplicationStatus, number>>;
+  counts: Partial<Record<RecordedStatus, number>>;
 }
 
 export async function getApplicationOpportunityIds(
@@ -265,8 +266,13 @@ export async function getApplicationPage(
     timeoutMs: 10_000,
     maxAttempts: 1,
   });
+  const counts: ApplicationPage['counts'] = {};
+  for (const [raw, count] of Object.entries(response.counts ?? {})) {
+    const status = toAppStatus(raw);
+    counts[status] = (counts[status] ?? 0) + Number(count);
+  }
   return {
-    ...response,
+    ...response, counts,
     items: response.items.map((row) => mapApiApplication(row, userId)),
   };
 }
@@ -416,13 +422,14 @@ export async function fetchAnswerBankCount(
 export async function removeApplication(
   id: string,
   token?: string | null,
+  discardUnconfirmed = false,
 ): Promise<void> {
   if (!hasToken(token)) {
     throw new Error('A signed-in session is required to remove applications.');
   }
 
   await productApiRequest<void>(
-    `/me/applications/${encodeURIComponent(id)}`,
+    `/me/applications/${encodeURIComponent(id)}${discardUnconfirmed ? '?discardUnconfirmed=true' : ''}`,
     token,
     {
       method: 'DELETE',

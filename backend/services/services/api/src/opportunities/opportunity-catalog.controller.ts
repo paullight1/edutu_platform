@@ -22,11 +22,13 @@ export class OpportunityCatalogController {
     @Query(new ZodValidationPipe(OpportunityCatalogQuerySchema))
     query: OpportunityCatalogQueryDto,
   ) {
+    const page = await this.catalog.list(query);
+    // Set cacheability only after a successful query; outage responses must
+    // never be cached as if they were a valid public catalogue page.
     response.setHeader(
       "Cache-Control",
-      "public, max-age=30, stale-while-revalidate=120",
+      "public, max-age=30, stale-while-revalidate=120, stale-if-error=86400",
     );
-    const page = await this.catalog.list(query);
     return {
       ...page,
       items: stripInternalOpportunityFieldsBatch(page.items),

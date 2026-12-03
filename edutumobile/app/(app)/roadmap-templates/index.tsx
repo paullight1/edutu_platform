@@ -1,3 +1,6 @@
+import { withAlpha } from '../../../components/ui/BottomScrim';
+import { visualTokens } from '../../../lib/visualTokens';
+import { SearchField } from '../../../components/ui/SearchField';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     ImageBackground,
@@ -5,13 +8,11 @@ import {
     ScrollView,
     StyleSheet,
     Text,
-    TextInput,
     TouchableOpacity,
     View,
 } from 'react-native';
-import { ChevronRight, Clock3, Compass, Search, Star, Users, WifiOff, X } from 'lucide-react-native';
+import { ChevronRight, Clock3, Compass, Star, Users, WifiOff } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
-import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { ScreenHeader } from '../../../components/ui/ScreenHeader';
@@ -25,8 +26,6 @@ import {
     initialsOf,
 } from '../../../lib/roadmapTemplates';
 
-const HERO_GRADIENT = ['rgba(2,6,23,0.02)', 'rgba(2,6,23,0.45)', 'rgba(2,6,23,0.88)'] as const;
-const CARD_GRADIENT = ['rgba(2,6,23,0)', 'rgba(2,6,23,0.65)'] as const;
 
 function formatCount(value: number): string {
     if (value >= 1000) return `${(value / 1000).toFixed(1).replace(/\.0$/, '')}k`;
@@ -185,7 +184,7 @@ export default function RoadmapTemplatesScreen() {
 
     return (
         <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-            <ScreenHeader title={t('templates.title')} subtitle={t('templates.subtitle')} showBack />
+            <ScreenHeader flat title={t('templates.title')} subtitle={t('templates.subtitle')} showBack />
 
             <ScrollView
                 style={styles.scrollView}
@@ -206,27 +205,9 @@ export default function RoadmapTemplatesScreen() {
                     </View>
                 )}
 
-                <View style={[styles.searchBox, { backgroundColor: cardBg, borderColor }]}>
-                    <Search size={17} color={textSecondary} />
-                    <TextInput
-                        style={[styles.searchInput, { color: colors.foreground }]}
-                        placeholder={t('templates.searchPlaceholder')}
-                        placeholderTextColor={textSecondary}
-                        value={search}
-                        onChangeText={setSearch}
-                        returnKeyType="search"
-                        accessibilityLabel={t('templates.searchPlaceholder')}
-                    />
-                    {search.length > 0 && (
-                        <TouchableOpacity
-                            onPress={() => setSearch('')}
-                            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                            accessibilityRole="button"
-                            accessibilityLabel={t('templates.clearSearch')}
-                        >
-                            <X size={16} color={textSecondary} />
-                        </TouchableOpacity>
-                    )}
+                <View style={styles.searchWrap}>
+                    <SearchField placeholder={t('templates.searchPlaceholder')} value={search} onChangeText={setSearch}
+                        onClear={search ? () => setSearch('') : undefined} clearLabel={t('templates.clearSearch')} />
                 </View>
 
                 <ScrollView
@@ -281,7 +262,7 @@ export default function RoadmapTemplatesScreen() {
                             style={[styles.hero, { backgroundColor: categoryMeta(hero.category).color + '33' }]}
                             imageStyle={styles.heroImage}
                         >
-                            <LinearGradient colors={HERO_GRADIENT} style={styles.heroGradient}>
+                            <View style={[styles.heroGradient, { backgroundColor: withAlpha(visualTokens.imageScrim, 0.68) }]}>
                                 <View style={styles.heroTopRow}>
                                     {renderCategoryPill(hero)}
                                     <View style={styles.featuredBadge}>
@@ -294,7 +275,7 @@ export default function RoadmapTemplatesScreen() {
                                     {renderAuthorRow(hero, true)}
                                     {renderStats(hero, true)}
                                 </View>
-                            </LinearGradient>
+                            </View>
                         </ImageBackground>
                     </TouchableOpacity>
                 )}
@@ -341,14 +322,14 @@ export default function RoadmapTemplatesScreen() {
                                             <MetaIcon size={38} color={meta.color} />
                                         </View>
                                     )}
-                                    <LinearGradient colors={CARD_GRADIENT} style={styles.cardImageGradient}>
+                                    <View style={[styles.cardImageGradient, { backgroundColor: withAlpha(visualTokens.imageScrim, 0.58) }]}>
                                         <View style={styles.cardImageFooter}>
                                             {renderCategoryPill(template)}
                                             <View style={[styles.difficultyPill, { backgroundColor: 'rgba(2,6,23,0.55)' }]}>
                                                 <Text style={styles.difficultyText}>{template.difficulty}</Text>
                                             </View>
                                         </View>
-                                    </LinearGradient>
+                                    </View>
                                 </ImageBackground>
                                 <View style={styles.cardBody}>
                                     <Text style={[styles.cardTitle, { color: colors.foreground }]} numberOfLines={2}>
@@ -392,24 +373,13 @@ const styles = StyleSheet.create({
         paddingHorizontal: 12,
         paddingVertical: 10,
     },
-    previewNoticeText: { flex: 1, fontSize: 12.5, fontWeight: '700', lineHeight: 17 },
-    searchBox: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 10,
-        marginHorizontal: 16,
-        marginBottom: 12,
-        borderWidth: 1,
-        borderRadius: 14,
-        paddingHorizontal: 13,
-        height: 46,
-    },
-    searchInput: { flex: 1, fontSize: 14, fontWeight: '600', height: '100%' },
+    previewNoticeText: { flex: 1, fontSize: 12.5, fontWeight: '500', lineHeight: 17 },
+    searchWrap: { marginHorizontal: 16, marginBottom: 12 },
     emptyWrap: { alignItems: 'center', paddingHorizontal: 32, paddingVertical: 40, gap: 10 },
-    emptyTitle: { fontSize: 16, fontWeight: '800', textAlign: 'center' },
+    emptyTitle: { fontSize: 16, fontWeight: '500', textAlign: 'center' },
     emptyText: { fontSize: 13, lineHeight: 19, textAlign: 'center' },
     emptyAction: { marginTop: 4, borderWidth: 1, borderRadius: 999, paddingHorizontal: 18, paddingVertical: 9 },
-    emptyActionText: { fontSize: 12.5, fontWeight: '800' },
+    emptyActionText: { fontSize: 12.5, fontWeight: '500' },
     chipsScroll: { marginTop: 4 },
     chipsRow: { paddingHorizontal: 16, gap: 8, paddingBottom: 14 },
     chip: {
@@ -421,7 +391,7 @@ const styles = StyleSheet.create({
         paddingHorizontal: 13,
         paddingVertical: 8,
     },
-    chipText: { fontSize: 12.5, fontWeight: '800' },
+    chipText: { fontSize: 12.5, fontWeight: '500' },
     heroWrap: { paddingHorizontal: 16, marginBottom: 20 },
     hero: {
         height: 230,
@@ -444,9 +414,9 @@ const styles = StyleSheet.create({
         paddingHorizontal: 10,
         paddingVertical: 5,
     },
-    featuredBadgeText: { color: '#FDE68A', fontSize: 11, fontWeight: '900', letterSpacing: 0.4 },
+    featuredBadgeText: { color: '#FDE68A', fontSize: 11, fontWeight: '500', letterSpacing: 0.4 },
     heroBottom: { gap: 8 },
-    heroTitle: { color: '#FFFFFF', fontSize: 21, fontWeight: '900', lineHeight: 26 },
+    heroTitle: { color: '#FFFFFF', fontSize: 21, fontWeight: '500', lineHeight: 26 },
     categoryPill: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -455,9 +425,9 @@ const styles = StyleSheet.create({
         paddingHorizontal: 10,
         paddingVertical: 5,
     },
-    categoryPillText: { color: '#FFFFFF', fontSize: 11, fontWeight: '900', letterSpacing: 0.3 },
+    categoryPillText: { color: '#FFFFFF', fontSize: 11, fontWeight: '500', letterSpacing: 0.3 },
     difficultyPill: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
-    difficultyText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
+    difficultyText: { color: '#FFFFFF', fontSize: 11, fontWeight: '500' },
     sectionHeader: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -465,8 +435,8 @@ const styles = StyleSheet.create({
         paddingHorizontal: 16,
         marginBottom: 12,
     },
-    sectionHeading: { fontSize: 17, fontWeight: '900' },
-    sectionCount: { fontSize: 12, fontWeight: '700' },
+    sectionHeading: { fontSize: 17, fontWeight: '500' },
+    sectionCount: { fontSize: 12, fontWeight: '500' },
     list: { paddingHorizontal: 16, gap: 16 },
     card: {
         borderWidth: 1,
@@ -478,7 +448,7 @@ const styles = StyleSheet.create({
     cardImageGradient: { height: '100%', justifyContent: 'flex-end', padding: 12 },
     cardImageFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     cardBody: { padding: 14 },
-    cardTitle: { fontSize: 16.5, fontWeight: '900', lineHeight: 21 },
+    cardTitle: { fontSize: 16.5, fontWeight: '500', lineHeight: 21 },
     cardSummary: { fontSize: 12.5, lineHeight: 18, marginTop: 5 },
     cardFooter: {
         flexDirection: 'row',
@@ -498,13 +468,13 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
     },
-    authorInitials: { color: '#FFFFFF', fontSize: 11, fontWeight: '900' },
+    authorInitials: { color: '#FFFFFF', fontSize: 11, fontWeight: '500' },
     authorCopy: { flexShrink: 1 },
-    authorName: { fontSize: 12.5, fontWeight: '800' },
-    authorRole: { fontSize: 11, fontWeight: '600', marginTop: 1 },
+    authorName: { fontSize: 12.5, fontWeight: '500' },
+    authorRole: { fontSize: 11, fontWeight: '500', marginTop: 1 },
     statsRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 10 },
     statItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-    statText: { fontSize: 11, fontWeight: '700' },
+    statText: { fontSize: 11, fontWeight: '500' },
     openCircle: {
         width: 28,
         height: 28,

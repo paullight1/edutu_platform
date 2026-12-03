@@ -173,6 +173,7 @@ function toRecommendation(
   );
   const support = buildOpportunityDecisionSupport({
     eligibility: candidate.eligibility ?? null,
+    opportunity: candidate,
     profile,
     matchScore,
     matchReasons: candidateMatchReasons(candidate),
@@ -230,7 +231,7 @@ export class OpportunityShortlistService {
 
     let rows: Record<string, unknown>[] = [];
     let profile: unknown = {};
-    let engine = "catalog_fallback";
+    let engine = "unavailable";
     let degraded = false;
     const degradedReasons: string[] = [];
 
@@ -252,22 +253,24 @@ export class OpportunityShortlistService {
     } catch {
       degraded = true;
       degradedReasons.push("personalized_recommendations_unavailable");
-      rows = (await this.opportunitiesService.findAll(30, 0, "active")).map(
-        record,
-      );
     }
 
     const recommendations = rows
       .filter((candidate) => {
         const id = candidateId(candidate);
-        return Boolean(id) && !excluded.has(id);
+        return (
+          Boolean(id) &&
+          !excluded.has(id) &&
+          (intentRecord.remotePreference !== "required" ||
+            candidateIsRemote(candidate))
+        );
       })
       .map((candidate) => ({
         candidate,
         view: toRecommendation(candidate, profile, now),
         intentFit: intentFit(candidate, intentRecord, now),
       }))
-      .filter(({ view }) => view.eligibilityStatus !== "ineligible")
+      .filter(({ view }) => view.eligibilityStatus === "eligible")
       .sort(
         (left, right) =>
           right.intentFit - left.intentFit ||

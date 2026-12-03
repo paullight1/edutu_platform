@@ -1,3 +1,4 @@
+import { visualTokens } from '../../lib/visualTokens';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
     View,
@@ -21,7 +22,6 @@ import {
     ShoppingBag,
     ExternalLink,
 } from 'lucide-react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useAuth, useUser } from '@clerk/clerk-expo';
 import { useRouter } from 'expo-router';
 import { ScreenHeader } from '../../components/ui/ScreenHeader';
@@ -42,7 +42,7 @@ export default function WalletScreen() {
     const { getToken } = useAuth();
     const router = useRouter();
     const { colors } = useTheme();
-    const { credits, loginStreak, isLoading: creditsLoading, transactions, refreshCredits } = useCredits(supabase, user?.id || null);
+    const { credits, loginStreak, isLoading: creditsLoading, error: creditsError, transactions, refreshCredits } = useCredits(supabase, user?.id || null, getToken);
     const { isPro, isLoading: proLoading } = useProStatus(supabase, user?.id || null);
     const [refreshing, setRefreshing] = useState(false);
     const [showCreditSheet, setShowCreditSheet] = useState(false);
@@ -143,7 +143,7 @@ export default function WalletScreen() {
 
     return (
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-            <ScreenHeader title={t('wallet.title')} showBack />
+            <ScreenHeader flat title={t('wallet.title')} showBack />
 
             <ScrollView
                 ref={scrollRef}
@@ -152,15 +152,15 @@ export default function WalletScreen() {
                 refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />}
             >
                 {/* Balance Card */}
-                <LinearGradient colors={['#1E293B', '#0F172A']} style={styles.balanceCard}>
+                <View style={[styles.balanceCard, { backgroundColor: visualTokens.imageScrim }]}>
                     <View style={styles.balanceCenter}>
                         <Text style={styles.balanceLabel}>{t('wallet.balanceTitle')}</Text>
                         {creditsLoading ? (
                             <ActivityIndicator color="#3B82F6" size="large" style={{ marginTop: 8 }} />
                         ) : (
-                            <Text style={styles.balanceAmount}>{credits.toLocaleString()}</Text>
+                            <Text style={styles.balanceAmount}>{creditsError ? '—' : credits.toLocaleString()}</Text>
                         )}
-                        <Text style={styles.balanceSub}>{t('wallet.creditsUnit')}</Text>
+                        <Text style={styles.balanceSub}>{creditsError ? t('wallet.balanceUnavailable', { defaultValue: 'Balance temporarily unavailable. Pull down to retry.' }) : t('wallet.creditsUnit')}</Text>
                     </View>
 
                     {/* Pro Status Badge */}
@@ -193,7 +193,7 @@ export default function WalletScreen() {
                             <Text style={styles.actionLabel}>{t('wallet.history')}</Text>
                         </TouchableOpacity>
                     </View>
-                </LinearGradient>
+                </View>
 
                 {/* Login Streak */}
                 <View style={[styles.streakCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -372,6 +372,8 @@ export default function WalletScreen() {
 
                 {creditsLoading ? (
                     <ActivityIndicator color={colors.accent} style={{ marginTop: 20 }} />
+                ) : creditsError ? (
+                    <Text accessibilityRole="alert" style={[styles.emptyText, { color: colors.foreground }]}>{t('wallet.historyUnavailable', { defaultValue: 'Transaction history is temporarily unavailable.' })}</Text>
                 ) : transactions.length === 0 ? (
                     <View style={styles.emptyState}>
                         <CreditCard color={colors.textSecondary} size={36} />
@@ -403,7 +405,7 @@ export default function WalletScreen() {
                                     </Text>
                                 </View>
                                 <Text style={[styles.txAmount, { color }]}>
-                                    {t('wallet.txAmount', { sign: isCredit ? '+' : '', amount: Math.abs(tx.amount) })}
+                                    {t('wallet.txAmount', { sign: isCredit ? '+' : '−', amount: Math.abs(tx.amount) })}
                                 </Text>
                             </View>
                         );
@@ -429,10 +431,10 @@ const styles = StyleSheet.create({
     balanceCard: { padding: 28, borderRadius: 24, marginBottom: 24 },
     balanceCenter: { alignItems: 'center', marginBottom: 20 },
     balanceLabel: { color: '#94A3B8', fontWeight: '500', marginBottom: 4, fontSize: 14 },
-    balanceAmount: { color: 'white', fontSize: 48, fontWeight: 'bold' },
-    balanceSub: { color: '#3B82F6', fontWeight: '700', letterSpacing: 2, marginTop: 4, fontSize: 13 },
+    balanceAmount: { color: 'white', fontSize: 48, fontWeight: '500' },
+    balanceSub: { color: '#3B82F6', fontWeight: '500', letterSpacing: 2, marginTop: 4, fontSize: 13 },
     proStatusBadge: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 16, alignSelf: 'center', marginBottom: 20 },
-    proStatusText: { fontSize: 12, fontWeight: '700' },
+    proStatusText: { fontSize: 12, fontWeight: '500' },
     actionsRow: { flexDirection: 'row', justifyContent: 'space-around' },
     actionItem: { alignItems: 'center' },
     actionIcon: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
@@ -443,49 +445,49 @@ const styles = StyleSheet.create({
     streakHeader: { marginBottom: 16 },
     streakTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
     streakFlame: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-    streakTitle: { fontSize: 16, fontWeight: '700' },
+    streakTitle: { fontSize: 16, fontWeight: '500' },
     streakSub: { fontSize: 12, marginTop: 2 },
     streakDots: { flexDirection: 'row', justifyContent: 'space-between' },
     streakDotWrap: { alignItems: 'center', gap: 6 },
     streakDot: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5 },
-    streakDotLabel: { fontSize: 10, fontWeight: '600' },
+    streakDotLabel: { fontSize: 10, fontWeight: '500' },
 
     // Quick Actions
     quickActions: { flexDirection: 'row', gap: 12, marginBottom: 24 },
     quickActionBtn: { flex: 1, padding: 16, borderRadius: 16, borderWidth: 1, alignItems: 'center' },
-    quickActionTitle: { fontSize: 14, fontWeight: '700', marginTop: 8, marginBottom: 4 },
+    quickActionTitle: { fontSize: 14, fontWeight: '500', marginTop: 8, marginBottom: 4 },
     quickActionDesc: { fontSize: 11, textAlign: 'center', lineHeight: 16 },
 
     // Sections / marketplace access
     sectionHeader: { marginBottom: 16 },
     sectionTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    sectionTitle: { fontSize: 18, fontWeight: 'bold' },
+    sectionTitle: { fontSize: 18, fontWeight: '500' },
     sectionHint: { fontSize: 12, lineHeight: 18, marginTop: 5 },
     entitlementList: { gap: 12, marginBottom: 24 },
     entitlementCard: { borderRadius: 16, borderWidth: 1, padding: 16, gap: 12 },
     entitlementCopy: { flex: 1 },
-    entitlementTitle: { fontSize: 15, fontWeight: '700', lineHeight: 21 },
+    entitlementTitle: { fontSize: 15, fontWeight: '500', lineHeight: 21 },
     entitlementMeta: { fontSize: 12, marginTop: 4, textTransform: 'capitalize' },
     entitlementState: { borderRadius: 16, borderWidth: 1, padding: 18, marginBottom: 24, alignItems: 'flex-start' },
     entitlementError: { fontSize: 13, lineHeight: 19 },
-    entitlementEmptyTitle: { fontSize: 14, fontWeight: '700' },
+    entitlementEmptyTitle: { fontSize: 14, fontWeight: '500' },
     entitlementEmptyText: { fontSize: 12, lineHeight: 18, marginTop: 4 },
     retryBtn: { marginTop: 12, paddingHorizontal: 16, paddingVertical: 9, borderRadius: 10 },
-    retryBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+    retryBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '500' },
     accessBtn: { alignSelf: 'flex-start', minHeight: 40, borderRadius: 12, borderWidth: 1, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 7 },
-    accessBtnText: { fontSize: 13, fontWeight: '700' },
+    accessBtnText: { fontSize: 13, fontWeight: '500' },
     accessMissingText: { fontSize: 12, lineHeight: 18 },
 
     // Transactions
     emptyState: { alignItems: 'center', paddingVertical: 32, gap: 8 },
-    emptyText: { fontWeight: '700', fontSize: 15 },
+    emptyText: { fontWeight: '500', fontSize: 15 },
     emptySubText: { fontSize: 13, textAlign: 'center', lineHeight: 20, paddingHorizontal: 20 },
     emptyBtn: { paddingHorizontal: 24, paddingVertical: 12, borderRadius: 14, marginTop: 8 },
-    emptyBtnText: { color: 'white', fontWeight: '700', fontSize: 14 },
+    emptyBtnText: { color: 'white', fontWeight: '500', fontSize: 14 },
     txCard: { flexDirection: 'row', alignItems: 'center', borderRadius: 16, padding: 16, marginBottom: 12, borderWidth: 1 },
     txIcon: { width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', marginRight: 14 },
     txContent: { flex: 1 },
-    txTitle: { fontWeight: '600', fontSize: 14 },
+    txTitle: { fontWeight: '500', fontSize: 14 },
     txDate: { fontSize: 12, marginTop: 2 },
-    txAmount: { fontWeight: 'bold', fontSize: 15 },
+    txAmount: { fontWeight: '500', fontSize: 15 },
 });

@@ -4,11 +4,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import PublicOpportunitiesArchivePage from "../../components/PublicOpportunitiesArchivePage";
 
 const mocks = vi.hoisted(() => ({
-  useOpportunities: vi.fn(),
+  usePublicArchive: vi.fn(),
 }));
 
-vi.mock("../../hooks/useOpportunities", () => ({
-  useOpportunities: mocks.useOpportunities,
+vi.mock("../../hooks/usePublicArchive", () => ({
+  usePublicArchive: mocks.usePublicArchive,
 }));
 vi.mock("../../components/PublicEditorialShell", () => ({
   default: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
@@ -20,8 +20,9 @@ describe("public opportunities outage state", () => {
 
   beforeEach(() => {
     refresh.mockReset();
-    mocks.useOpportunities.mockReturnValue({
+    mocks.usePublicArchive.mockReturnValue({
       data: [],
+      total: 0,
       loading: false,
       error: "Opportunities are temporarily unavailable. Please try again.",
       refresh,

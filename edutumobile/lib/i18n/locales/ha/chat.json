@@ -152,6 +152,7 @@
     "statusMuted": "An kashe makirufo — taɓa makirufo don ci gaba",
     "youLabel": "Kai",
     "errorPermission": "Edutu yana buƙatar izinin makirufo. Kunna shi a Saituna, sannan ka taɓa ƙwallon.",
+    "errorVoiceLimit": "Ka kai iyakar amfani da murya ta yau. Za ta sake farawa da tsakar dare.",
     "errorLimit": "Ka kai iyakar AI ta kyauta a yanzu.",
     "errorNetwork": "Wani abu ya faru. Taɓa ƙwallon don sake gwadawa.",
     "mute": "Kashe makirufo",

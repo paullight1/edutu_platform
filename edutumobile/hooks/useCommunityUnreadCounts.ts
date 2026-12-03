@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import {
   fetchGroups,
   fetchMessages,
@@ -145,12 +146,15 @@ export function useCommunityUnreadCounts(
     let active = true;
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     let fallbackInterval: ReturnType<typeof setInterval> | undefined;
+    let refreshing = false;
 
     const runRefresh = () => {
+      if (!active || refreshing || AppState.currentState !== 'active') return;
+      refreshing = true;
       void refresh().catch(() => {
         // Badges are additive UI; the last good value is safer than flashing
         // zero while a request is temporarily unavailable.
-      });
+      }).finally(() => { refreshing = false; });
     };
     const scheduleRefresh = () => {
       if (!active || refreshTimer) return;
@@ -163,13 +167,17 @@ export function useCommunityUnreadCounts(
     runRefresh();
     const unsubscribe = subscribeToCommunityGroupInbox(scheduleRefresh);
     // Reconciles DMs and recovers from a websocket/API interruption.
-    fallbackInterval = setInterval(runRefresh, 5000);
+    fallbackInterval = setInterval(runRefresh, 60000);
+    const appStateSubscription = AppState.addEventListener('change', state => {
+      if (state === 'active') runRefresh();
+    });
 
     return () => {
       active = false;
       if (refreshTimer) clearTimeout(refreshTimer);
       if (fallbackInterval) clearInterval(fallbackInterval);
       unsubscribe();
+      appStateSubscription.remove();
     };
   }, [refresh, userId]);
 

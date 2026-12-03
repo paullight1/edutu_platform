@@ -14,6 +14,7 @@ import {
   Platform,
   Modal,
   TextInput,
+  type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
@@ -51,6 +52,7 @@ import {
 } from "lucide-react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useAuth, useUser } from "@clerk/clerk-expo";
+import { visualTokens } from "../../../lib/visualTokens";
 import { useTheme } from "../../../components/context/ThemeContext";
 import { ScreenHeader } from "../../../components/ui/ScreenHeader";
 import { withAlpha } from "../../../components/ui/BottomScrim";
@@ -62,6 +64,7 @@ import {
   getOpportunityWithStatus,
   getCachedOpportunitiesSnapshot,
   getCachedOpportunity,
+  getMemoryOpportunitiesSnapshot,
   fetchOpportunityRanking,
 } from "@edutu/core/src/services/opportunities";
 import {
@@ -69,14 +72,19 @@ import {
   saveOpportunity,
   unsaveOpportunity,
 } from "../../../packages/core/src/services/bookmarks";
-import { trackOpportunityApplication } from "../../../packages/core/src/services/applications";
+import { useApplicationHandoff } from "../../../hooks/useApplicationHandoff";
 import { recordOpportunitySignal } from "@edutu/core/src/services/opportunitySignals";
 import { noteRecentlyOpenedOpportunity } from "../../../lib/recentlyOpenedOpportunity";
+import { getOpportunityPreview } from "../../../lib/opportunityPreview";
 import { dismissOpportunity } from "@edutu/core/src/services/dismissedOpportunities";
 import type { DismissReason } from "@edutu/core/src/services/opportunitySignals";
 import { DismissReasonSheet } from "../../../components/opportunity/DismissReasonSheet";
 import { OpportunityHero } from "../../../components/opportunity/OpportunityHero";
 import { DecisionStrip } from "../../../components/opportunity/DecisionStrip";
+import { AutoApplyAction } from "../../../components/opportunity/AutoApplyAction";
+import { ApplicationPacket } from "../../../components/opportunity/ApplicationPacket";
+import { ApplicationFocusAction } from "../../../components/opportunity/ApplicationFocusAction";
+import { OpportunityActionList, OpportunityActionRow } from "../../../components/opportunity/OpportunityActionList";
 import { OpportunityApplicationSupportActions } from "../../../components/opportunity/OpportunityApplicationSupportActions";
 import { TrustSignal } from "../../../components/opportunity/TrustSignal";
 import { FactRows, type Fact } from "../../../components/opportunity/FactRows";
@@ -97,7 +105,6 @@ import { useGoals } from "@edutu/core/src/hooks/useGoals";
 import { useCredits } from "@edutu/core/src/hooks/useCredits";
 import { useProStatus } from "@edutu/core/src/hooks/useProStatus";
 import { toSafeUUID } from "@edutu/core/src/utils/auth";
-import { LinearGradient } from "expo-linear-gradient";
 import ViewShot, { captureRef } from "react-native-view-shot";
 import * as Sharing from "expo-sharing";
 import { File, Paths } from "expo-file-system";
@@ -124,13 +131,11 @@ import { SuccessDialog } from "../../../components/ui/SuccessDialog";
 import { syncRoadmapToCalendar } from "../../../lib/calendarSync";
 import { AnimatedPressable } from "../../../components/ui/AnimatedPressable";
 import { AiOrbBadge } from "../../../components/ui/AiOrbBadge";
-import { accentGradient } from "../../../lib/themeGradient";
 import type { AiAction, AiActionResult } from "../../../components/ai/AiActionBar";
 import { useAiAction } from "../../../hooks/useAiAction";
 // The chat screen consumes this on mount to open a specific thread; it is the
 // only hand-off channel it exposes (named for its first caller, voice mode).
 import { setVoiceModeThread as setPendingChatThread } from "../../../lib/voiceModeStore";
-import { useSharedValue } from "react-native-reanimated";
 
 
 
@@ -138,9 +143,6 @@ import { useSharedValue } from "react-native-reanimated";
 // tracks and routes to Apply — NOT the raw third-party application link.
 const EDUTU_WEB_URL = "https://www.edutu.org";
 const TUNE_DISMISS_KEY = "edutu:tunePlanDismissed";
-// Scroll depth at which the in-flow primary CTA has left the viewport and the
-// sticky bar takes over. Roughly hero + title + decision block.
-const STICKY_BAR_REVEAL_Y = 420;
 function buildOpportunityShareUrl(id: string): string {
   return `${EDUTU_WEB_URL}/opportunity/${encodeURIComponent(id)}`;
 }
@@ -397,6 +399,21 @@ function mergeRanking<T extends Opportunity | null>(
   };
 }
 
+type DetailState = {
+  id: string;
+  userId?: string;
+  opportunity: Opportunity | null;
+  status: "loading" | "ok" | "not_found" | "error";
+};
+
+function getInitialDetailState(id: string, userId?: string): DetailState {
+  if (!id) return { id, userId, opportunity: null, status: "not_found" };
+  const preview = getOpportunityPreview(id, userId)
+    ?? getMemoryOpportunitiesSnapshot(userId).find((item) => item.id === id)
+    ?? null;
+  return { id, userId, opportunity: preview, status: preview ? "ok" : "loading" };
+}
+
 export default function OpportunityDetailScreen() {
   const { t } = useTranslation("opps");
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -431,8 +448,8 @@ export default function OpportunityDetailScreen() {
   // compiler infer a dependency on the whole `user` object.
   const userId = user?.id;
   const userUnsafeMetadata = user?.unsafeMetadata;
-  const { createGoal } = useGoals(supabase, user?.id || null);
-  const { credits } = useCredits(supabase, user?.id || null);
+  const { createGoal } = useGoals(supabase, user?.id || null, { loadOnMount: false });
+  const { credits } = useCredits(supabase, user?.id || null, getToken);
   const { isPro } = useProStatus(supabase, user?.id || null);
   const ROADMAP_CREDIT_COST = 10;
 
@@ -442,41 +459,55 @@ export default function OpportunityDetailScreen() {
   // Scroll offset drives the hero parallax (shared value, UI thread) and the
   // sticky action bar (React state, flipped only on threshold crossings so a
   // 60 fps scroll doesn't re-render the screen).
-  const scrollY = useSharedValue(0);
   const [stickyVisible, setStickyVisible] = useState(false);
   const stickyVisibleRef = useRef(false);
+  const actionLayout = useRef<{ contentTop: number | null; buttonBottom: number | null; scrollOffset: number }>({
+    contentTop: null, buttonBottom: null, scrollOffset: 0,
+  });
+  const updateStickyVisibility = useCallback(() => {
+    const { contentTop, buttonBottom, scrollOffset } = actionLayout.current;
+    const shouldShow = contentTop !== null && buttonBottom !== null && scrollOffset >= contentTop + buttonBottom;
+    if (shouldShow === stickyVisibleRef.current) return;
+    stickyVisibleRef.current = shouldShow;
+    setStickyVisible(shouldShow);
+  }, []);
+  const measureActionContent = useCallback((event: LayoutChangeEvent) => {
+    actionLayout.current.contentTop = event.nativeEvent.layout.y;
+    updateStickyVisibility();
+  }, [updateStickyVisibility]);
+  const measureInlineApply = useCallback((event: LayoutChangeEvent) => {
+    const { y, height } = event.nativeEvent.layout;
+    actionLayout.current.buttonBottom = y + height;
+    updateStickyVisibility();
+  }, [updateStickyVisibility]);
   const handleScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       const y = event.nativeEvent.contentOffset.y;
       // eslint-disable-next-line react-hooks/immutability -- Reanimated SharedValue write; the library's documented imperative API
-      scrollY.value = y;
-      const shouldShow = y > STICKY_BAR_REVEAL_Y;
-      if (shouldShow !== stickyVisibleRef.current) {
-        stickyVisibleRef.current = shouldShow;
-        setStickyVisible(shouldShow);
-      }
+      actionLayout.current.scrollOffset = y;
+      updateStickyVisibility();
     },
-    [scrollY],
+    [updateStickyVisibility],
   );
   // The record as the catalog knows it (no viewer context) and, separately,
   // this viewer's ranking of it. They arrive from two endpoints in either
   // order, so they are merged at render rather than folded into one another on
   // arrival — a ranking that landed before the record used to be dropped.
-  const [rawOpportunity, setRawOpportunity] = useState<Opportunity | null>(null);
-  // Stamped with the id it was computed for, so navigating to a sibling
-  // opportunity can never show the previous one's verdict while the new score
-  // is in flight — and no effect has to reset it.
+  const [detail, setDetail] = useState(() => getInitialDetailState(id, userId));
+  if (detail.id !== id || detail.userId !== userId) {
+    setDetail(getInitialDetailState(id, userId));
+  }
+  const rawOpportunity = detail.opportunity;
+  // Scope the ranking to the record and viewer that requested it.
   const [ranking, setRanking] = useState<
-    { id: string; value: Partial<Opportunity> } | null
+    { id: string; userId?: string; value: Partial<Opportunity> } | null
   >(null);
   const opportunity = useMemo(
-    () => mergeRanking(rawOpportunity, ranking?.id === id ? ranking.value : null),
-    [rawOpportunity, ranking, id],
+    () => mergeRanking(rawOpportunity, ranking?.id === id && ranking.userId === userId ? ranking.value : null),
+    [rawOpportunity, ranking, id, userId],
   );
-  const [loading, setLoading] = useState(true);
-  // True only when the fetch failed for network reasons AND nothing is cached —
-  // distinguishes "couldn't load" (retryable) from a definitive "not found".
-  const [loadFailed, setLoadFailed] = useState(false);
+  const loading = detail.status === "loading";
+  const loadFailed = detail.status === "error";
   const [retryNonce, setRetryNonce] = useState(0);
   const [bookmarked, setBookmarked] = useState(false);
   const [bookmarkLoading, setBookmarkLoading] = useState(false);
@@ -568,65 +599,48 @@ export default function OpportunityDetailScreen() {
   const borderColor = colors.border;
 
   useEffect(() => {
+    if (!id) return;
     let cancelled = false;
-    const fetchOpportunity = async () => {
-      if (!id) return;
-      setLoading(true);
-      setLoadFailed(false);
+    let networkResolved = false;
+    const initial = getInitialDetailState(id, userId);
 
-      // Paint instantly from cache so the detail never sits on a blank spinner
-      // (or the "not found" scaffold) while the fresh record loads. Prefer the
-      // full per-id detail cache — it also covers opportunities opened from a
-      // deep link / push / widget that aren't in the list snapshot — then fall
-      // back to the lighter list snapshot.
-      try {
-        const cachedDetail = await getCachedOpportunity(id);
-        if (cachedDetail && !cancelled) {
-          setRawOpportunity(cachedDetail);
-          setLoading(false);
-        } else {
-          const snapshot = await getCachedOpportunitiesSnapshot(user?.id);
-          const cached = snapshot.find((o) => o.id === id);
-          if (cached && !cancelled) {
-            setRawOpportunity(cached);
-            setLoading(false);
-          }
-        }
-      } catch {
-        // Cache is best-effort; ignore and fall through to the network fetch.
+    const request = getOpportunityWithStatus(id, supabase);
+    const readCache = async () => {
+      let cached = await getCachedOpportunity(id);
+      if (cancelled || networkResolved) return;
+      if (!cached && !initial.opportunity) {
+        const snapshot = await getCachedOpportunitiesSnapshot(userId);
+        cached = snapshot.find((item) => item.id === id) ?? null;
       }
-
-      try {
-        const { opportunity: data, status } = await getOpportunityWithStatus(id, supabase);
-        if (!cancelled) {
-          if (data) {
-            // GET /opportunities/:id is public and therefore unranked. Merging
-            // rather than replacing keeps a ranking that the cached (feed-
-            // scored) copy already carried instead of blanking the fit panel
-            // back to "Not ranked yet" the moment the fresh record lands.
-            setRawOpportunity((previous) => mergeRanking(data, previous));
-          } else if (status === "error") {
-            // Network failure with no cached copy: show the retryable error
-            // screen instead of the definitive "not found" scaffold.
-            setLoadFailed(true);
-          }
-        }
-      } catch (error) {
-        console.error("Failed to fetch opportunity:", error);
-        if (!cancelled) {
-          setLoadFailed(true);
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      }
+      if (!cached || cancelled || networkResolved) return;
+      setDetail((current) => ({
+        ...initial,
+        opportunity: mergeRanking(cached, current.opportunity),
+        status: "ok",
+      }));
     };
-    fetchOpportunity();
+    const cacheRead = readCache().catch(() => undefined);
+
+    const showNetworkFailure = async () => {
+      await cacheRead;
+      if (cancelled) return;
+      setDetail((current) => current.opportunity ? current : { ...initial, status: "error" });
+    };
+
+    void request.then(({ opportunity: fresh, status }) => {
+      if (cancelled) return;
+      if (status === "error") return showNetworkFailure();
+      networkResolved = true;
+      setDetail((current) => ({
+        ...initial,
+        opportunity: mergeRanking(fresh, current.opportunity),
+        status,
+      }));
+    }, showNetworkFailure);
     return () => {
       cancelled = true;
     };
-  }, [id, user?.id, retryNonce]);
+  }, [id, userId, retryNonce]);
 
   // Hydrate the fit verdict for the signed-in user.
   //
@@ -640,12 +654,12 @@ export default function OpportunityDetailScreen() {
     if (!id || !isSignedIn) return;
     let cancelled = false;
     void fetchOpportunityRanking(id, getToken).then((result) => {
-      if (!cancelled && result) setRanking({ id, value: result });
+      if (!cancelled && result) setRanking({ id, userId, value: result });
     });
     return () => {
       cancelled = true;
     };
-  }, [id, isSignedIn, getToken]);
+  }, [id, isSignedIn, getToken, userId]);
 
   useEffect(() => {
     const checkSaved = async () => {
@@ -808,50 +822,15 @@ export default function OpportunityDetailScreen() {
     router.back();
   }, [userId, id, getToken, router]);
 
-  const handleApply = useCallback(async () => {
+  const openApplication = useApplicationHandoff(userId, getToken);
+  const officialApplyUrl = opportunity?.applyUrl;
+  const handleApply = useCallback(() => {
     if (isGuestBrowsing) {
       authWall?.promptAuth('apply');
       return;
     }
-    // Guard against any stray whitespace in a scraped/cached link — a raw space
-    // makes the URL unclickable and Linking.openURL reject it.
-    const applyUrl = opportunity?.applyUrl
-      ? opportunity.applyUrl.replace(/[\s\u200B\u200C\u200D\uFEFF]+/g, "")
-      : opportunity?.applyUrl;
-    if (applyUrl && id) {
-      let tracked = false;
-      try {
-        if (!/^https?:\/\//i.test(applyUrl)) throw new Error("Invalid application link");
-      } catch {
-        Alert.alert("Unable to open application", "Please check the application link and try again.");
-        return;
-      }
-      if (userId) {
-        try {
-          tracked = await trackOpportunityApplication(
-              supabase,
-              userId,
-              { opportunityId: id, status: "submitted" },
-              getToken,
-          );
-        } catch {
-          // Tracking is best-effort; a provider outage must not block the
-          // learner from reaching the opportunity's official application.
-        }
-      }
-      try {
-        await Linking.openURL(applyUrl);
-        Alert.alert(
-          "Application opened",
-          tracked
-            ? "We added this opportunity to My Applications so you can track your progress."
-            : "We couldn't add this to My Applications. You can still track it there manually.",
-        );
-      } catch {
-        Alert.alert("Unable to open application", "Please check the application link and try again.");
-      }
-    }
-  }, [isGuestBrowsing, authWall, id, opportunity, getToken, userId]);
+    if (id && officialApplyUrl) void openApplication(id, officialApplyUrl);
+  }, [isGuestBrowsing, authWall, id, officialApplyUrl, openApplication]);
 
   const handleWinCoachRun = useCallback(
     async (action: AiAction): Promise<AiActionResult> => {
@@ -1297,7 +1276,7 @@ export default function OpportunityDetailScreen() {
             style={{
               color: textPrimary,
               fontSize: 18,
-              fontWeight: "bold",
+              fontWeight: "500",
               marginTop: 16,
             }}
           >
@@ -1316,7 +1295,10 @@ export default function OpportunityDetailScreen() {
             {t("detail.errorBody")}
           </Text>
           <TouchableOpacity
-            onPress={() => setRetryNonce((nonce) => nonce + 1)}
+            onPress={() => {
+              setDetail(getInitialDetailState(id, userId));
+              setRetryNonce((nonce) => nonce + 1);
+            }}
             style={{
               marginTop: 20,
               padding: 12,
@@ -1325,10 +1307,10 @@ export default function OpportunityDetailScreen() {
               borderRadius: 12,
             }}
           >
-            <Text style={{ color: "white", fontWeight: "600" }}>{t("detail.retry")}</Text>
+            <Text style={{ color: "white", fontWeight: "500" }}>{t("detail.retry")}</Text>
           </TouchableOpacity>
           <TouchableOpacity onPress={() => router.back()} style={{ marginTop: 14, padding: 8 }}>
-            <Text style={{ color: textSecondary, fontWeight: "600" }}>{t("detail.goBack")}</Text>
+            <Text style={{ color: textSecondary, fontWeight: "500" }}>{t("detail.goBack")}</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>
@@ -1354,7 +1336,7 @@ export default function OpportunityDetailScreen() {
             style={{
               color: textPrimary,
               fontSize: 18,
-              fontWeight: "bold",
+              fontWeight: "500",
               marginTop: 16,
             }}
           >
@@ -1369,7 +1351,7 @@ export default function OpportunityDetailScreen() {
               borderRadius: 12,
             }}
           >
-            <Text style={{ color: "white", fontWeight: "600" }}>{t("detail.goBack")}</Text>
+            <Text style={{ color: "white", fontWeight: "500" }}>{t("detail.goBack")}</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>
@@ -1398,7 +1380,7 @@ export default function OpportunityDetailScreen() {
       ? t("detail.deadlineClosedDetail")
       : deadlineBadge.level === "rolling"
         ? t("detail.deadlineRolling")
-        : deadlineBadge.date || t("detail.deadlineUnknown");
+        : deadlineBadge.date || "";
 
   // Scraped copy reaches us with HTML entities intact and, in the location
   // column, with a deadline sentence appended. Clean once, here, so every
@@ -1461,26 +1443,18 @@ export default function OpportunityDetailScreen() {
       : undefined;
 
   const hasApplyUrl = Boolean(opportunity.applyUrl);
-  // ONE next action. With a week or less on the clock, preparing is a luxury —
-  // send them to the real application. With room to breathe (or no direct
-  // link at all), the co-pilot is worth more than an unprepared submission.
-  const nextActionKind: "closed" | "apply" | "copilot" = isClosed
-    ? "closed"
-    : daysUntilDeadline !== null && daysUntilDeadline <= 7 && hasApplyUrl
-      ? "apply"
-      : "copilot";
-  const nextActionLabel =
-    nextActionKind === "closed"
-      ? t("detail.closed")
-      : nextActionKind === "apply"
-        ? t("detail.applyNow")
-        : t("detail.copilotCta");
+  // Applying on the provider's website is always the main action. AI
+  // preparation is optional, regardless of how far away the deadline is.
+  const nextActionKind: "closed" | "apply" = isClosed || !hasApplyUrl ? "closed" : "apply";
+  const nextActionLabel = isClosed
+    ? t("detail.closed")
+    : hasApplyUrl
+      ? t("detail.applyNow")
+      : t("detail.applicationLinkUnavailable");
   const runNextAction = () => {
-    if (nextActionKind === "closed") return;
-    if (nextActionKind === "apply") {
-      void handleApply();
-      return;
-    }
+    if (nextActionKind === "apply") void handleApply();
+  };
+  const openAiPreparation = () => {
     if (isGuestBrowsing) {
       authWall?.promptAuth("ai");
       return;
@@ -1599,6 +1573,7 @@ export default function OpportunityDetailScreen() {
       edges={["top", "left", "right"]}
     >
       <ScreenHeader
+        flat
         title={t("detail.headerTitle")}
         showBack
         right={
@@ -1646,6 +1621,8 @@ export default function OpportunityDetailScreen() {
 
       <ScrollView
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
         style={{ flex: 1 }}
         onScroll={handleScroll}
         scrollEventThrottle={16}
@@ -1653,18 +1630,9 @@ export default function OpportunityDetailScreen() {
         // section is never trapped behind them.
         contentContainerStyle={{ paddingBottom: 190 }}
       >
-        <OpportunityHero
-          image={opportunity.image}
-          accent={categoryColor}
-          category={opportunity.category}
-          featured={opportunity.featured}
-          closed={isClosed}
-          closedLabel={t("detail.closed")}
-          featuredLabel={t("detail.featured")}
-          scrollY={scrollY}
-        />
+        <OpportunityHero image={opportunity.image} />
 
-        <View style={styles.content}>
+        <View style={styles.content} onLayout={measureActionContent}>
           {/* ── ABOVE THE FOLD ──────────────────────────────────────────────
               Three answers, in order: what is this, can I win it / when must
               I act, and what do I do next. Everything below is reference. */}
@@ -1672,7 +1640,7 @@ export default function OpportunityDetailScreen() {
             {title}
           </Text>
           <Text style={[styles.titleMeta, { color: textSecondary }]} numberOfLines={1}>
-            {[organization, location].filter(Boolean).join("  ·  ")}
+            {[organization, location, opportunity.category].filter(Boolean).join("  ·  ")}
           </Text>
 
           <TrustSignal trust={opportunity.trust} mutedColor={textSecondary} />
@@ -1691,72 +1659,41 @@ export default function OpportunityDetailScreen() {
             deadlineNote={feasibilityNote}
           />
 
-          {/* The one primary action. Its sibling is a quiet text link, not a
-              second button — two equal buttons is not a next step. */}
+          {/* Direct application first, with optional AI preparation below. */}
           <AnimatedPressable
+            onLayout={measureInlineApply}
             onPress={runNextAction}
             disabled={nextActionKind === "closed"}
             scaleTo={0.97}
             hapticFeedback="medium"
             accessibilityRole="button"
+            accessibilityElementsHidden={stickyVisible && nextActionKind !== "closed"}
+            importantForAccessibility={stickyVisible && nextActionKind !== "closed" ? "no-hide-descendants" : "auto"}
             accessibilityState={{ disabled: nextActionKind === "closed" }}
             accessibilityLabel={nextActionLabel}
             style={[styles.primaryAction, nextActionKind === "closed" && { opacity: 0.6 }]}
           >
-            <LinearGradient
-              colors={
-                nextActionKind === "closed"
-                  ? ["#64748B", "#475569"]
-                  : accentGradient(colors.accent)
-              }
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-              style={StyleSheet.absoluteFill}
-            />
+            <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: nextActionKind === "closed" ? colors.muted : colors.accent }]} />
             <View style={styles.primaryActionInner}>
-              {nextActionKind === "copilot" ? (
-                <Zap size={18} color="#FFFFFF" />
-              ) : (
-                <ExternalLink size={18} color="#FFFFFF" />
-              )}
+              {nextActionKind === "closed" ? null : <ExternalLink size={16} color="#FFFFFF" />}
               <Text style={styles.primaryActionText}>{nextActionLabel}</Text>
             </View>
           </AnimatedPressable>
 
-          <PlanOpportunityActions opportunityId={opportunity.id} onSignIn={() => authWall?.promptAuth('apply')} />
-
-          {nextActionKind === "copilot" && hasApplyUrl ? (
-            <TouchableOpacity
-              onPress={handleApply}
-              activeOpacity={0.7}
-              style={styles.secondaryLink}
-              accessibilityRole="link"
-            >
-              <Text style={[styles.secondaryLinkText, { color: textSecondary }]}>
-                {t("detail.applyNow")}
-              </Text>
-              <ChevronRight size={14} color={textSecondary} />
-            </TouchableOpacity>
-          ) : null}
-          {nextActionKind === "apply" ? (
-            <TouchableOpacity
-              onPress={() => {
-                if (isGuestBrowsing) {
-                  authWall?.promptAuth("ai");
-                  return;
-                }
-                router.push(`/copilot/${opportunity.id}` as never);
-              }}
-              activeOpacity={0.7}
-              style={styles.secondaryLink}
-              accessibilityRole="link"
-            >
-              <Text style={[styles.secondaryLinkText, { color: colors.accent }]}>
-                {t("detail.orPrepWithAi")}
-              </Text>
-              <ChevronRight size={14} color={colors.accent} />
-            </TouchableOpacity>
-          ) : null}
+          <View style={styles.applicationActions}>
+            {hasApplyUrl && userId && (
+              <AutoApplyAction key={`auto-apply:${userId}:${opportunity.id}`} opportunityId={opportunity.id} opportunityTitle={opportunity.title} userId={userId} getToken={getToken} />
+            )}
+            {!isClosed ? (
+              <OpportunityActionList title={t("detail.prepareSection", { defaultValue: "Prepare to apply" })}>
+                <OpportunityActionRow icon={Zap} label={t("detail.copilotCta")} onPress={openAiPreparation} />
+                {hasApplyUrl ? <ApplicationPacket key={`packet:${opportunity.id}`} opportunityId={opportunity.id} /> : null}
+                <ApplicationFocusAction key={`focus:${opportunity.id}`} opportunityId={opportunity.id} />
+              </OpportunityActionList>
+            ) : null}
+            <PlanOpportunityActions key={opportunity.id} opportunityId={opportunity.id}
+              onSignIn={() => authWall?.promptAuth("apply")} />
+          </View>
 
           {/* ── FACTS ──────────────────────────────────────────────────────
               Inline definition rows, not four more bordered tiles. */}
@@ -1943,7 +1880,6 @@ export default function OpportunityDetailScreen() {
             accentColor={colors.accent}
             cardBackground={cardBg}
             fit={{
-              eyebrow: t("detail.fit.eyebrow"),
               heading: fitLabel,
               blurb: fitBlurb,
               headline: t("detail.fit.evidenceHeadline"),
@@ -2180,18 +2116,11 @@ export default function OpportunityDetailScreen() {
           classes /opportunities/{id} as a subpage), so the bar owns the
           bottom edge outright. */}
       <StickyApplyBar
-        visible={stickyVisible}
+        visible={stickyVisible && nextActionKind !== "closed"}
         label={nextActionLabel}
         kind={nextActionKind}
         onPress={runNextAction}
       />
-
-      {/* A floating AI orb used to live here, labelled "Apply with Edutu AI" —
-          the exact string already carried by the in-flow primary button and,
-          once scrolled, by the sticky bar. Three routes to one destination,
-          two of them visible at the same time, and the orb overlapped the bar.
-          The co-pilot is reachable from the primary CTA (or from the "or prep
-          with AI" link when the deadline makes applying the better move). */}
 
       {/* AI Roadmap Modal */}
       <Modal
@@ -2329,7 +2258,7 @@ export default function OpportunityDetailScreen() {
                                 color: isDone || isActive
                                   ? colors.foreground
                                   : textSecondary,
-                                fontWeight: isActive ? "700" : "500",
+                                fontWeight: "500",
                               },
                             ]}
                           >
@@ -2962,7 +2891,7 @@ export default function OpportunityDetailScreen() {
                               styles.checklistCatTitle,
                               {
                                 color: textPrimary,
-                                textTransform: "capitalize",
+
                               },
                             ]}
                           >
@@ -3234,12 +3163,7 @@ export default function OpportunityDetailScreen() {
           <ViewShot ref={shareCardRef} options={{ format: "png", quality: 1 }}>
             <View style={styles.shareSheet}>
               {/* Header band */}
-              <LinearGradient
-                colors={["#0B1E45", "#173C82", "#2563EB"]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.shareHeaderBand}
-              >
+              <View style={[styles.shareHeaderBand, { backgroundColor: visualTokens.shareSurface }]}>
                 <View style={styles.shareHeaderRow}>
                   <View style={styles.shareBrand}>
                     <View style={styles.shareLogoMark}>
@@ -3266,7 +3190,7 @@ export default function OpportunityDetailScreen() {
                 </View>
                 <View style={styles.shareCategoryChip}>
                   <Text style={styles.shareCategoryText}>
-                    {(opportunity.category || t("shared.opportunity")).toUpperCase()}
+                    {opportunity.category || t("shared.opportunity")}
                   </Text>
                 </View>
                 <Text style={styles.shareTitle} numberOfLines={3}>
@@ -3295,7 +3219,7 @@ export default function OpportunityDetailScreen() {
                     </Text>
                   </View>
                 </View>
-              </LinearGradient>
+              </View>
 
               {/* Body */}
               <View style={styles.shareBody}>
@@ -3307,7 +3231,7 @@ export default function OpportunityDetailScreen() {
                   {shareTiles.map((tile) => (
                     <View key={tile.label} style={styles.shareTile}>
                       <Text style={styles.shareTileLabel}>
-                        {tile.label.toUpperCase()}
+                        {tile.label}
                       </Text>
                       <Text
                         style={[styles.shareTileValue, { color: tile.color }]}
@@ -3372,12 +3296,7 @@ export default function OpportunityDetailScreen() {
               </View>
 
               {/* Footer */}
-              <LinearGradient
-                colors={["#0B1E45", "#1D4ED8"]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 0 }}
-                style={styles.shareFooter}
-              >
+              <View style={[styles.shareFooter, { backgroundColor: visualTokens.shareSurface }]}>
                 <View style={styles.shareFooterTextWrap}>
                   <Text style={styles.shareFooterTitle}>
                     {t("detail.share.discoverMore")}
@@ -3389,7 +3308,7 @@ export default function OpportunityDetailScreen() {
                 <View style={styles.shareFooterBadge}>
                   <Text style={styles.shareFooterBadgeText}>edutu.ai</Text>
                 </View>
-              </LinearGradient>
+              </View>
             </View>
           </ViewShot>
         </View>
@@ -3453,8 +3372,8 @@ const styles = StyleSheet.create({
   featuredText: {
     color: "white",
     fontSize: 9,
-    fontWeight: "600",
-    textTransform: "uppercase",
+    fontWeight: "500",
+
   },
   urgentBadge: {
     flexDirection: "row",
@@ -3464,37 +3383,32 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     gap: 4,
   },
-  urgentText: { color: "white", fontSize: 10, fontWeight: "600" },
+  urgentText: { color: "white", fontSize: 10, fontWeight: "500" },
   content: { paddingHorizontal: 18, paddingTop: 12, paddingBottom: 18 },
 
   // ── Decision-first layout ────────────────────────────────────────────────
-  title: { fontSize: 25, fontWeight: "800", lineHeight: 32, letterSpacing: -0.4 },
-  titleMeta: { fontSize: 13, fontWeight: "600", marginTop: 6 },
+  title: { fontSize: 25, fontWeight: "500", lineHeight: 32, letterSpacing: -0.4 },
+  titleMeta: { fontSize: 13, fontWeight: "500", marginTop: 6 },
   primaryAction: {
-    height: 54,
-    borderRadius: 999,
+    minHeight: 52,
+    borderRadius: 14,
     borderCurve: "continuous",
     overflow: "hidden",
   },
   primaryActionInner: {
-    flex: 1,
+    minHeight: 52,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 9,
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
   },
-  primaryActionText: { color: "#FFFFFF", fontSize: 17, fontWeight: "700" },
-  secondaryLink: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 4,
-    paddingVertical: 12,
-  },
-  secondaryLinkText: { fontSize: 14, fontWeight: "600" },
+  primaryActionText: { color: "#FFFFFF", fontSize: 16, fontWeight: "500", flexShrink: 1 },
+  applicationActions: { gap: 12, marginTop: 13 },
   // Matches FactRows' row rhythm so the fee reads as one more fact.
   feeRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 13 },
-  feeText: { flex: 1, fontSize: 15, fontWeight: "600" },
+  feeText: { flex: 1, fontSize: 15, fontWeight: "500" },
   tagRow: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -3508,7 +3422,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderCurve: "continuous",
   },
-  tagChipText: { fontSize: 11, fontWeight: "600" },
+  tagChipText: { fontSize: 11, fontWeight: "500" },
   summaryBlock: {
     borderLeftWidth: 3,
     paddingLeft: 12,
@@ -3521,9 +3435,9 @@ const styles = StyleSheet.create({
   summaryHead: { flexDirection: "row", alignItems: "center", gap: 6 },
   summaryLabel: {
     fontSize: 11,
-    fontWeight: "700",
+    fontWeight: "500",
     letterSpacing: 0.6,
-    textTransform: "uppercase",
+
   },
   summaryText: { fontSize: 15, lineHeight: 22 },
   sectionHint: { fontSize: 13, marginBottom: 2 },
@@ -3538,10 +3452,10 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginTop: 1,
   },
-  stepIndexText: { fontSize: 12, fontWeight: "700" },
+  stepIndexText: { fontSize: 12, fontWeight: "500" },
   groupHeading: {
     fontSize: 17,
-    fontWeight: "700",
+    fontWeight: "500",
     marginTop: 24,
     marginBottom: 12,
   },
@@ -3562,7 +3476,7 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingVertical: 10,
   },
-  footerActionText: { fontSize: 12, fontWeight: "600", textAlign: "center" },
+  footerActionText: { fontSize: 12, fontWeight: "500", textAlign: "center" },
 
   badgeRow: {
     flexDirection: "row",
@@ -3571,15 +3485,15 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
   },
   categoryBadge: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 },
-  categoryText: { fontSize: 10, fontWeight: "600", textTransform: "uppercase" },
+  categoryText: { fontSize: 10, fontWeight: "500", },
   difficultyBadge: {
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 8,
   },
-  difficultyText: { fontSize: 10, fontWeight: "600" },
+  difficultyText: { fontSize: 10, fontWeight: "500" },
   matchBadge: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 },
-  matchText: { fontSize: 10, fontWeight: "600" },
+  matchText: { fontSize: 10, fontWeight: "500" },
   sponsorBanner: {
     flexDirection: "row",
     alignItems: "center",
@@ -3598,7 +3512,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   sponsorLabel: { fontSize: 11, fontWeight: "500", marginBottom: 2 },
-  sponsorName: { fontSize: 15, fontWeight: "700" },
+  sponsorName: { fontSize: 15, fontWeight: "500" },
   statsRow: { flexDirection: "row", gap: 10, marginBottom: 14 },
   statCard: {
     flex: 1,
@@ -3621,7 +3535,7 @@ const styles = StyleSheet.create({
   deadlineLeft: { flexDirection: "row", alignItems: "center", flex: 1 },
   stipendLeft: { flexDirection: "row", alignItems: "center", flex: 1 },
   deadlineLabel: { fontSize: 10, fontWeight: "500" },
-  deadlineValue: { fontSize: 14, fontWeight: "600" },
+  deadlineValue: { fontSize: 14, fontWeight: "500" },
   deadlineDate: { fontSize: 11, marginTop: 2 },
   deadlineFeasibility: { fontSize: 11, marginTop: 4, lineHeight: 15 },
   stipendCard: {
@@ -3632,7 +3546,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     marginBottom: 20,
   },
-  sectionTitle: { fontSize: 16, fontWeight: "600", marginBottom: 10 },
+  sectionTitle: { fontSize: 16, fontWeight: "500", marginBottom: 10 },
   description: { fontSize: 15, lineHeight: 24, marginBottom: 8 },
   listCard: { padding: 14, borderRadius: 14, borderWidth: 1, marginBottom: 22 },
   listItem: { flexDirection: "row", alignItems: "flex-start", marginBottom: 7 },
@@ -3667,7 +3581,7 @@ const styles = StyleSheet.create({
   applyButtonText: {
     color: "white",
     fontSize: 16,
-    fontWeight: "800",
+    fontWeight: "500",
     letterSpacing: 0.5,
   },
   saveButtonWrapper: {
@@ -3679,7 +3593,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     gap: 8,
   },
-  saveButtonText: { fontSize: 15, fontWeight: "700" },
+  saveButtonText: { fontSize: 15, fontWeight: "500" },
   roadmapCTA: {
     borderRadius: 20,
     borderWidth: 1,
@@ -3703,7 +3617,7 @@ const styles = StyleSheet.create({
   roadmapCTAText: {
     flex: 1,
   },
-  roadmapCTATitle: { fontSize: 15, fontWeight: "700", marginBottom: 2 },
+  roadmapCTATitle: { fontSize: 15, fontWeight: "500", marginBottom: 2 },
   roadmapCTADesc: { fontSize: 12, lineHeight: 18 },
   roadmapCTAArrow: {
     width: 36,
@@ -3729,8 +3643,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginRight: 12,
   },
-  stepNumberText: { color: "white", fontSize: 12, fontWeight: "bold" },
-  stepTitle: { fontSize: 14, fontWeight: "600", flex: 1 },
+  stepNumberText: { color: "white", fontSize: 12, fontWeight: "500" },
+  stepTitle: { fontSize: 14, fontWeight: "500", flex: 1 },
   moreSteps: { fontSize: 12, fontStyle: "italic", marginTop: 4 },
   addGoalsButton: {
     flexDirection: "row",
@@ -3740,7 +3654,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     gap: 8,
   },
-  addGoalsButtonText: { color: "white", fontSize: 14, fontWeight: "bold" },
+  addGoalsButtonText: { color: "white", fontSize: 14, fontWeight: "500" },
   shareCanvas: { position: "absolute", left: -9999, top: 0, opacity: 0 },
   shareSheet: {
     width: 1080,
@@ -3767,11 +3681,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  shareLogoLetter: { fontSize: 34, fontWeight: "900", color: "#123C82" },
-  shareBrandTitle: { fontSize: 30, fontWeight: "800", color: "#FFFFFF" },
+  shareLogoLetter: { fontSize: 34, fontWeight: "500", color: "#123C82" },
+  shareBrandTitle: { fontSize: 30, fontWeight: "500", color: "#FFFFFF" },
   shareBrandSubtitle: {
     fontSize: 13,
-    fontWeight: "700",
+    fontWeight: "500",
     letterSpacing: 3.5,
     color: "#8FB4FF",
     marginTop: 2,
@@ -3790,7 +3704,7 @@ const styles = StyleSheet.create({
   shareStatusDot: { width: 14, height: 14, borderRadius: 7 },
   shareStatusText: {
     fontSize: 18,
-    fontWeight: "800",
+    fontWeight: "500",
     letterSpacing: 1.4,
     color: "#FFFFFF",
   },
@@ -3805,7 +3719,7 @@ const styles = StyleSheet.create({
   },
   shareCategoryText: {
     fontSize: 19,
-    fontWeight: "800",
+    fontWeight: "500",
     letterSpacing: 2.5,
     color: "#DBEAFE",
   },
@@ -3813,7 +3727,7 @@ const styles = StyleSheet.create({
     marginTop: 18,
     fontSize: 50,
     lineHeight: 60,
-    fontWeight: "800",
+    fontWeight: "500",
     letterSpacing: -0.5,
     color: "#FFFFFF",
   },
@@ -3833,12 +3747,12 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   shareAvatarImage: { width: 68, height: 68 },
-  shareAvatarText: { fontSize: 26, fontWeight: "900", color: "#123C82" },
+  shareAvatarText: { fontSize: 26, fontWeight: "500", color: "#123C82" },
   shareProviderText: { flex: 1 },
-  shareProviderName: { fontSize: 27, fontWeight: "800", color: "#FFFFFF" },
+  shareProviderName: { fontSize: 27, fontWeight: "500", color: "#FFFFFF" },
   shareProviderSub: {
     fontSize: 20,
-    fontWeight: "600",
+    fontWeight: "500",
     color: "#AFC7FF",
     marginTop: 4,
   },
@@ -3866,15 +3780,15 @@ const styles = StyleSheet.create({
   },
   shareTileLabel: {
     fontSize: 16,
-    fontWeight: "800",
+    fontWeight: "500",
     letterSpacing: 1.8,
     color: "#2563EB",
   },
-  shareTileValue: { fontSize: 26, fontWeight: "800", marginTop: 10 },
+  shareTileValue: { fontSize: 26, fontWeight: "500", marginTop: 10 },
   shareSectionTitle: {
     marginTop: 26,
     fontSize: 24,
-    fontWeight: "900",
+    fontWeight: "500",
     letterSpacing: 0.3,
     color: "#0B1E45",
     marginBottom: 12,
@@ -3920,7 +3834,7 @@ const styles = StyleSheet.create({
   },
   shareApplyTitle: {
     fontSize: 22,
-    fontWeight: "900",
+    fontWeight: "500",
     letterSpacing: 2,
     color: "#2563EB",
     marginBottom: 16,
@@ -3928,7 +3842,7 @@ const styles = StyleSheet.create({
   shareApplyText: {
     fontSize: 22,
     lineHeight: 32,
-    fontWeight: "600",
+    fontWeight: "500",
     color: "#1E293B",
     marginBottom: 8,
   },
@@ -3941,10 +3855,10 @@ const styles = StyleSheet.create({
     marginTop: 28,
   },
   shareFooterTextWrap: { flex: 1, paddingRight: 24 },
-  shareFooterTitle: { fontSize: 24, fontWeight: "800", color: "#FFFFFF" },
+  shareFooterTitle: { fontSize: 24, fontWeight: "500", color: "#FFFFFF" },
   shareFooterSub: {
     fontSize: 19,
-    fontWeight: "600",
+    fontWeight: "500",
     color: "#AFC7FF",
     marginTop: 6,
   },
@@ -3956,7 +3870,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  shareFooterBadgeText: { fontSize: 22, fontWeight: "900", color: "#123C82" },
+  shareFooterBadgeText: { fontSize: 22, fontWeight: "500", color: "#123C82" },
 
   // Modal Styles
   modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.6)" },
@@ -3979,7 +3893,7 @@ const styles = StyleSheet.create({
   progressDot: { width: 8, height: 8, borderRadius: 4 },
   progressLine: { width: 16, height: 2, borderRadius: 1 },
   modalTitleBar: { paddingHorizontal: 20, paddingVertical: 16 },
-  modalStepTitle: { fontSize: 20, fontWeight: "800" },
+  modalStepTitle: { fontSize: 20, fontWeight: "500" },
   modalStepDesc: { fontSize: 13, marginTop: 4 },
   modalContent: { flex: 1 },
   modalFooter: {
@@ -3995,7 +3909,7 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     borderRadius: 14,
   },
-  modalFooterBtnText: { fontSize: 15, fontWeight: "600" },
+  modalFooterBtnText: { fontSize: 15, fontWeight: "500" },
   modalSubmitBtn: {
     flex: 1,
     flexDirection: "row",
@@ -4005,7 +3919,7 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     borderRadius: 16,
   },
-  modalSubmitText: { color: "white", fontWeight: "800", fontSize: 16 },
+  modalSubmitText: { color: "white", fontWeight: "500", fontSize: 16 },
 
   // Generating State
   generatingContainer: {
@@ -4016,7 +3930,7 @@ const styles = StyleSheet.create({
   },
   generatingText: {
     fontSize: 16,
-    fontWeight: "600",
+    fontWeight: "500",
     marginTop: 16,
     marginBottom: 24,
     textAlign: "center",
@@ -4042,7 +3956,7 @@ const styles = StyleSheet.create({
   },
   overcardTitle: {
     fontSize: 18,
-    fontWeight: "bold",
+    fontWeight: "500",
     marginTop: 12,
     marginBottom: 8,
     textAlign: "center",
@@ -4058,7 +3972,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     marginBottom: 10,
   },
-  aiBadgeText: { fontSize: 11, fontWeight: "700", letterSpacing: 0.3 },
+  aiBadgeText: { fontSize: 11, fontWeight: "500", letterSpacing: 0.3 },
   overviewStats: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -4073,7 +3987,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 8,
   },
-  overviewStatValue: { fontSize: 24, fontWeight: "bold" },
+  overviewStatValue: { fontSize: 24, fontWeight: "500" },
   overviewStatLabel: { fontSize: 12 },
   strategyCard: {
     padding: 16,
@@ -4083,11 +3997,11 @@ const styles = StyleSheet.create({
   },
   strategyLabel: {
     fontSize: 11,
-    fontWeight: "900",
-    textTransform: "uppercase",
+    fontWeight: "500",
+
     marginBottom: 6,
   },
-  strategyTitle: { fontSize: 16, fontWeight: "900", marginBottom: 8 },
+  strategyTitle: { fontSize: 16, fontWeight: "500", marginBottom: 8 },
   strategyText: { fontSize: 13, lineHeight: 20 },
   resourceRow: {
     flexDirection: "row",
@@ -4096,7 +4010,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   resourceCopy: { flex: 1 },
-  resourceTitle: { fontSize: 13, fontWeight: "800", marginBottom: 3 },
+  resourceTitle: { fontSize: 13, fontWeight: "500", marginBottom: 3 },
   resourceDesc: { fontSize: 12, lineHeight: 17 },
 
   // Milestones
@@ -4127,7 +4041,7 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   intakeBody: { marginTop: 16 },
-  intakeTitle: { fontSize: 15, fontWeight: "800" },
+  intakeTitle: { fontSize: 15, fontWeight: "500" },
   calendarCta: {
     flexDirection: "row",
     alignItems: "center",
@@ -4138,7 +4052,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     paddingVertical: 12,
   },
-  calendarCtaText: { fontSize: 14, fontWeight: "800" },
+  calendarCtaText: { fontSize: 14, fontWeight: "500" },
   milestoneCard: { padding: 16, borderRadius: 14, borderWidth: 1 },
   milestoneHeader: {
     flexDirection: "row",
@@ -4147,8 +4061,8 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   milestoneNum: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
-  milestoneNumText: { fontSize: 11, fontWeight: "800" },
-  milestoneTitle: { fontSize: 15, fontWeight: "700", marginBottom: 6 },
+  milestoneNumText: { fontSize: 11, fontWeight: "500" },
+  milestoneTitle: { fontSize: 15, fontWeight: "500", marginBottom: 6 },
   milestoneDesc: { fontSize: 13, lineHeight: 20, marginBottom: 10 },
   milestoneDate: { flexDirection: "row", alignItems: "center", gap: 6 },
   milestoneDateText: { fontSize: 12 },
@@ -4162,9 +4076,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderStyle: "dashed",
   },
-  addMilestoneText: { fontSize: 14, fontWeight: "700" },
+  addMilestoneText: { fontSize: 14, fontWeight: "500" },
   addMilestoneForm: { padding: 16, borderRadius: 14, borderWidth: 1 },
-  formLabel: { fontSize: 13, fontWeight: "700", marginBottom: 8 },
+  formLabel: { fontSize: 13, fontWeight: "500", marginBottom: 8 },
   formInput: {
     borderWidth: 1,
     borderRadius: 10,
@@ -4180,19 +4094,19 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     alignItems: "center",
   },
-  formCancelText: { fontSize: 14, fontWeight: "600" },
+  formCancelText: { fontSize: 14, fontWeight: "500" },
   formAddBtn: { flex: 1, padding: 12, borderRadius: 10, alignItems: "center" },
-  formAddText: { color: "white", fontSize: 14, fontWeight: "700" },
+  formAddText: { color: "white", fontSize: 14, fontWeight: "500" },
 
   // Weekly
   weeklyContainer: { paddingHorizontal: 20, gap: 12 },
   dailyPreviewCard: { padding: 16, borderRadius: 14, borderWidth: 1, gap: 10 },
-  dailyPreviewTitle: { fontSize: 15, fontWeight: "900", marginBottom: 2 },
+  dailyPreviewTitle: { fontSize: 15, fontWeight: "500", marginBottom: 2 },
   dailyPreviewRow: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
-  dailyPreviewDay: { width: 28, fontSize: 12, fontWeight: "900" },
+  dailyPreviewDay: { width: 28, fontSize: 12, fontWeight: "500" },
   dailyPreviewCopy: { flex: 1 },
-  dailyPreviewText: { fontSize: 13, fontWeight: "800" },
-  dailyPreviewDate: { marginTop: 2, fontSize: 11, fontWeight: "600" },
+  dailyPreviewText: { fontSize: 13, fontWeight: "500" },
+  dailyPreviewDate: { marginTop: 2, fontSize: 11, fontWeight: "500" },
   weekCard: { padding: 16, borderRadius: 14, borderWidth: 1 },
   weekHeader: {
     flexDirection: "row",
@@ -4201,8 +4115,8 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   weekNum: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
-  weekNumText: { fontSize: 11, fontWeight: "800" },
-  weekTitle: { fontSize: 14, fontWeight: "700" },
+  weekNumText: { fontSize: 11, fontWeight: "500" },
+  weekTitle: { fontSize: 14, fontWeight: "500" },
   weekTasks: { marginBottom: 10 },
   weekTask: {
     flexDirection: "row",
@@ -4225,7 +4139,7 @@ const styles = StyleSheet.create({
   // Checklist
   checklistContainer: { paddingHorizontal: 20, gap: 16 },
   checklistCategory: { gap: 8 },
-  checklistCatTitle: { fontSize: 14, fontWeight: "700", marginBottom: 4 },
+  checklistCatTitle: { fontSize: 14, fontWeight: "500", marginBottom: 4 },
   checklistItem: {
     flexDirection: "row",
     alignItems: "center",
@@ -4247,7 +4161,7 @@ const styles = StyleSheet.create({
   // Confirm
   confirmContainer: { paddingHorizontal: 20, gap: 16 },
   confirmCard: { padding: 18, borderRadius: 14, borderWidth: 1 },
-  confirmSectionTitle: { fontSize: 16, fontWeight: "bold", marginBottom: 14 },
+  confirmSectionTitle: { fontSize: 16, fontWeight: "500", marginBottom: 14 },
   confirmRow: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -4255,7 +4169,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: "rgba(255,255,255,0.05)",
   },
-  confirmLabel: { fontSize: 13, fontWeight: "600" },
+  confirmLabel: { fontSize: 13, fontWeight: "500" },
   confirmValue: { fontSize: 13, fontWeight: "500" },
   confirmInfo: {
     flexDirection: "row",

@@ -224,7 +224,7 @@ const styles = StyleSheet.create({
     },
     label: {
         fontSize: 13,
-        fontWeight: '600',
+        fontWeight: '500',
         marginBottom: 7,
     },
     trigger: {
@@ -256,13 +256,12 @@ const styles = StyleSheet.create({
     },
     sheetTitle: {
         fontSize: 18,
-        fontWeight: '800',
+        fontWeight: '500',
         marginBottom: 18,
     },
     sheetLabel: {
         fontSize: 12,
-        fontWeight: '700',
-        textTransform: 'uppercase',
+        fontWeight: '500',
         letterSpacing: 0.8,
         marginBottom: 10,
     },
@@ -278,7 +277,7 @@ const styles = StyleSheet.create({
     },
     yearChipText: {
         fontSize: 14,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     monthGrid: {
         flexDirection: 'row',
@@ -295,7 +294,7 @@ const styles = StyleSheet.create({
     },
     monthText: {
         fontSize: 14,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     clearBtn: {
         marginTop: 18,
@@ -304,6 +303,6 @@ const styles = StyleSheet.create({
     },
     clearText: {
         fontSize: 14,
-        fontWeight: '600',
+        fontWeight: '500',
     },
 });

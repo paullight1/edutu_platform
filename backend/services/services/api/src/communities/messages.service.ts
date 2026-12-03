@@ -146,6 +146,8 @@ export type GroupCounterBump = {
  * write, only how to write it — so a double cannot accidentally supply a
  * behaviour the production adapter is missing.
  */
+type CommentPage = { limit: number; offset: number };
+
 export interface MessagesStore {
   findGroup(groupId: string): Promise<CommunityGroup | null>;
   findMembership(
@@ -160,7 +162,7 @@ export interface MessagesStore {
     limit: number,
   ): Promise<CommunityGroupMessage[]>;
   findPinnedMessage(groupId: string): Promise<CommunityGroupMessage | null>;
-  listComments(parentMessageId: string): Promise<CommunityGroupMessage[]>;
+  listComments(parentMessageId: string, page?: CommentPage): Promise<CommunityGroupMessage[]>;
   getMessageEngagement(
     messageIds: string[],
     viewerId: string,
@@ -375,6 +377,8 @@ export type CommunityMessageView = CommunityMessageWithAuthor & {
 export type CommunityPostThread = {
   post: CommunityMessageView;
   comments: CommunityMessageView[];
+  nextOffset?: number | null;
+  canComment?: boolean;
 };
 
 // ---------------------------------------------------------------------------
@@ -525,8 +529,9 @@ export class DrizzleMessagesStore implements MessagesStore {
 
   async listComments(
     parentMessageId: string,
+    page?: CommentPage,
   ): Promise<CommunityGroupMessage[]> {
-    return db
+    const query = db
       .select()
       .from(communityGroupMessages)
       .where(eq(communityGroupMessages.parentMessageId, parentMessageId))
@@ -534,6 +539,7 @@ export class DrizzleMessagesStore implements MessagesStore {
         asc(communityGroupMessages.createdAt),
         asc(communityGroupMessages.id),
       );
+    return page ? query.limit(page.limit).offset(page.offset) : query;
   }
 
   async getMessageEngagement(
@@ -1101,6 +1107,7 @@ export class MessagesService {
     userId: string,
     groupId: string,
     postId: string,
+    page?: CommentPage,
   ): Promise<CommunityPostThread> {
     const readerId = this.requireUserId(userId);
     this.assertUuid(postId, "post");
@@ -1122,11 +1129,21 @@ export class MessagesService {
     if (this.isHidden(post, hidden)) {
       throw new NotFoundException("That post was not found.");
     }
-    const comments = (await this.store.listComments(postId)).filter(
+    const rows = page
+      ? await this.store.listComments(postId, { ...page, limit: page.limit + 1 })
+      : await this.store.listComments(postId);
+    const comments = (page ? rows.slice(0, page.limit) : rows).filter(
       (comment) => !this.isHidden(comment, hidden),
     );
     const views = await this.withViews([post, ...comments], readerId);
-    return { post: views[0], comments: views.slice(1) };
+    return {
+      post: views[0],
+      comments: views.slice(1),
+      ...(page && {
+        nextOffset: rows.length > page.limit ? page.offset + page.limit : null,
+        canComment: !group.archivedAt && canPostInGroup(group, membership),
+      }),
+    };
   }
 
   async sendComment(

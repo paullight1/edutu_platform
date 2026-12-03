@@ -1,3 +1,5 @@
+import { withAlpha } from '../../../components/ui/BottomScrim';
+import { visualTokens } from '../../../lib/visualTokens';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
     ActivityIndicator,
@@ -36,7 +38,6 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { File, Paths } from 'expo-file-system';
 import * as Notifications from 'expo-notifications';
 import * as Sharing from 'expo-sharing';
-import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@clerk/clerk-expo';
@@ -67,7 +68,6 @@ import {
     timeAgo,
 } from '../../../lib/roadmapTemplates';
 
-const HERO_GRADIENT = ['rgba(2,6,23,0.25)', 'rgba(2,6,23,0.05)', 'rgba(2,6,23,0.55)', 'rgba(2,6,23,0.92)'] as const;
 
 /** Where this template's scheduled local-notification ids live, so they can be cancelled later. */
 const reminderStorageKey = (templateId: string) => `edutu_template_reminders_${templateId}`;
@@ -491,7 +491,7 @@ export default function RoadmapTemplateDetailScreen() {
 
     return (
         <View style={[styles.screen, { backgroundColor: colors.background }]}>
-            <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.screen}>
+            <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.screen}>
                 <ScrollView
                     style={styles.screen}
                     contentContainerStyle={{ paddingBottom: insets.bottom + 128 }}
@@ -508,7 +508,7 @@ export default function RoadmapTemplateDetailScreen() {
                                 <MetaIcon size={64} color={accent} />
                             </View>
                         )}
-                        <LinearGradient colors={HERO_GRADIENT} style={styles.heroGradient}>
+                        <View style={[styles.heroGradient, { backgroundColor: withAlpha(visualTokens.imageScrim, 0.68) }]}>
                             <TouchableOpacity
                                 style={styles.backButton}
                                 onPress={() => router.back()}
@@ -541,7 +541,7 @@ export default function RoadmapTemplateDetailScreen() {
                                     </View>
                                 </View>
                             </View>
-                        </LinearGradient>
+                        </View>
                     </ImageBackground>
 
                     {/* ------------------------------------------- stats strip */}
@@ -882,9 +882,9 @@ export default function RoadmapTemplateDetailScreen() {
 const styles = StyleSheet.create({
     screen: { flex: 1 },
     missingWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 24 },
-    missingText: { fontSize: 14, fontWeight: '600' },
+    missingText: { fontSize: 14, fontWeight: '500' },
     missingBack: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 18, paddingVertical: 10 },
-    missingBackText: { fontSize: 13, fontWeight: '800' },
+    missingBackText: { fontSize: 13, fontWeight: '500' },
     hero: { minHeight: 328 },
     heroFallback: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
     // paddingBottom clears the stats card that floats up over the hero
@@ -911,12 +911,12 @@ const styles = StyleSheet.create({
         paddingHorizontal: 10,
         paddingVertical: 5,
     },
-    heroPillText: { color: '#FFFFFF', fontSize: 11, fontWeight: '900', letterSpacing: 0.3 },
-    heroTitle: { color: '#FFFFFF', fontSize: 23, fontWeight: '900', lineHeight: 28 },
+    heroPillText: { color: '#FFFFFF', fontSize: 11, fontWeight: '500', letterSpacing: 0.3 },
+    heroTitle: { color: '#FFFFFF', fontSize: 23, fontWeight: '500', lineHeight: 28 },
     heroAuthorRow: { flexDirection: 'row', alignItems: 'center', gap: 9 },
     heroAuthorCopy: { flex: 1 },
-    heroAuthorName: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '800' },
-    heroAuthorRole: { color: 'rgba(255,255,255,0.75)', fontSize: 11, fontWeight: '600', marginTop: 1 },
+    heroAuthorName: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '500' },
+    heroAuthorRole: { color: 'rgba(255,255,255,0.75)', fontSize: 11, fontWeight: '500', marginTop: 1 },
     avatar: {
         width: 34,
         height: 34,
@@ -924,7 +924,7 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
     },
-    avatarText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
+    avatarText: { color: '#FFFFFF', fontSize: 12, fontWeight: '500' },
     statsCard: {
         flexDirection: 'row',
         marginHorizontal: 16,
@@ -940,17 +940,17 @@ const styles = StyleSheet.create({
     },
     statCell: { flex: 1, alignItems: 'center', gap: 3 },
     statDivider: { width: 1, marginVertical: 4 },
-    statValue: { fontSize: 13, fontWeight: '900' },
-    statLabel: { fontSize: 11, fontWeight: '700' },
+    statValue: { fontSize: 13, fontWeight: '500' },
+    statLabel: { fontSize: 11, fontWeight: '500' },
     section: { paddingHorizontal: 16, marginTop: 26 },
-    sectionTitle: { fontSize: 17, fontWeight: '900' },
+    sectionTitle: { fontSize: 17, fontWeight: '500' },
     sectionHint: { fontSize: 12, lineHeight: 17, marginTop: 4 },
     summary: { fontSize: 13.5, lineHeight: 20, marginTop: 8 },
     outcomesCard: { borderWidth: 1, borderRadius: 18, padding: 14, marginTop: 14, gap: 9 },
-    outcomesTitle: { fontSize: 13, fontWeight: '900', marginBottom: 2 },
+    outcomesTitle: { fontSize: 13, fontWeight: '500', marginBottom: 2 },
     outcomeRow: { flexDirection: 'row', gap: 8 },
     outcomeIcon: { marginTop: 2 },
-    outcomeText: { flex: 1, fontSize: 13, lineHeight: 19, fontWeight: '600' },
+    outcomeText: { flex: 1, fontSize: 13, lineHeight: 19, fontWeight: '500' },
     timeline: { marginTop: 16 },
     timelineRow: { flexDirection: 'row', gap: 11 },
     timelineRail: { alignItems: 'center', width: 32 },
@@ -961,7 +961,7 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
     },
-    stepNumberText: { fontSize: 13, fontWeight: '900' },
+    stepNumberText: { fontSize: 13, fontWeight: '500' },
     railLine: { flex: 1, width: 2, marginVertical: 4, borderRadius: 1 },
     stepCard: {
         flex: 1,
@@ -973,10 +973,10 @@ const styles = StyleSheet.create({
     stepHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
     stepHeaderCopy: { flex: 1 },
     stepMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 },
-    stepWeek: { fontSize: 11, fontWeight: '900', letterSpacing: 0.3 },
+    stepWeek: { fontSize: 11, fontWeight: '500', letterSpacing: 0.3 },
     phasePill: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },
-    phaseText: { fontSize: 11, fontWeight: '900' },
-    stepTitle: { fontSize: 14.5, fontWeight: '900', lineHeight: 19 },
+    phaseText: { fontSize: 11, fontWeight: '500' },
+    stepTitle: { fontSize: 14.5, fontWeight: '500', lineHeight: 19 },
     stepBody: { marginTop: 10, gap: 9 },
     stepGuidance: { fontSize: 13, lineHeight: 20 },
     deliverableRow: {
@@ -987,7 +987,7 @@ const styles = StyleSheet.create({
         paddingHorizontal: 10,
         paddingVertical: 8,
     },
-    deliverableText: { flex: 1, fontSize: 12, fontWeight: '700', lineHeight: 17 },
+    deliverableText: { flex: 1, fontSize: 12, fontWeight: '500', lineHeight: 17 },
     resourceRow: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -1005,8 +1005,8 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
     },
     resourceCopy: { flex: 1 },
-    resourceTitle: { fontSize: 12.5, fontWeight: '800' },
-    resourceHost: { fontSize: 11, fontWeight: '600', marginTop: 1 },
+    resourceTitle: { fontSize: 12.5, fontWeight: '500' },
+    resourceHost: { fontSize: 11, fontWeight: '500', marginTop: 1 },
     libraryList: { marginTop: 14, gap: 9 },
     libraryItem: {
         flexDirection: 'row',
@@ -1021,7 +1021,7 @@ const styles = StyleSheet.create({
     commentsTitle: { flex: 1 },
     composer: { borderWidth: 1, borderRadius: 18, padding: 12, marginTop: 14 },
     composerRatingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 9 },
-    composerLabel: { fontSize: 12, fontWeight: '700' },
+    composerLabel: { fontSize: 12, fontWeight: '500' },
     composerInputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 9 },
     composerInput: {
         flex: 1,
@@ -1047,8 +1047,8 @@ const styles = StyleSheet.create({
     commentHeader: { flexDirection: 'row', alignItems: 'center', gap: 9 },
     commentAvatar: { width: 30, height: 30, borderRadius: 15 },
     commentHeaderCopy: { flex: 1 },
-    commentAuthor: { fontSize: 12.5, fontWeight: '800' },
-    commentTime: { fontSize: 11, fontWeight: '600', marginTop: 1 },
+    commentAuthor: { fontSize: 12.5, fontWeight: '500' },
+    commentTime: { fontSize: 11, fontWeight: '500', marginTop: 1 },
     commentMenuButton: { paddingLeft: 6, paddingVertical: 2 },
     commentBody: { fontSize: 12.5, lineHeight: 19, marginTop: 8 },
     actionBar: {
@@ -1072,7 +1072,7 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         gap: 8,
     },
-    primaryActionText: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '900' },
+    primaryActionText: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '500' },
     iconAction: {
         minHeight: 48,
         borderWidth: 1,
@@ -1082,5 +1082,5 @@ const styles = StyleSheet.create({
         paddingHorizontal: 13,
         gap: 2,
     },
-    iconActionText: { fontSize: 11, fontWeight: '800' },
+    iconActionText: { fontSize: 11, fontWeight: '500' },
 });

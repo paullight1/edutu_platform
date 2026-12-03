@@ -2,14 +2,15 @@ import { useState, useEffect, useContext, createContext, useCallback } from 'rea
 import { useAuth as useClerkAuth, useUser, useSignIn, useSignUp } from '@clerk/clerk-react';
 import type { AppUser } from '../types/user';
 import { getClerkSessionToken, setClerkTokenGetter } from '../lib/clerkToken';
+import { clearSignalQueue } from '../services/signalQueue';
 
 interface AuthContextType {
   user: AppUser | null;
   loading: boolean;
-  signInWithGoogle: () => Promise<void>;
+  signInWithGoogle: (chooseAccount?: boolean) => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   signUpWithEmail: (email: string, password: string, firstName: string, lastName: string) => Promise<void>;
-  signOut: () => Promise<void>;
+  signOut: (redirectUrl?: string) => Promise<void>;
   setUser: React.Dispatch<React.SetStateAction<AppUser | null>>;
 }
 
@@ -56,12 +57,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setLoading(false);
   }, [isLoaded, isSignedIn, clerkUser]);
 
-  const signInWithGoogle = useCallback(async () => {
+  const signInWithGoogle = useCallback(async (chooseAccount = false) => {
     if (!clerkSignIn) throw new Error('Clerk not ready');
     await clerkSignIn.authenticateWithRedirect({
       strategy: 'oauth_google',
       redirectUrl: '/auth/callback',
       redirectUrlComplete: '/dashboard',
+      ...(chooseAccount ? { oidcPrompt: 'select_account' } : {}),
     });
   }, [clerkSignIn]);
 
@@ -89,8 +91,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [clerkSignUp]);
 
-  const signOut = useCallback(async () => {
-    await window.Clerk?.signOut?.();
+  const signOut = useCallback(async (redirectUrl?: string) => {
+    const clerk = window.Clerk;
+    if (!clerk?.signOut) throw new Error('Clerk not ready');
+    clearSignalQueue();
+    await clerk.signOut(redirectUrl ? { redirectUrl } : undefined);
     setUser(null);
   }, []);
 

@@ -153,3 +153,25 @@ describe('getOpportunityWidgetTimeline', () => {
     expect(entries[0].props.deadline).toBe('Rolling deadline');
   });
 });
+
+it('keeps artwork attached to its opportunity as the featured match expires', () => {
+  const now = new Date(2026, 4, 19, 12);
+  const snapshot = {
+    ...baseSnapshot,
+    items: [
+      { ...baseSnapshot.items[0], deadline: '2026-05-19' },
+      { ...baseSnapshot.items[0], id: 'opp-2', title: 'Research fellowship' },
+    ],
+  };
+  const artwork = new Map([
+    ['opp-1', 'file:///widgets/first.jpg'],
+    ['opp-2', 'file:///widgets/second.jpg'],
+  ]);
+
+  const [today, tomorrow] = getOpportunityWidgetTimeline(snapshot, now, { artwork });
+  expect(today.props.imageUri).toBe('file:///widgets/first.jpg');
+  expect(tomorrow.props).toMatchObject({
+    title: 'Research fellowship',
+    imageUri: 'file:///widgets/second.jpg',
+  });
+});

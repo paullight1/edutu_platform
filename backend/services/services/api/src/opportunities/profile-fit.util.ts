@@ -1,3 +1,4 @@
+import { toEligibilityProfile } from "./eligibility-profile.util";
 import type {
   OpportunityPreferenceDto,
   RecommendationQueryDto,
@@ -51,6 +52,23 @@ const EDUCATION_LEVELS: Array<{
     opportunity: /professionals?|early[\s-]?career|mid[\s-]?career/,
   },
 ];
+
+/** Hard eligibility accepts a stated current level, including a subject suffix
+ * such as "MSc Economics". Goals and mixed free text are insufficient. */
+export function applicantEducationLevel(
+  degree: string | null | undefined,
+): string | null {
+  const value = degree?.trim().toLowerCase();
+  if (
+    !value ||
+    !/^(?:high[ -]?school|secondary|undergrad(?:uate)?|bachelor|b\.?sc|grad(?:uate)?|postgrad(?:uate)?|master|m\.?sc|mba|ph\.?d|doctor(?:al|ate)|professional)\b/.test(
+      value,
+    )
+  )
+    return null;
+  const levels = EDUCATION_LEVELS.filter((level) => level.user.test(value));
+  return levels.length === 1 ? levels[0].label : null;
+}
 
 /**
  * Returns the matched education-level label when the member's degree bucket
@@ -114,6 +132,15 @@ const GOAL_TERM_STOPWORDS = new Set([
   "some",
   "goal",
   "goals",
+  "find",
+  "first",
+  "apply",
+  "applying",
+  "seeking",
+  "looking",
+  "receive",
+  "opportunity",
+  "opportunities",
 ]);
 
 function goalTerms(goal: GoalLike): string[] {
@@ -121,6 +148,24 @@ function goalTerms(goal: GoalLike): string[] {
     .toLowerCase()
     .split(/\W+/)
     .filter((term) => term.length > 3 && !GOAL_TERM_STOPWORDS.has(term));
+}
+
+/** Preserve punctuation in skills like C++ while excluding partial words like AI in "training". */
+export function containsProfileTerm(text: string, term: string): boolean {
+  const clean = term.trim().toLowerCase();
+  const wordChar = /[\p{L}\p{N}]/u;
+  if (!wordChar.test(clean) || clean.length > text.length) return false;
+  let start = text.indexOf(clean);
+  while (start !== -1) {
+    const end = start + clean.length;
+    if (
+      !wordChar.test(text.charAt(start - 1)) &&
+      !wordChar.test(text.charAt(end))
+    )
+      return true;
+    start = text.indexOf(clean, start + 1);
+  }
+  return false;
 }
 
 /**
@@ -132,7 +177,7 @@ export function matchedGoals<T extends GoalLike>(
   opportunityText: string,
 ): T[] {
   return (userGoals ?? []).filter((goal) =>
-    goalTerms(goal).some((term) => opportunityText.includes(term)),
+    goalTerms(goal).some((term) => containsProfileTerm(opportunityText, term)),
   );
 }
 
@@ -182,18 +227,18 @@ export function normalizeRankingProfile(
     }
     return [...unique.values()];
   };
+  const eligibility = toEligibilityProfile(profile);
   return {
-    ...profile,
-    country: text(profile.country, stored.country, stored.countryCode),
+    age: eligibility.age,
+    citizenship: eligibility.citizenship,
+    country: text(eligibility.country, stored.country, stored.countryCode),
     fieldOfStudy: text(
       profile.fieldOfStudy,
       profile.field_of_study,
       profile.courseOfStudy,
       profile.major,
-      profile.pursuit,
       stored.fieldOfStudy,
       stored.major,
-      stored.pursuit,
     ),
     degree: text(
       profile.degree,
@@ -202,15 +247,14 @@ export function normalizeRankingProfile(
       stored.degree,
       stored.educationLevel,
       stored.education_level,
+      eligibility.degree,
     ),
-    interests: list(profile.interests, stored.interests),
-    skills: list(profile.skills, stored.skills),
-    ambitions: list(profile.ambitions, stored.ambitions),
+    interests: list(profile.interests ?? stored.interests),
+    skills: list(profile.skills ?? stored.skills),
+    ambitions: list(profile.ambitions ?? stored.ambitions),
     interestedCountries: list(
-      profile.interestedCountries,
-      profile.interested_countries,
-      stored.interestedCountries,
-      stored.interested_countries,
+      profile.interestedCountries ?? profile.interested_countries ??
+        stored.interestedCountries ?? stored.interested_countries,
     ),
   };
 }

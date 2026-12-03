@@ -33,9 +33,10 @@ export function AppleSignInButton({ onError }: { onError?: (message: string) => 
     const [loading, setLoading] = useState(false);
 
     useEffect(() => {
-        void WebBrowser.warmUpAsync();
+        if (Platform.OS !== 'android') return;
+        void WebBrowser.warmUpAsync().catch(() => {});
         return () => {
-            void WebBrowser.coolDownAsync();
+            void WebBrowser.coolDownAsync().catch(() => {});
         };
     }, []);
 

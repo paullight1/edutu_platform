@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Injectable, Logger } from "@nestjs/common";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import {
@@ -5,6 +6,7 @@ import {
   desc,
   eq,
   gte,
+  gt,
   inArray,
   isNotNull,
   notInArray,
@@ -40,11 +42,15 @@ import {
 } from "./recommendation-blender";
 import { TtlCache } from "../common/cache/ttl-cache";
 import {
+  containsProfileTerm,
   matchEducationLevel,
   matchedGoals,
   mergePreferencePatch,
   normalizeRankingProfile,
 } from "./profile-fit.util";
+import { normalizeCategory } from "./opportunity-categorization";
+import { allowsExternalProfileEmbedding } from "./profile-data-sharing.util";
+import { toEligibilityProfile } from "./eligibility-profile.util";
 import { checkEligibility } from "./eligibility.util";
 import {
   HIDDEN_GEM_KIND,
@@ -58,16 +64,10 @@ import {
   PUBLIC_OPPORTUNITY_STATUS,
   PUBLIC_OPPORTUNITY_VERIFICATION_STATUS,
 } from "./opportunity-visibility";
-import { deadlineSlaPenalty } from "./deadline-sla";
 
 // Rollout flag: "hybrid" (embeddings + signals + rules) or "heuristic"
 // (legacy behavior only). Lets the new engine ship dark and flip via env.
 const RECS_ENGINE = (process.env.RECS_ENGINE || "hybrid").toLowerCase();
-// Hard eligibility gate on the feed. Default ON — the scraper-persisted
-// structured eligibility hides opportunities the member cannot enter. Set
-// exactly "false" to disable (feed reverts to no eligibility filtering).
-const RECS_ELIGIBILITY_GATE =
-  (process.env.RECS_ELIGIBILITY_GATE || "true").toLowerCase() !== "false";
 const RECS_ANN_CANDIDATES = (() => {
   const parsed = Number(process.env.RECS_ANN_CANDIDATES);
   return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 1000) : 300;
@@ -95,6 +95,20 @@ const HIDDEN_GEM_OPTIONS = resolveHiddenGemOptions();
 const GLOBAL_ENGAGEMENT_TTL_MS = 10 * 60 * 1000;
 const GLOBAL_ENGAGEMENT_CACHE_KEY = "global";
 
+function matchesPreferredCategory(
+  categories: string[] | undefined,
+  row: RecommendationOpportunity,
+) {
+  const categoryKey = (value: string | null | undefined) =>
+    normalizeCategory(value) ?? value?.trim().toLowerCase();
+  const available = [row.category, row.canonicalCategory, row.type].map(
+    categoryKey,
+  );
+  return (
+    categories?.some((value) => available.includes(categoryKey(value))) ?? false
+  );
+}
+
 type OpportunityRow = typeof opportunities.$inferSelect;
 type PreferenceRow = typeof userOpportunityPreferences.$inferSelect;
 
@@ -118,6 +132,7 @@ type RecommendationOpportunity = Partial<OpportunityRow> &
   };
 
 type RankedOpportunity = RecommendationOpportunity & {
+  hasProfileFit: boolean;
   match: number;
   /** Profile fit only (0-100), free of behavioral/fatigue adjustments. */
   matchFit: number;
@@ -157,7 +172,7 @@ export class OpportunityRankingService {
     model: string;
   }>(30 * 60 * 1000, 300);
   // Short per-user response cache for the authed feed. Keyed by user+params;
-  // per-user key tracking lets a dismiss signal invalidate immediately.
+  // dismissals evict responses for the affected user immediately.
   private readonly responseCache = new TtlCache<
     Awaited<ReturnType<OpportunityRankingService["queryRecommendations"]>>
   >(
@@ -173,7 +188,6 @@ export class OpportunityRankingService {
       Awaited<ReturnType<OpportunityRankingService["queryRecommendations"]>>
     >
   >();
-  private readonly responseCacheKeysByUser = new Map<string, Set<string>>();
   // Cross-user per-opportunity engagement aggregate (30-day window), cached for
   // GLOBAL_ENGAGEMENT_TTL_MS. Single shared key — the map is not user-specific.
   private readonly globalEngagementCache = new TtlCache<Map<string, number>>(
@@ -195,7 +209,7 @@ export class OpportunityRankingService {
     }
   }
 
-  async getUserPreferences(userId: string) {
+  async getUserPreferences(userId: string): Promise<PreferenceRow | null> {
     const [preference] = await db
       .select()
       .from(userOpportunityPreferences)
@@ -343,12 +357,25 @@ export class OpportunityRankingService {
   async getRecommendationsForUser(
     userId: string,
     request: UserRecommendationRequestDto = {},
+    fullCatalog = false,
   ) {
+    // An edit to profile facts or hard preferences must take effect even within
+    // the short feed cache window, including writes from older clients.
+    const [profile, preference, userGoals] = await Promise.all([
+      this.getUserProfile(userId),
+      this.getUserPreferences(userId),
+      this.getUserGoals(userId),
+    ]);
     // Conversational queries (message) are never cached; plain feed requests
     // are cached briefly per user+params to absorb refresh bursts.
     const cacheKey = request.message
       ? null
       : `${userId}:${JSON.stringify({
+          fullCatalog,
+          revision: createHash("sha256")
+            .update(JSON.stringify([profile, preference, userGoals]))
+            .digest("hex"),
+          day: new Date().toISOString().slice(0, 10),
           limit: request.limit ?? null,
           minMatchScore: request.minMatchScore ?? null,
           excludeOpportunityIds: request.excludeOpportunityIds ?? [],
@@ -363,41 +390,27 @@ export class OpportunityRankingService {
       if (inFlight) return inFlight;
     }
 
-    const loadResponse = async () => {
-      const [profile, preference, userGoals] = await Promise.all([
-        this.getUserProfile(userId),
-        this.getUserPreferences(userId),
-        this.getUserGoals(userId),
-      ]);
+    const inFlight = this.queryRecommendations({
+      profile,
+      preferences: this.toPreferenceDto(preference),
+      goals: userGoals,
+      message: request.message,
+      limit: request.limit,
+      minMatchScore: request.minMatchScore,
+      excludeOpportunityIds: request.excludeOpportunityIds,
+      aiRerank: request.aiRerank,
+      fullCatalog,
+      userId,
+    });
 
-      const response = await this.queryRecommendations({
-        profile,
-        preferences: this.toPreferenceDto(preference),
-        goals: userGoals,
-        message: request.message,
-        limit: request.limit,
-        minMatchScore: request.minMatchScore,
-        excludeOpportunityIds: request.excludeOpportunityIds,
-        aiRerank: request.aiRerank,
-        userId,
-      });
-
-      if (cacheKey) {
-        this.responseCache.set(cacheKey, response);
-        const keys = this.responseCacheKeysByUser.get(userId) ?? new Set();
-        keys.add(cacheKey);
-        this.responseCacheKeysByUser.set(userId, keys);
-      }
-
-      return response;
-    };
-
-    if (!cacheKey) return loadResponse();
-
-    const inFlight = loadResponse();
+    if (!cacheKey) return inFlight;
     this.inFlightResponseCache.set(cacheKey, inFlight);
     try {
-      return await inFlight;
+      const response = await inFlight;
+      if (this.inFlightResponseCache.get(cacheKey) === inFlight) {
+        this.responseCache.set(cacheKey, response);
+      }
+      return response;
     } finally {
       if (this.inFlightResponseCache.get(cacheKey) === inFlight) {
         this.inFlightResponseCache.delete(cacheKey);
@@ -407,20 +420,20 @@ export class OpportunityRankingService {
 
   /** Drops every cached feed for a user (called on feed-shaping signals). */
   private invalidateUserResponseCache(userId: string) {
-    const keys = this.responseCacheKeysByUser.get(userId);
-    if (!keys) return;
-    for (const key of keys) this.responseCache.delete(key);
-    this.responseCacheKeysByUser.delete(userId);
+    this.responseCache.deletePrefix(`${userId}:`);
+    for (const key of this.inFlightResponseCache.keys()) {
+      if (key.startsWith(`${userId}:`)) this.inFlightResponseCache.delete(key);
+    }
   }
 
   /** Drops all personalized feeds after a catalog visibility change. */
   invalidateAllResponseCache(): void {
+    this.inFlightResponseCache.clear();
     this.responseCache.clear();
-    this.responseCacheKeysByUser.clear();
   }
 
   async queryRecommendations(
-    request: RecommendationQueryDto & { userId?: string },
+    request: RecommendationQueryDto & { userId?: string; fullCatalog?: boolean },
   ) {
     const startedAt = Date.now();
     const limit = Math.min(Math.max(request.limit || 10, 1), 1000);
@@ -439,7 +452,7 @@ export class OpportunityRankingService {
       profileEmbedding = request.userId
         ? await this.embeddingService.getProfileEmbedding(
             request.userId,
-            profile,
+            { ...profile, settings: { privacy: { dataSharing: allowsExternalProfileEmbedding(request.profile) } } },
             preferences,
           )
         : await this.resolveQueryEmbedding(profile, preferences);
@@ -453,7 +466,7 @@ export class OpportunityRankingService {
               profileEmbedding.model,
               excludeIds,
             )
-          : this.fetchCandidateOpportunities(excludeIds),
+          : request.fullCatalog ? [] : this.fetchCandidateOpportunities(excludeIds),
         request.userId
           ? this.getDismissedOpportunityIds(request.userId)
           : Promise.resolve([] as string[]),
@@ -475,61 +488,53 @@ export class OpportunityRankingService {
     // O(1) membership instead of Array.includes per candidate (was O(n·m)).
     const dismissedIdSet = new Set(dismissedIds);
 
-    const eligibilityProfile = this.toEligibilityProfile(profile);
+    const eligibilityProfile = toEligibilityProfile(profile);
 
-    const scored = rows
-      .filter((row) => !dismissedIdSet.has(row.id))
-      // Hard eligibility gate: drop opportunities the member cannot enter.
-      // Defensive — checkEligibility never throws and fails open on any
-      // malformed/legacy/absent eligibility jsonb.
-      .filter(
-        (row) =>
-          !RECS_ELIGIBILITY_GATE ||
-          checkEligibility(row.eligibility, eligibilityProfile).eligible,
-      )
-      .map((row) => {
-        const ranked = this.rankCandidate(row, {
-          profile,
-          preferences,
-          goals,
-          message: request.message || "",
-          signalScore: signalScores.get(row.id),
-          categoryAffinities,
-          useBlender: Boolean(profileEmbedding),
-        });
-        // Deadline SLA: deprioritize (never drop) active rows with no date and
-        // no explicit rolling classification once past the grace window, so the
-        // top rails favor opportunities whose deadline we can actually stand behind.
-        const rowAny = row as Record<string, unknown>;
-        const metadata = (rowAny.metadata ?? null) as Record<
-          string,
-          unknown
-        > | null;
-        const penalty = deadlineSlaPenalty({
-          hasDate: Boolean(row.deadline || rowAny.close_date),
-          confidence: metadata?.deadline_confidence as string | undefined,
-          firstSeenAt: (rowAny.first_seen_at ?? rowAny.firstSeenAt) as
-            | string
-            | Date
-            | null
-            | undefined,
-        });
-        if (penalty > 0) {
-          ranked.match = Math.max(0, ranked.match - penalty);
-          if (!ranked.matchRisks.includes("Deadline unconfirmed")) {
-            ranked.matchRisks = [...ranked.matchRisks, "Deadline unconfirmed"];
-          }
-        }
-        return ranked;
-      });
+    let candidates = 0;
+    let eligible = 0;
+    let relevant = 0;
+    let ranked: RankedOpportunity[] = [];
+    const scorePage = (page: RecommendationOpportunity[]) => {
+      const eligibleRows = page
+        .filter((row) => !dismissedIdSet.has(row.id))
+        .filter(
+          (row) =>
+            this.canRecommendNow(row, preferences) &&
+            checkEligibility(row.eligibility, eligibilityProfile, row).status ===
+              "matched",
+        );
+      const scored = eligibleRows
+        .map((row) =>
+          this.rankCandidate(row, {
+            profile,
+            preferences,
+            goals,
+            message: request.message || "",
+            signalScore: signalScores.get(row.id),
+            categoryAffinities,
+            useBlender: Boolean(profileEmbedding),
+          }),
+        )
+        .filter((row) => row.hasProfileFit);
 
-    // Hidden-gem pass: annotate + boost strong-fit, low-competition listings
-    // BEFORE the sort so gems actually rise. No-op when disabled or when the
-    // engagement map is empty (query degraded) — the feed is never broken.
-    let ranked = annotateHiddenGems(scored, engagement, HIDDEN_GEM_OPTIONS)
-      .filter((row) => row.match >= minMatchScore)
-      .sort((a, b) => b.match - a.match)
-      .slice(0, limit * 2);
+      candidates += page.length;
+      eligible += eligibleRows.length;
+      relevant += scored.length;
+      ranked = ranked.concat(annotateHiddenGems(scored, engagement, HIDDEN_GEM_OPTIONS))
+        .filter(row => row.match >= minMatchScore)
+        .sort((a, b) => b.match - a.match || a.id.localeCompare(b.id))
+        .slice(0, limit * 2);
+    };
+    if (request.fullCatalog && request.userId) {
+      // ANN supplies similarity for the nearest rows. The full pass still checks
+      // older, unembedded and differently embedded opportunities for eligibility.
+      const similarity = new Map(rows.map(row => [row.id, row.semantic_similarity] as const));
+      for await (const page of this.dashboardCatalogPages()) {
+        scorePage(page.map(row => ({ ...row, semantic_similarity: similarity.get(row.id) ?? null })));
+      }
+    } else {
+      scorePage(rows);
+    }
 
     // The ranking above serves every request. The LLM re-rank is an optional
     // refinement that costs a provider round-trip, so it is gated: opt-in via
@@ -548,25 +553,31 @@ export class OpportunityRankingService {
       ranked = ranked.slice(0, limit);
     }
 
-    const opportunitiesWithShape = ranked.slice(0, limit).map((row) => ({
-      ...row,
-      match_reasons: row.matchReasons,
-      match_risks: row.matchRisks,
-      ai_summary: row.aiSummary,
-      ai_tags: row.aiTags,
-      // Additive contract extensions (clients may ignore them safely).
-      match_components: row.matchComponents ?? null,
-      match_fit: row.matchFit,
-      match_reason_details: this.toReasonDetails(row),
-      engine,
-    }));
+    const opportunitiesWithShape = ranked
+      .filter((row) => row.match >= minMatchScore)
+      .slice(0, limit)
+      .map(({ hasProfileFit, ...row }) => ({
+        ...row,
+        eligibility_status: "matched" as const,
+        match_reasons: row.matchReasons,
+        match_risks: row.matchRisks,
+        ai_summary: row.aiSummary,
+        ai_tags: row.aiTags,
+        // Additive contract extensions (clients may ignore them safely).
+        match_components: row.matchComponents ?? null,
+        match_fit: row.matchFit,
+        match_reason_details: this.toReasonDetails(row),
+        engine,
+      }));
 
     this.logger.log(
-      `recs engine=${engine} user=${request.userId || "anon"} candidates=${rows.length} returned=${opportunitiesWithShape.length} ms=${Date.now() - startedAt}`,
+      `recs engine=${engine} user=${request.userId || "anon"} candidates=${candidates} eligibility_passed=${eligible} relevant=${relevant} returned=${opportunitiesWithShape.length} ms=${Date.now() - startedAt}`,
     );
 
     return {
+      ...(request.fullCatalog ? { reviewedCandidates: candidates } : {}),
       opportunities: opportunitiesWithShape,
+      eligibility_policy: "profile_checked_v1" as const,
       profile,
       preferences,
       count: opportunitiesWithShape.length,
@@ -580,7 +591,8 @@ export class OpportunityRankingService {
    */
   async scoreOpportunitiesForUser(userId: string, opportunityIds: string[]) {
     const ids = Array.from(new Set(opportunityIds)).slice(0, 50);
-    if (!ids.length) return { scores: [], count: 0 };
+    if (!ids.length)
+      return { scores: [], count: 0, eligibility_policy: "profile_checked_v1" };
 
     const [profile, preference, userGoals] = await Promise.all([
       this.getUserProfile(userId),
@@ -609,7 +621,7 @@ export class OpportunityRankingService {
     ]);
 
     const engine = profileEmbedding ? "hybrid_v2" : "heuristic_v1";
-    const eligibilityProfile = this.toEligibilityProfile(profile);
+    const eligibilityProfile = toEligibilityProfile(profile);
     const scores = rows.map((row) => {
       const ranked = this.rankCandidate(row, {
         profile,
@@ -622,29 +634,37 @@ export class OpportunityRankingService {
       });
       // Detail path never hides ineligible items — it surfaces the reason as
       // a risk so the client's "Worth checking" list explains the mismatch.
-      const { eligible, blockers } = checkEligibility(
+      const verdict = checkEligibility(
         row.eligibility,
         eligibilityProfile,
+        row,
       );
-      const matchRisks = eligible
-        ? ranked.matchRisks
-        : [
-            ...blockers.map((blocker) => `Eligibility: ${blocker}`),
-            ...ranked.matchRisks,
-          ];
+      const showScore =
+        verdict.status === "matched" &&
+        ranked.hasProfileFit &&
+        this.canRecommendNow(row, preferences);
+      const matchRisks = [...verdict.blockers, ...verdict.unknowns].map(
+        (reason) => `Eligibility: ${reason}`,
+      );
       return {
         id: row.id,
-        match_score: ranked.match,
-        match_fit: ranked.matchFit,
-        match_reasons: ranked.matchReasons,
-        match_risks: matchRisks,
-        match_reason_details: this.toReasonDetails(ranked),
+        eligibility_status: verdict.status,
+        match_score: showScore ? ranked.match : 0,
+        match_fit: showScore ? ranked.matchFit : 0,
+        match_reasons: showScore ? ranked.matchReasons : [],
+        match_risks: [...matchRisks, ...ranked.matchRisks],
+        match_reason_details: showScore ? this.toReasonDetails(ranked) : [],
         match_components: ranked.matchComponents ?? null,
         engine,
       };
     });
 
-    return { scores, count: scores.length, engine };
+    return {
+      scores,
+      count: scores.length,
+      engine,
+      eligibility_policy: "profile_checked_v1",
+    };
   }
 
   /**
@@ -905,6 +925,41 @@ export class OpportunityRankingService {
     }
   }
 
+  private async *dashboardCatalogPages(): AsyncGenerator<RecommendationOpportunity[]> {
+    const size = 250;
+    const today = new Date().toISOString().slice(0, 10);
+    let after: string | undefined;
+    for (;;) {
+      let page: RecommendationOpportunity[];
+      if (this.supabase) {
+        // Keep embeddings, source HTML and search vectors out of the paged transfer.
+        let query = this.supabase.from("opportunities")
+          .select("id,title,summary,description,category,canonical_category,type,organization,location,is_remote,application_url,apply_url,source_url,image_url,tags,eligibility,eligibility_criteria,requirements,skills,benefits,funding_type,target_region,stipend,currency,open_date,close_date,deadline,source,metadata,status,created_at,updated_at")
+          .eq("status", PUBLIC_OPPORTUNITY_STATUS)
+          .eq("verification_status", PUBLIC_OPPORTUNITY_VERIFICATION_STATUS)
+          .is("duplicate_of", null)
+          .eq("eligibility->>rules_complete", "true")
+          .or(`close_date.gte.${today},close_date.is.null`)
+          .order("id").limit(size);
+        if (after) query = query.gt("id", after);
+        const { data, error } = await query;
+        if (error) throw new Error("The recommendation catalog could not be loaded.");
+        page = (data ?? []).map(row => this.normalizeCanonicalRow(row));
+      } else {
+        page = await db.select().from(opportunities).where(and(
+          discoverableOpportunityConditions(opportunities),
+          sql`${opportunities.eligibility}->>'rules_complete' = 'true'`,
+          or(gte(opportunities.closeDate, today), sql`${opportunities.closeDate} is null`),
+          after ? gt(opportunities.id, after) : undefined,
+        )).orderBy(opportunities.id).limit(size).execute();
+      }
+      if (!page.length) return;
+      yield page;
+      after = page[page.length - 1].id;
+      // PostgREST can enforce a smaller page size than requested. Continue until empty.
+    }
+  }
+
   private async fetchCandidateOpportunities(excludeIds: string[]) {
     if (this.supabase) {
       const today = new Date().toISOString().slice(0, 10);
@@ -913,6 +968,7 @@ export class OpportunityRankingService {
         .select("*")
         .eq("status", PUBLIC_OPPORTUNITY_STATUS)
         .eq("verification_status", PUBLIC_OPPORTUNITY_VERIFICATION_STATUS)
+        .is("duplicate_of", null)
         .or(`close_date.gte.${today},close_date.is.null`)
         .order("updated_at", { ascending: false })
         .limit(1000);
@@ -981,7 +1037,7 @@ export class OpportunityRankingService {
     const isRemote =
       row.is_remote ??
       row.isRemote ??
-      /remote|online|virtual|worldwide|global/i.test(row.location || "");
+      /\b(remote|online|virtual)\b/i.test(row.location || "");
 
     return {
       ...row,
@@ -1003,6 +1059,8 @@ export class OpportunityRankingService {
       fundingType,
       targetRegion,
       deadline: deadline ? new Date(deadline) : null,
+      openDate: row.open_date ?? row.openDate ?? null,
+      closeDate: row.close_date ?? row.closeDate ?? null,
       sourceUrl: row.source_url || metadata.source_url || null,
       applyUrl,
       imageUrl: row.image_url || null,
@@ -1130,24 +1188,44 @@ export class OpportunityRankingService {
     return scores;
   }
 
-  /**
-   * Maps either profile shape the pipeline sees — the inline
-   * RecommendationQueryDto profile or a raw `profiles` DB row — onto the flat
-   * shape `checkEligibility` expects. Accepts both camelCase (`dateOfBirth`)
-   * and snake_case (`date_of_birth`) DOB keys.
-   */
-  private toEligibilityProfile(
-    profile: RecommendationQueryDto["profile"] | Record<string, unknown> | null,
+  private canRecommendNow(
+    row: RecommendationOpportunity,
+    preferences: OpportunityPreferenceDto | null,
   ) {
-    const p = (profile ?? {}) as Record<string, unknown>;
-    const age = typeof p.age === "number" ? p.age : null;
-    const dob = p.dateOfBirth ?? p.date_of_birth ?? null;
-    return {
-      country: typeof p.country === "string" ? p.country : null,
-      age,
-      dateOfBirth: typeof dob === "string" ? dob : null,
-      degree: typeof p.degree === "string" ? p.degree : null,
-    };
+    if (matchesPreferredCategory(preferences?.excludedCategories, row))
+      return false;
+    if (
+      preferences?.remoteOnly &&
+      (row.isRemote !== true ||
+        (row.source === "scraper" &&
+          !/\b(remote|online|virtual)\b/i.test(row.location ?? "")))
+    )
+      return false;
+
+    const deadlineConfidence = row.metadata?.deadline_confidence;
+    if (
+      row.metadata?.deadline_needs_review === true ||
+      deadlineConfidence === "inferred"
+    )
+      return false;
+    const today = new Date().toISOString().slice(0, 10);
+    if (row.openDate && String(row.openDate).slice(0, 10) > today) return false;
+    const deadlines = [row.deadline, row.closeDate].filter(
+      (value) => value != null,
+    );
+    if (!deadlines.length)
+      return (
+        row.metadata?.deadline_confidence === "rolling" &&
+        !preferences?.maxDeadlineDays
+      );
+    const end = Math.min(
+      ...deadlines.map((value) => new Date(value!).getTime()),
+    );
+    if (!Number.isFinite(end) || end < Date.parse(today)) return false;
+    return (
+      !preferences?.maxDeadlineDays ||
+      end <= Date.parse(today) + preferences.maxDeadlineDays * 86_400_000
+    );
   }
 
   private async getUserProfile(userId: string) {
@@ -1155,14 +1233,22 @@ export class OpportunityRankingService {
       .select()
       .from(profiles)
       .where(matchProfileUserId(profiles.userId, userId))
+      .orderBy(sql`case when ${profiles.userId} = ${userId} then 1 else 0 end`)
+      .limit(1)
       .execute();
 
-    return normalizeRankingProfile(profile);
+    if (!profile) return null;
+    // Keep the embedding consent bit inside the authenticated pipeline. The
+    // normalized recommendation response contains only matching facts.
+    return {
+      ...normalizeRankingProfile(profile),
+      settings: { privacy: { dataSharing: allowsExternalProfileEmbedding(profile) } },
+    };
   }
 
   private async getUserGoals(userId: string) {
     return db
-      .select()
+      .select({ title: goals.title, description: goals.description })
       .from(goals)
       .where(eq(goals.userId, userId))
       .limit(5)
@@ -1300,6 +1386,7 @@ export class OpportunityRankingService {
       ...(row as RecommendationOpportunity),
       match,
       matchFit,
+      hasProfileFit: fit.hasProfileFit,
       matchReasons: finalReasons,
       matchRisks: risks.slice(0, 3),
       // Honest fields: summary is LLM-written at ingestion; tags come from
@@ -1319,7 +1406,7 @@ export class OpportunityRankingService {
   }
 
   /** Structured reasons for clients that render icons per reason kind. */
-  private toReasonDetails(row: RankedOpportunity) {
+  private toReasonDetails(row: Pick<RankedOpportunity, "matchReasons">) {
     return row.matchReasons.map((label, index) => ({
       kind: this.classifyReasonKind(label),
       label,
@@ -1397,7 +1484,7 @@ export class OpportunityRankingService {
     preferences: OpportunityPreferenceDto | null,
     userGoals: RecommendationQueryDto["goals"],
     message: string,
-  ): ProfileFit & { rawScore: number } {
+  ): ProfileFit & { rawScore: number; hasProfileFit: boolean } {
     const reasons: string[] = [];
     const risks: string[] = [];
     let score = 20;
@@ -1405,6 +1492,11 @@ export class OpportunityRankingService {
     const opportunityText = [
       opportunity.title,
       opportunity.description,
+      ...(Array.isArray(opportunity.eligibility?.fields_of_study)
+        ? opportunity.eligibility.fields_of_study
+        : []),
+      ...(opportunity.skills ?? []),
+      ...(opportunity.tags ?? []),
       opportunity.eligibilityCriteria,
       opportunity.fundingType,
       opportunity.targetRegion,
@@ -1415,14 +1507,18 @@ export class OpportunityRankingService {
       .join(" ")
       .toLowerCase();
 
-    if (preferences?.excludedCategories?.includes(opportunity.category || "")) {
+    if (
+      matchesPreferredCategory(preferences?.excludedCategories, opportunity)
+    ) {
       score -= 30;
       risks.push("Matches a category the user has previously deprioritized.");
     }
 
-    if (
-      preferences?.preferredCategories?.includes(opportunity.category || "")
-    ) {
+    const preferredCategory = matchesPreferredCategory(
+      preferences?.preferredCategories,
+      opportunity,
+    );
+    if (preferredCategory) {
       score += 18;
       reasons.push(`Matches preferred category: ${opportunity.category}.`);
     }
@@ -1479,7 +1575,7 @@ export class OpportunityRankingService {
     }
 
     const skillHits = (profile?.skills || []).filter((skill) =>
-      opportunityText.includes(skill.toLowerCase()),
+      containsProfileTerm(opportunityText, skill),
     );
     if (skillHits.length) {
       score += Math.min(20, skillHits.length * 6);
@@ -1489,7 +1585,7 @@ export class OpportunityRankingService {
     }
 
     const preferenceSkillHits = (preferences?.preferredSkills || []).filter(
-      (skill) => opportunityText.includes(skill.toLowerCase()),
+      (skill) => containsProfileTerm(opportunityText, skill),
     );
     if (preferenceSkillHits.length) {
       score += Math.min(14, preferenceSkillHits.length * 5);
@@ -1499,7 +1595,7 @@ export class OpportunityRankingService {
     }
 
     const interestHits = (profile?.interests || []).filter((interest) =>
-      opportunityText.includes(interest.toLowerCase()),
+      containsProfileTerm(opportunityText, interest),
     );
     if (interestHits.length) {
       score += Math.min(15, interestHits.length * 4);
@@ -1513,7 +1609,10 @@ export class OpportunityRankingService {
       profile?.field_of_study ||
       profile?.courseOfStudy ||
       profile?.major;
-    if (fieldOfStudy && opportunityText.includes(fieldOfStudy.toLowerCase())) {
+    const fieldMatches = Boolean(
+      fieldOfStudy && containsProfileTerm(opportunityText, fieldOfStudy),
+    );
+    if (fieldMatches) {
       score += 12;
       reasons.push(`Relevant to field of study: ${fieldOfStudy}.`);
     }
@@ -1620,6 +1719,17 @@ export class OpportunityRankingService {
     }
 
     return {
+      hasProfileFit: Boolean(
+        skillHits.length ||
+        interestHits.length ||
+        preferenceSkillHits.length ||
+        fieldMatches ||
+        goalHits.length ||
+        preferredCategory ||
+        preferences?.preferredOpportunityTypes?.includes(
+          opportunity.type ?? "",
+        ),
+      ),
       rawScore: score,
       fit01: Math.max(0, Math.min(1, score / 100)),
       reasons: reasons.slice(0, 4),

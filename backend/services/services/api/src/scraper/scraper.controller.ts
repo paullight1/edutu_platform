@@ -144,10 +144,11 @@ export class ScraperController {
 
   @Post("backfill")
   @Throttle({ default: { limit: 12, ttl: 3600000 } })
-  async backfill(@Body() body: { limit?: number }) {
+  async backfill(@Body() body: { limit?: number; eligibilityOnly?: boolean }) {
     try {
       return await this.scraperService.backfillIncompleteOpportunities(
         body?.limit,
+        body?.eligibilityOnly === true,
       );
     } catch (error: any) {
       this.logger.error(`Backfill failed: ${error.message}`);

@@ -115,7 +115,7 @@ describe("mergePreferencePatch", () => {
 });
 
 describe("normalizeRankingProfile", () => {
-  it("preserves explicit profile values and combines distinct saved interests", () => {
+  it("uses explicit profile values ahead of stale onboarding answers", () => {
     expect(
       normalizeRankingProfile({
         country: "Ghana",
@@ -130,8 +130,20 @@ describe("normalizeRankingProfile", () => {
     ).toMatchObject({
       country: "Ghana",
       fieldOfStudy: "Economics",
-      interests: ["robotics", "Python"],
+      interests: ["Robotics"],
     });
+  });
+
+  it("keeps unrelated account data out of matches and preserves an explicit clear", () => {
+    const profile = normalizeRankingProfile({
+      fullName: "Private name", email: "private@example.org", dateOfBirth: "2000-03-01",
+      settings: { private: true }, interests: [],
+      preferences: { pursuit: "MSc", interests: ["old interest"], nationality: "Kenya" },
+    });
+    expect(profile).toMatchObject({ interests: [], citizenship: "Kenya", age: expect.any(Number) });
+    expect(profile?.fieldOfStudy).toBeUndefined();
+    for (const key of ["email", "settings", "fullName", "preferences", "dateOfBirth"])
+      expect(profile).not.toHaveProperty(key);
   });
 
   it("ignores malformed stored arrays and blank terms instead of matching everything", () => {

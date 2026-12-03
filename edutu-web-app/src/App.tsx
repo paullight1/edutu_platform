@@ -116,6 +116,7 @@ const CoachPage = lazy(() => import("./features/ai-coach/CoachPage"));
 const CoachSheet = lazy(() => import("./features/ai-coach/CoachSheet"));
 const CvPage = lazy(() => import("./features/cv/CvPage"));
 const DocumentsPage = lazy(() => import("./features/documents/DocumentsPage"));
+const WhatsAppSettingsPage = lazy(() => import("./components/WhatsAppSettingsPage"));
 const SavedSearchesPage = lazy(() => import("./features/saved-searches/SavedSearchesPage"));
 const GoalsPage = lazy(() => import("./features/goals/GoalsPage"));
 const CopilotPage = lazy(() => import("./features/copilot/CopilotPage"));
@@ -561,17 +562,6 @@ function App() {
   useAbsoluteSessionTimeout(signOut);
 
   useEffect(() => {
-    // Warm the opportunity cache at boot (dynamic import keeps the service
-    // out of the entry chunk) so the first feed screen paints from cache.
-    const warmup = window.setTimeout(() => {
-      void import("./services/opportunities")
-        .then((module) => module.fetchOpportunities())
-        .catch(() => {});
-    }, 300);
-    return () => window.clearTimeout(warmup);
-  }, []);
-
-  useEffect(() => {
     if (isSignedIn) return;
 
     return scheduleAuthChunkPrefetch(() => {
@@ -892,6 +882,10 @@ function App() {
                 <PersonalizationScreen />
               </ProtectedRoute>
             }
+          />
+          <Route
+            path="/whatsapp"
+            element={<ProtectedRoute><WhatsAppSettingsPage /></ProtectedRoute>}
           />
           <Route
             path="/settings"

@@ -36,4 +36,21 @@ describe("OpportunityRankingService request deduplication", () => {
       { opportunities: [], profile: {}, preferences: null, count: 0 },
     ]);
   });
+  it("re-evaluates a changed profile even during the response cache TTL", async () => {
+    const service = new OpportunityRankingService({} as never, {} as never);
+    const readProfile = jest
+      .spyOn(service as any, "getUserProfile")
+      .mockResolvedValue({ age: 18 });
+    jest.spyOn(service, "getUserPreferences").mockResolvedValue(null);
+    jest.spyOn(service as any, "getUserGoals").mockResolvedValue([]);
+    const query = jest
+      .spyOn(service, "queryRecommendations")
+      .mockResolvedValue({ opportunities: [] } as never);
+    await service.getRecommendationsForUser("user-1");
+    await service.getRecommendationsForUser("user-1");
+    readProfile.mockResolvedValue({ age: 30 });
+    await service.getRecommendationsForUser("user-1");
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(query.mock.calls[1][0].profile?.age).toBe(30);
+  });
 });

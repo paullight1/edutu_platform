@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import {
   Modal,
   Pressable,
@@ -13,27 +13,23 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Check, ShieldCheck } from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';
 import {
-  DEFAULT_PRICING,
   type PricingConfig,
-  effectivePrice,
-  formatMoney,
 } from '../../lib/pricing';
-import { fetchMobileControlConfig } from '../../lib/mobileControl';
 
 export interface UpgradeSheetProps {
   visible: boolean;
   onClose: () => void;
   /** Optional context line, e.g. "You've run out of credits". */
   reason?: string;
-  /** Optional pre-fetched pricing; otherwise fetched once (falls back to defaults). */
+  /** Retained for callers; purchasable prices are loaded by the full paywall. */
   pricing?: PricingConfig;
 }
 
 // Feature keys live in the home namespace under paywall.features.*.
 const SHEET_FEATURES = [
-  'paywall.features.unlimitedAi',
+  'paywall.features.premiumTemplates',
   'paywall.features.aiTailoring',
-  'paywall.features.priorityTools',
+  'paywall.features.pdfExport',
 ];
 
 /**
@@ -41,31 +37,11 @@ const SHEET_FEATURES = [
  * dark scrim. Purely presentational: the UPGRADE button routes to /paywall,
  * where the real purchase logic lives.
  */
-export function UpgradeSheet({ visible, onClose, reason, pricing: pricingProp }: UpgradeSheetProps) {
+export function UpgradeSheet({ visible, onClose, reason }: UpgradeSheetProps) {
   const { t } = useTranslation('home');
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const [fetchedPricing, setFetchedPricing] = useState<PricingConfig | null>(null);
-
-  // Admin pricing (same source as the paywall); silent fallback to defaults.
-  // Fetched only once the sheet is actually opened — the provider keeps this
-  // component permanently mounted, so an unconditional fetch would hit the
-  // control endpoint on every app launch for a sheet most users never see.
-  useEffect(() => {
-    if (pricingProp || !visible) return;
-    let cancelled = false;
-    fetchMobileControlConfig()
-      .then((config) => { if (!cancelled) setFetchedPricing(config.pricing); })
-      .catch(() => { /* keep defaults */ });
-    return () => { cancelled = true; };
-  }, [pricingProp, visible]);
-
-  const pricing = pricingProp ?? fetchedPricing ?? DEFAULT_PRICING;
-
-  const priceLine = t('paywall.upgradeSheet.priceLine', {
-    monthly: formatMoney(effectivePrice(pricing, 'monthly'), pricing.currency),
-    weekly: formatMoney(effectivePrice(pricing, 'weekly'), pricing.currency),
-  });
+  const priceLine = t('paywall.comparePlans', { defaultValue: 'Compare Lite, Pro and Scholar plans with current prices.' });
 
   const handleUpgrade = () => {
     onClose();

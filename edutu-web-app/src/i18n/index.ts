@@ -37,12 +37,14 @@ const STORAGE_KEY = 'edutu-language';
 
 const isSupportedLanguage = (
     value: string | null | undefined,
-): value is SupportedLanguage => !!value && value in LANGUAGE_CONFIG;
+): value is SupportedLanguage => !!value && Object.prototype.hasOwnProperty.call(LANGUAGE_CONFIG, value);
 
 const detectLanguage = (): SupportedLanguage => {
     if (typeof window !== 'undefined') {
-        const saved = window.localStorage.getItem(STORAGE_KEY);
-        if (isSupportedLanguage(saved)) return saved;
+        try {
+            const saved = window.localStorage.getItem(STORAGE_KEY);
+            if (isSupportedLanguage(saved)) return saved;
+        } catch { /* Browser storage can be disabled. */ }
 
         if (typeof navigator !== 'undefined' && navigator.language) {
             const browserLang = navigator.language.split('-')[0];
@@ -80,20 +82,32 @@ i18n.use(initReactI18next).init({
     },
 });
 
-applyDocumentLanguage(detectLanguage());
+applyDocumentLanguage(getResolvedLanguage());
+i18n.on('languageChanged', () => applyDocumentLanguage(getResolvedLanguage()));
+
+function getResolvedLanguage(): SupportedLanguage {
+    const code = i18n.language?.split('-')[0];
+    return isSupportedLanguage(code) ? code : 'en';
+}
+
+const syncStoredLanguage = (event: StorageEvent) => {
+    if (event.key === STORAGE_KEY && isSupportedLanguage(event.newValue)) {
+        void i18n.changeLanguage(event.newValue);
+    }
+};
+if (typeof window !== 'undefined') {
+    window.addEventListener('storage', syncStoredLanguage);
+    import.meta.hot?.dispose(() => window.removeEventListener('storage', syncStoredLanguage));
+}
 
 export const changeLanguage = (lang: SupportedLanguage) => {
     void i18n.changeLanguage(lang);
     if (typeof window !== 'undefined') {
-        window.localStorage.setItem(STORAGE_KEY, lang);
+        try { window.localStorage.setItem(STORAGE_KEY, lang); } catch { /* Keep the choice for this session. */ }
     }
-    applyDocumentLanguage(lang);
 };
 
-export const getCurrentLanguage = (): SupportedLanguage => {
-    const current = i18n.language?.split('-')[0];
-    return isSupportedLanguage(current) ? current : 'en';
-};
+export const getCurrentLanguage = getResolvedLanguage;
 
 export const getAvailableLanguages = (): SupportedLanguageOption[] => supportedLanguages;
 

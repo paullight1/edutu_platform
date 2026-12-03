@@ -1,5 +1,6 @@
+import { SearchField } from '../../../components/ui/SearchField';
 import React, { useState, useMemo } from 'react';
-import { View, ScrollView, StyleSheet, Dimensions, Text, TouchableOpacity, TextInput } from 'react-native';
+import { View, ScrollView, StyleSheet, Dimensions, Text, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useUser } from '@clerk/clerk-expo';
 import { useTranslation } from 'react-i18next';
@@ -8,7 +9,7 @@ import { useTheme } from '../../../components/context/ThemeContext';
 import { supabase } from '../../../lib/supabase';
 import { useGoals } from '@edutu/core/src/hooks/useGoals';
 import { GoalCard, useFilteredGoals } from '../../../components/goals';
-import { Map, Search, X, Grid, List } from 'lucide-react-native';
+import { Map, Grid, List } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { BrandedLoader } from '../../../components/ui/BrandedLoader';
 
@@ -72,7 +73,7 @@ export default function AllRoadmapsScreen() {
     if (isLoading) {
         return (
             <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-                <ScreenHeader title={t('allRoadmaps.title')} showBack />
+                <ScreenHeader flat title={t('allRoadmaps.title')} showBack />
                 <View style={styles.loadingContainer}>
                     <BrandedLoader label={t('roadmaps.loading')} />
                 </View>
@@ -82,28 +83,17 @@ export default function AllRoadmapsScreen() {
 
     return (
         <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-            <ScreenHeader
+            <ScreenHeader flat
                 title={t('allRoadmaps.title')}
                 showBack
                 subtitle={t('allRoadmaps.goalCount', { count: roadmapGoals.length })}
             />
 
-            {/* Search and View Toggle */}
+            <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled">
             <View style={styles.toolbar}>
-                <View style={[styles.searchBar, { backgroundColor: inputBg, borderColor }]}>
-                    <Search size={18} color={textSecondary} />
-                    <TextInput
-                        style={[styles.searchInput, { color: textPrimary }]}
-                        placeholder={t('roadmaps.searchPlaceholder')}
-                        placeholderTextColor={textSecondary}
-                        value={searchTerm}
-                        onChangeText={setSearchTerm}
-                    />
-                    {searchTerm.length > 0 && (
-                        <TouchableOpacity onPress={() => setSearchTerm('')} style={styles.clearBtn}>
-                            <X size={16} color={textSecondary} />
-                        </TouchableOpacity>
-                    )}
+                <View style={{ flex: 1 }}>
+                    <SearchField placeholder={t('roadmaps.searchPlaceholder')} value={searchTerm}
+                        onChangeText={setSearchTerm} onClear={searchTerm ? () => setSearchTerm('') : undefined} />
                 </View>
                 <View style={[styles.viewToggle, { backgroundColor: inputBg, borderColor }]}>
                     <TouchableOpacity
@@ -121,7 +111,7 @@ export default function AllRoadmapsScreen() {
                 </View>
             </View>
 
-            <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+
                 {roadmapGoals.length > 0 ? (
                     viewMode === 'grid' ? (
                         Object.entries(groupedByOpportunity).map(([oppTitle, goals]) => (
@@ -203,22 +193,9 @@ const styles = StyleSheet.create({
     toolbar: {
         flexDirection: 'row',
         alignItems: 'center',
-        paddingHorizontal: 16,
-        paddingTop: 12,
-        paddingBottom: 8,
+        marginBottom: 16,
         gap: 10,
     },
-    searchBar: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: 14,
-        height: 44,
-        borderRadius: 12,
-        borderWidth: 1,
-    },
-    searchInput: { flex: 1, fontSize: 14, marginLeft: 10, height: '100%' },
-    clearBtn: { padding: 6 },
     viewToggle: {
         flexDirection: 'row',
         borderRadius: 10,
@@ -240,7 +217,7 @@ const styles = StyleSheet.create({
     },
     groupTitle: {
         fontSize: 16,
-        fontWeight: '700',
+        fontWeight: '500',
         flex: 1,
     },
     groupCount: {
@@ -252,7 +229,7 @@ const styles = StyleSheet.create({
     },
     groupCountText: {
         fontSize: 11,
-        fontWeight: '700',
+        fontWeight: '500',
         color: '#f59e0b',
     },
     grid: {
@@ -267,7 +244,7 @@ const styles = StyleSheet.create({
     },
     emptyTitle: {
         fontSize: 18,
-        fontWeight: 'bold',
+        fontWeight: '500',
         marginTop: 16,
         marginBottom: 8,
     },
@@ -284,5 +261,5 @@ const styles = StyleSheet.create({
         paddingHorizontal: 20,
         paddingVertical: 11,
     },
-    emptyActionText: { fontSize: 13.5, fontWeight: '800' },
+    emptyActionText: { fontSize: 13.5, fontWeight: '500' },
 });

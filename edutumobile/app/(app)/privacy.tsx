@@ -7,7 +7,6 @@ import {
     Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Shield, Lock, Eye, Trash2 } from 'lucide-react-native';
 import { Card } from '../../components/ui/Card';
 import { ScreenHeader } from "../../components/ui/ScreenHeader";
 import { useTheme } from "../../components/context/ThemeContext";
@@ -18,36 +17,28 @@ const PRIVACY_SECTIONS = [
     {
         title: "privacy.sections.dataWeCollect.title",
         desc: "privacy.sections.dataWeCollect.desc",
-        icon: Eye,
-        color: "#3b82f6"
     },
     {
         title: "privacy.sections.howWeUseIt.title",
         desc: "privacy.sections.howWeUseIt.desc",
-        icon: Shield,
-        color: "#3b82f6"
     },
     {
         title: "privacy.sections.dataProtection.title",
         desc: "privacy.sections.dataProtection.desc",
-        icon: Lock,
-        color: "#10b981"
     },
     {
         title: "privacy.sections.yourRights.title",
         desc: "privacy.sections.yourRights.desc",
-        icon: Trash2,
-        color: "#ef4444"
     }
 ];
 
 export default function PrivacyScreen() {
     const { t } = useTranslation('home');
-    const { isDark, colors } = useTheme();
+    const { colors } = useTheme();
 
     return (
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-            <ScreenHeader title={t('privacy.title')} showBack={true} />
+            <ScreenHeader flat title={t('privacy.title')} showBack={true} />
 
             <ScrollView
                 style={styles.scrollView}
@@ -56,36 +47,30 @@ export default function PrivacyScreen() {
             >
                 {/* Header Section */}
                 <View style={styles.header}>
-                    <View style={[styles.iconBg, { backgroundColor: 'rgba(59, 130, 246, 0.15)' }]}>
-                        <Shield size={32} color={colors.accent} />
-                    </View>
                     <Text style={[styles.headerTitle, { color: colors.foreground }]}>
                         {t('privacy.headerTitle')}
                     </Text>
-                    <Text style={[styles.headerSubtitle, { color: isDark ? "#94A3B8" : "#64748B" }]}>
+                    <Text style={[styles.headerSubtitle, { color: colors.textSecondary }]}>
                         {t('privacy.lastUpdated')}
                     </Text>
                 </View>
 
                 {/* Content Sections */}
                 {PRIVACY_SECTIONS.map((section, index) => (
-                    <Card key={index} variant={isDark ? "glass" : "elevated"} style={[styles.sectionCard, { borderColor: isDark ? 'rgba(51,65,85,0.2)' : '#e2e8f0' }]}>
+                    <Card key={index} variant="solid" style={[styles.sectionCard, { borderColor: colors.border, backgroundColor: colors.card }]}>
                         <View style={styles.sectionHeader}>
-                            <View style={[styles.sectionIcon, { backgroundColor: `${section.color}15` }]}>
-                                <section.icon size={20} color={section.color} />
-                            </View>
                             <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
                                 {t(section.title)}
                             </Text>
                         </View>
-                        <Text style={[styles.sectionDesc, { color: isDark ? "#94A3B8" : "#64748B" }]}>
+                        <Text style={[styles.sectionDesc, { color: colors.textSecondary }]}>
                             {t(section.desc)}
                         </Text>
                     </Card>
                 ))}
 
-                <View style={[styles.noticeBox, { backgroundColor: 'rgba(99,102,241,0.05)', borderColor: 'rgba(99,102,241,0.1)' }]}>
-                    <Text style={[styles.noticeText, { color: isDark ? "#475569" : "#94A3B8" }]}>
+                <View style={[styles.noticeBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                    <Text style={[styles.noticeText, { color: colors.textSecondary }]}>
                         {t('privacy.notice')}
                     </Text>
                 </View>
@@ -97,7 +82,7 @@ export default function PrivacyScreen() {
                         style={styles.footerLogo}
                         resizeMode="contain"
                     />
-                    <Text style={[styles.footerText, { color: isDark ? "#475569" : "#94A3B8" }]}>{t('privacy.footer')}</Text>
+                    <Text style={[styles.footerText, { color: colors.textSecondary }]}>{t('privacy.footer')}</Text>
                 </View>
             </ScrollView>
         </SafeAreaView>
@@ -120,17 +105,9 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         marginBottom: 32,
     },
-    iconBg: {
-        width: 64,
-        height: 64,
-        borderRadius: 20,
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginBottom: 16,
-    },
     headerTitle: {
         fontSize: 20,
-        fontWeight: 'bold',
+        fontWeight: '500',
         textAlign: 'center',
     },
     headerSubtitle: {
@@ -148,17 +125,9 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         marginBottom: 12,
     },
-    sectionIcon: {
-        width: 40,
-        height: 40,
-        borderRadius: 10,
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginRight: 12,
-    },
     sectionTitle: {
         fontSize: 16,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     sectionDesc: {
         fontSize: 13,
@@ -189,8 +158,7 @@ const styles = StyleSheet.create({
     },
     footerText: {
         fontSize: 10,
-        fontWeight: '700',
-        textTransform: 'uppercase',
+        fontWeight: '500',
         letterSpacing: 2,
     },
 });

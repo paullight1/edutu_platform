@@ -59,7 +59,7 @@ describe('runtime config validation', () => {
       clerkPublishableKey: 'pk_test_process',
       supabaseUrl: 'https://process.supabase.co',
       supabaseAnonKey: 'process-anon',
-      apiBaseUrl: 'https://edutu-platform.onrender.com',
+      apiBaseUrl: 'https://backend.edutu.org',
     });
   });
 

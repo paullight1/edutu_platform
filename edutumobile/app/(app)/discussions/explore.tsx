@@ -1,14 +1,14 @@
+import { SearchField } from '../../../components/ui/SearchField';
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
-import { Search, X } from "lucide-react-native";
+import { Search } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { useAuth } from "@clerk/clerk-expo";
@@ -194,37 +194,8 @@ export default function CommunityExploreScreen() {
         }
       >
         <View style={styles.searchBlock}>
-          <View
-            style={[
-              styles.searchField,
-              { backgroundColor: palette.card, borderColor: palette.border },
-            ]}
-          >
-            <Search size={21} color={palette.textSecondary} strokeWidth={2.1} />
-            <TextInput
-              testID="community-search"
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Search communities"
-              placeholderTextColor={palette.textSecondary}
-              style={[styles.searchInput, { color: palette.foreground }]}
-              returnKeyType="search"
-              accessibilityLabel="Search communities"
-              clearButtonMode="while-editing"
-            />
-            {!!query && (
-              <TouchableOpacity
-                testID="community-search-clear"
-                accessibilityRole="button"
-                accessibilityLabel="Clear community search"
-                onPress={() => setQuery("")}
-                hitSlop={10}
-                style={styles.clearSearch}
-              >
-                <X size={17} color={palette.textSecondary} strokeWidth={2.3} />
-              </TouchableOpacity>
-            )}
-          </View>
+          <SearchField testID="community-search" value={query} onChangeText={setQuery} placeholder="Search communities"
+            onClear={query ? () => setQuery('') : undefined} clearLabel="Clear community search" clearTestID="community-search-clear" />
 
           <View
             accessibilityRole="tablist"
@@ -338,17 +309,6 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   content: { paddingHorizontal: 18, paddingTop: 12, paddingBottom: 132 },
   searchBlock: { gap: 10, marginBottom: 16 },
-  searchField: {
-    minHeight: 54,
-    borderRadius: 18,
-    borderWidth: 1,
-    paddingHorizontal: 15,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
-  searchInput: { flex: 1, fontSize: 16, paddingVertical: 0 },
-  clearSearch: { width: 28, height: 28, alignItems: "center", justifyContent: "center" },
   filterTabs: {
     height: 46,
     flexDirection: "row",

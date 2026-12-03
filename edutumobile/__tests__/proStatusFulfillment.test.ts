@@ -1,83 +1,54 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
+import { AppState } from 'react-native';
 import { useProStatus } from '../packages/core/src/hooks/useProStatus';
-
+import { requestProductApi } from '../packages/core/src/services/productApi';
+jest.mock('../packages/core/src/services/productApi', () => ({ requestProductApi: jest.fn() }));
 jest.mock('@edutu/core/src/services/payments', () => ({
   initRevenueCat: jest.fn(async () => false),
   isProSubscriber: jest.fn(async () => false),
   getActiveEntitlements: jest.fn(async () => []),
 }));
+const api = jest.mocked(requestProductApi);
+it('confirms fulfillment only from paid API entitlements, never a profile mirror', async () => {
+  api.mockResolvedValue({ isPro: true, planTier: 'pro', proSince: null, entitlements: [] });
+  const supabase = { from: jest.fn(), rpc: jest.fn() } as never;
+  const { result } = renderHook(() => useProStatus(supabase, 'user_1'));
+  await waitFor(() => expect(result.current.isLoading).toBe(false));
+  expect(result.current.isPro).toBe(false);
+  expect(result.current.planTier).toBe('none');
+  await act(async () => { expect(await result.current.refreshServerStatus()).toBe(false); });
+  api.mockResolvedValue({ isPro: true, planTier: 'pro', proSince: null, entitlements: ['pro'] });
+  await act(async () => { expect(await result.current.refreshServerStatus()).toBe(true); });
+  expect((supabase as any).from).not.toHaveBeenCalled();
+  expect(api).toHaveBeenCalledWith('/billing/status');
+});
 
-jest.mock('@edutu/core/src/utils/auth', () => ({
-  toSafeUUID: (value: string) => `legacy-${value}`,
-}));
+it('preserves the loaded Pro state while a background entitlement refresh is pending', async () => {
+  jest.useFakeTimers();
+  const currentState = Object.getOwnPropertyDescriptor(AppState, 'currentState');
+  Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'active' });
+  try {
+    api.mockClear();
+    api.mockResolvedValueOnce({ isPro: true, planTier: 'pro', proSince: null, entitlements: ['pro'] });
+    let finishPoll!: (value: unknown) => void;
+    api.mockImplementationOnce(() => new Promise(resolve => { finishPoll = resolve; }));
+    const supabase = {} as never;
+    const { result, unmount } = renderHook(() => useProStatus(supabase, 'user_1'));
+    await act(async () => {});
+    expect(result.current).toMatchObject({ isPro: true, isLoading: false });
 
-type Entitlement = { feature_key: string; status: string; expires_at: string | null };
-
-function createSupabase(entitlements: () => Entitlement[]) {
-  return {
-    from: jest.fn((table: string) => {
-      if (table === 'profiles') {
-        const query = {
-          select: jest.fn(() => query),
-          in: jest.fn(async () => ({
-            data: [{
-              user_id: 'user_1',
-              is_pro: true,
-              pro_since: '2026-08-12T00:00:00.000Z',
-              pro_expires_at: '2026-09-12T00:00:00.000Z',
-              subscription_id: 'sub_1',
-            }],
-          })),
-        };
-        return query;
-      }
-
-      let eqCount = 0;
-      let inCount = 0;
-      const query = {
-        select: jest.fn(() => query),
-        eq: jest.fn(() => {
-          eqCount += 1;
-          return eqCount === 2
-            ? Promise.resolve({ data: entitlements(), error: null })
-            : query;
-        }),
-        in: jest.fn(() => {
-          inCount += 1;
-          return inCount === 2
-            ? Promise.resolve({ data: entitlements(), error: null })
-            : query;
-        }),
-      };
-      return query;
-    }),
-    getChannels: jest.fn(() => []),
-    channel: jest.fn(() => {
-      const channel = {
-        on: jest.fn(() => channel),
-        subscribe: jest.fn(() => channel),
-      };
-      return channel;
-    }),
-    removeChannel: jest.fn(async () => undefined),
-  };
-}
-
-describe('server Pro fulfillment', () => {
-  it('does not confirm a purchase from the compatibility profile mirror', async () => {
-    let rows: Entitlement[] = [];
-    const supabase = createSupabase(() => rows);
-    const { result } = renderHook(() => useProStatus(supabase as any, 'user_1'));
-
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    act(() => { jest.advanceTimersByTime(30_000); });
+    expect(api).toHaveBeenCalledTimes(2);
+    expect(result.current).toMatchObject({ isPro: true, isLoading: false });
 
     await act(async () => {
-      await expect(result.current.refreshServerStatus()).resolves.toBe(false);
+      finishPoll({ isPro: false, planTier: 'none', proSince: null, entitlements: [] });
     });
-
-    rows = [{ feature_key: 'pro', status: 'active', expires_at: null }];
-    await act(async () => {
-      await expect(result.current.refreshServerStatus()).resolves.toBe(true);
-    });
-  });
+    expect(result.current).toMatchObject({ isPro: false, isLoading: false });
+    unmount();
+  } finally {
+    if (currentState) Object.defineProperty(AppState, 'currentState', currentState);
+    else Reflect.deleteProperty(AppState, 'currentState');
+    jest.useRealTimers();
+  }
 });

@@ -12,9 +12,9 @@ import {
 } from "@nestjs/common";
 import type { Response } from "express";
 import { CurrentUser } from "../auth";
-import { AiMetered } from "../monetization/ai-metered.decorator";
+import { AI_REMAINING_HEADER } from "../monetization/ai-metering.interceptor";
 import { ChatService } from "./chat.service";
-import type { ScreenContext, WinCoachIntent } from "./chat.service";
+import type { ChatRequest } from "./chat.service";
 
 @Controller(["chat", "web-tools/chat"])
 @UseGuards(WebPaidToolsGuard)
@@ -56,30 +56,29 @@ export class ChatController {
   }
 
   @Post("messages")
-  @AiMetered("chatMessage")
   sendMessage(
     @CurrentUser("id") userId: string,
     @CurrentUser("authId") authId: string,
     @Body()
-    body: {
-      threadId?: string | null;
-      message?: string;
-      userId?: string;
-      channel?: "text" | "voice";
-      context?: ScreenContext;
-      intent?: WinCoachIntent;
-      /** UI language of the client; falls back to Accept-Language, then English. */
-      locale?: string | null;
-    },
+    body: ChatRequest,
     @Headers("accept-language") acceptLanguage?: string,
+    @Res({ passthrough: true }) response?: Response,
   ) {
-    return this.chatService.sendMessage(userId, {
-      ...body,
-      // Raw auth subject — profiles are canonically keyed by it, so the agent
-      // reads the populated row instead of a derived-uuid orphan.
-      authId,
-      locale: body.locale ?? acceptLanguage ?? null,
-    });
+    return this.chatService.httpTurn(
+      userId,
+      {
+        ...body,
+        // Raw auth subject — profiles are canonically keyed by it, so the agent
+        // reads the populated row instead of a derived-uuid orphan.
+        authId,
+        locale: body.locale ?? acceptLanguage ?? null,
+      },
+      {},
+      (remaining) => {
+        if (remaining !== null)
+          response?.setHeader(AI_REMAINING_HEADER, String(remaining));
+      },
+    );
   }
 
   /**
@@ -108,21 +107,11 @@ export class ChatController {
    * discard does not block the legacy fallback if the turn later fails.
    */
   @Post("messages/stream")
-  @AiMetered("chatMessage")
   async sendMessageStream(
     @CurrentUser("id") userId: string,
     @CurrentUser("authId") authId: string,
     @Body()
-    body: {
-      threadId?: string | null;
-      message?: string;
-      userId?: string;
-      channel?: "text" | "voice";
-      context?: ScreenContext;
-      intent?: WinCoachIntent;
-      /** UI language of the client; falls back to Accept-Language, then English. */
-      locale?: string | null;
-    },
+    body: ChatRequest,
     @Res() res: Response,
     @Headers("accept-language") acceptLanguage?: string,
   ) {
@@ -137,25 +126,31 @@ export class ChatController {
     res.once("close", onResponseClose);
     const cleanup = () => res.off("close", onResponseClose);
 
-    res.setHeader("Content-Type", "text/event-stream");
-    res.setHeader("Cache-Control", "no-cache, no-transform");
-    res.setHeader("Connection", "keep-alive");
-    res.flushHeaders?.();
-
     const emit = (event: string, data: Record<string, unknown>) => {
       if (res.writableEnded) return;
       res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     };
 
-    emit("turn.start", {});
+    let streaming = false;
     try {
-      const result = await this.chatService.sendMessage(
+      const result = await this.chatService.httpTurn(
         userId,
         { ...body, authId, locale: body.locale ?? acceptLanguage ?? null },
         {
           emit,
           onToken: (content) => emit("token", { type: "token", content }),
           signal: generationAbort.signal,
+        },
+        (remaining) => {
+          if (generationAbort.signal.aborted) return;
+          if (remaining !== null)
+            res.setHeader(AI_REMAINING_HEADER, String(remaining));
+          res.setHeader("Content-Type", "text/event-stream");
+          res.setHeader("Cache-Control", "no-cache, no-transform");
+          res.setHeader("Connection", "keep-alive");
+          res.flushHeaders?.();
+          streaming = true;
+          emit("turn.start", {});
         },
       );
       if (generationAbort.signal.aborted) {
@@ -167,24 +162,23 @@ export class ChatController {
       cleanup();
       res.end();
     } catch (error) {
-      // A disconnected client cannot receive an error event. Do not rethrow
-      // this cancellation: the metering interceptor treats handler errors as
-      // provider failures and would refund a charge even though generation may
-      // already have consumed provider tokens.
+      // The turn service owns refunds. A disconnected client cannot receive an SSE error.
       if (generationAbort.signal.aborted) {
         cleanup();
         if (!res.writableEnded) res.end();
         return;
       }
+      cleanup();
+      if (!streaming) throw error;
+      const details = (
+        error as { getResponse?: () => { code?: string } }
+      )?.getResponse?.();
       emit("turn.error", {
         message: error instanceof Error ? error.message : "Chat turn failed",
         status: (error as { status?: number })?.status ?? 500,
+        code: details?.code,
       });
-      cleanup();
       res.end();
-      // Rethrow so the metering interceptor refunds the charge — the response
-      // has already ended, so nothing else is written to the socket.
-      throw error;
     }
   }
 }

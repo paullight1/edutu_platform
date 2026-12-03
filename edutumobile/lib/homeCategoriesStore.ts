@@ -167,6 +167,14 @@ export function useHomeCategories(
   );
   const [loaded, setLoaded] = useState(Boolean(initialSnapshot));
   const scopeRef = React.useRef(currentScope);
+  const tokenGetterRef = React.useRef(getAuthToken);
+  const hasTokenGetter = Boolean(getAuthToken);
+
+  // Clerk can return a new getToken function on every render. Its identity
+  // must not restart preference sync and turn state updates into a fetch loop.
+  React.useLayoutEffect(() => {
+    tokenGetterRef.current = getAuthToken;
+  }, [getAuthToken]);
 
   useEffect(() => {
     scopeRef.current = currentScope;
@@ -175,6 +183,7 @@ export function useHomeCategories(
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      const getAuthToken = tokenGetterRef.current;
       // Start the network request concurrently, but never make a warm local
       // layout wait for Clerk refresh or a cold backend before it can render.
       const remotePromise = userId && getAuthToken
@@ -189,7 +198,8 @@ export function useHomeCategories(
         setLoaded(true);
       } else {
         setTiles(DEFAULT_HOME_TILES);
-        setLoaded(false);
+        // Defaults are usable immediately; remote preferences reconcile in the background.
+        setLoaded(true);
       }
 
       const remote = await remotePromise;
@@ -220,7 +230,7 @@ export function useHomeCategories(
     return () => {
       cancelled = true;
     };
-  }, [currentScope, getAuthToken, userId]);
+  }, [currentScope, hasTokenGetter, userId]);
 
   const save = useCallback(
     (next: HomeCategoryTile[]) => {

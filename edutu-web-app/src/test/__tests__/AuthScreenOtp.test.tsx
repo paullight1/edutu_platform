@@ -15,6 +15,7 @@ const clerkMocks = vi.hoisted(() => ({
   prepareEmailAddressVerification: vi.fn(),
   attemptEmailAddressVerification: vi.fn(),
   setActive: vi.fn(),
+  signInWithGoogle: vi.fn(),
 }));
 
 vi.mock("@clerk/clerk-react", () => ({
@@ -42,7 +43,7 @@ vi.mock("@clerk/clerk-react", () => ({
 }));
 
 vi.mock("../../hooks/useAuth", () => ({
-  useAuth: () => ({ signInWithGoogle: vi.fn() }),
+  useAuth: () => ({ signInWithGoogle: clerkMocks.signInWithGoogle }),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -147,6 +148,17 @@ describe("AuthScreen OTP verification", () => {
         email: "member@example.com",
       });
     });
+  });
+
+  test("requests Google's account chooser after switching accounts", async () => {
+    render(
+      <MemoryRouter initialEntries={["/auth?mode=sign-in&screen=full&switchAccount=1"]}>
+        <AuthScreen onAuthSuccess={vi.fn()} />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Continue with Google" }));
+    await waitFor(() => expect(clerkMocks.signInWithGoogle).toHaveBeenCalledWith(true));
   });
 
   test("submits all six digits on the first completed email sign-in entry", async () => {

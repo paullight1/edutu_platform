@@ -345,7 +345,7 @@ function AdminPricingContent() {
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
             <ScreenHeader title="Pricing & Promos" subtitle="Set plan prices, currency & bonanzas" showBack />
             <KeyboardAvoidingView
-                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
                 style={styles.flex}
                 keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
             >

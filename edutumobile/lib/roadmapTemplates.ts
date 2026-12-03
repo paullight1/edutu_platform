@@ -157,7 +157,7 @@ export function timeAgo(dateStr: string): string {
 // Backend mapping
 // ---------------------------------------------------------------------------
 
-const API_URL = (process.env.EXPO_PUBLIC_API_URL || 'https://edutu-platform.onrender.com').replace(/\/$/, '');
+const API_URL = (process.env.EXPO_PUBLIC_API_URL || 'https://backend.edutu.org').replace(/\/$/, '');
 
 interface BackendStep {
     id?: string;

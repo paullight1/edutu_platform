@@ -13,7 +13,6 @@ import { SpaShellService } from "../og/spa-shell.service";
 import { OpportunitiesService } from "../opportunities/opportunities.service";
 import {
   firstText,
-  opportunitySearchText,
   parsePage,
   renderOpportunityArchiveBody,
   type SeoRecord,
@@ -148,42 +147,7 @@ export class SeoHydrationController {
     category: SeoCategory,
     page: number,
   ): Promise<{ items: SeoRecord[]; hasNext: boolean }> {
-    const offset = (page - 1) * PAGE_SIZE;
-
-    try {
-      if (category.keywords) {
-        const candidates = (await this.opportunities.findAll(
-          100,
-          0,
-          "active",
-          category.canonicalCategory,
-        )) as unknown as SeoRecord[];
-        const filtered = candidates.filter((item) =>
-          category.keywords!.test(opportunitySearchText(item)),
-        );
-        return {
-          items: filtered.slice(offset, offset + PAGE_SIZE),
-          hasNext: filtered.length > offset + PAGE_SIZE,
-        };
-      }
-
-      const rows = (await this.opportunities.findAll(
-        PAGE_SIZE + 1,
-        offset,
-        "active",
-        category.canonicalCategory,
-      )) as unknown as SeoRecord[];
-      return {
-        items: rows.slice(0, PAGE_SIZE),
-        hasNext: rows.length > PAGE_SIZE,
-      };
-    } catch (error) {
-      throw new ServiceUnavailableException(
-        `Opportunity archive unavailable: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
-    }
+    return this.opportunities.publicArchivePage(page, category?.slug);
   }
 
   @Get("opportunities/:category")

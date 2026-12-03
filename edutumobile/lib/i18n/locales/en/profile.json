@@ -63,7 +63,7 @@
       "pricing": "Pricing & Promos",
       "pricingDesc": "Plan prices, currency & bonanzas"
     },
-    "logOut": "Log Out",
+    "logOut": "Log out",
     "appVersion": "Edutu v{{version}}",
     "footerTagline": "Empowering African Youth",
     "completeProfile": {
@@ -82,6 +82,17 @@
     }
   },
   "edit": {
+    "editMatching": "Edit matching details",
+    "matchingTitle": "Matching details",
+    "matchingHelp": "Your interests help rank opportunities. Your degree, residence and citizenship help check their requirements.",
+    "citizenship": "Country of citizenship",
+    "unspecified": "Unspecified",
+    "clearCitizenship": "Clear citizenship",
+    "degree": "Current degree level",
+    "degreeHint": "For example, undergraduate",
+    "interests": "Opportunity interests",
+    "interestsHint": "For example, robotics, design",
+    "retryLoad": "Couldn’t load your profile. Tap to retry.",
     "title": "Edit Profile",
     "subtitle": "Keep your profile up to date",
     "loadingProfile": "Loading profile...",
@@ -93,7 +104,7 @@
     "personalInfoSubtitle": "Basic details about yourself",
     "fullNameLabel": "Full Name",
     "fullNamePlaceholder": "Your full name",
-    "countryLabel": "Country",
+    "countryLabel": "Country of residence",
     "countryPlaceholder": "e.g., Nigeria",
     "academicTitle": "Academic Background",
     "academicSubtitle": "Education details for better matching",

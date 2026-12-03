@@ -332,8 +332,16 @@ export class CommunitiesController {
     @CurrentUser("authId") userId: string,
     @Param("id") id: string,
     @Param("postId") postId: string,
+    @Query("limit") limit?: string,
+    @Query("offset") offset?: string,
   ) {
-    return this.messages.getPostThread(userId, id, postId);
+    const size = this.parseLimit(limit);
+    if (!size) return this.messages.getPostThread(userId, id, postId);
+    const start = Number(offset);
+    return this.messages.getPostThread(userId, id, postId, {
+      limit: Math.min(size, 30),
+      offset: Number.isSafeInteger(start) && start >= 0 ? start : 0,
+    });
   }
 
   @Get("groups/:id/resources")

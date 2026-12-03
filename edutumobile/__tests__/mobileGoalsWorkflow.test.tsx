@@ -38,6 +38,7 @@ let mockGoals: Goal[] = [];
 
 const { createSupabaseMock } = require('../test-utils/supabaseMock');
 const mockSupabase = createSupabaseMock();
+const mockGetToken = jest.fn().mockResolvedValue('token');
 
 jest.mock('expo-router', () => ({
   useRouter: () => ({ push: mockPush, setParams: mockSetParams, canGoBack: () => false, back: jest.fn(), replace: jest.fn() }),
@@ -45,6 +46,7 @@ jest.mock('expo-router', () => ({
 }));
 
 jest.mock('@clerk/clerk-expo', () => ({
+  useAuth: () => ({ getToken: mockGetToken }),
   useUser: () => ({
     user: { id: 'user-1', fullName: 'Amina Okafor' },
     isLoaded: true,
@@ -167,6 +169,17 @@ describe('mobile goal workflows', () => {
     mockAlert.mockClear();
     mockRouteParams = {};
     mockGoals = [];
+  });
+
+  it('keeps create disabled for an impossible calendar date', () => {
+    const { getByPlaceholderText, getByRole, getByText } = render(<AddGoalScreen />);
+
+    fireEvent.changeText(getByPlaceholderText('e.g. Submit the Chevening application'), 'Prepare portfolio');
+    fireEvent.changeText(getByPlaceholderText('YYYY-MM-DD'), '2030-02-30');
+
+    expect(getByText('Enter a valid date in YYYY-MM-DD format.')).toBeTruthy();
+    expect(getByRole('button', { name: 'Create Goal' }).props.accessibilityState.disabled).toBe(true);
+    expect(mockCreateGoal).not.toHaveBeenCalled();
   });
 
   it('creates a new goal with valid data and routes home from the success alert', async () => {

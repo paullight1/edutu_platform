@@ -58,7 +58,7 @@ export default function UpgradePage() {
       >
         <div className="upgrade-topbar">
           <Link to="/dashboard" className="upgrade-brand">
-            <img src="/edutu-logo-mark.png" alt="" />
+            <img src="/edutu-logo-mark-small.webp" alt="" />
             <span>
               Edutu <span>Plans</span>
             </span>

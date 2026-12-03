@@ -34,7 +34,7 @@ export function formatUserProfileForRecommendations(
     id: user.id,
     name: user.name,
     age: user.age,
-    courseOfStudy: user.courseOfStudy,
+    courseOfStudy: additionalData?.courseOfStudy ?? onboardingData?.courseOfStudy ?? user.courseOfStudy,
     interests: onboardingData?.interests || additionalData?.interests || [],
     location: onboardingData?.location || additionalData?.location || '',
     careerGoals: onboardingData?.careerGoals || additionalData?.careerGoals || [],
@@ -318,9 +318,9 @@ export async function fetchPersonalizedOpportunities(
     const onboardingState = extractOnboardingState(profile);
 
     if (!onboardingState?.data) {
-      // User hasn't completed onboarding, return all opportunities without filtering
-      const opportunities = await fetchOpportunities({ force: forceRefresh, userId });
-      return opportunities.map(opportunity => ({ opportunity, matchScore: 50 }));
+      // A client-only profile cannot prove hard eligibility. The server-backed
+      // recommendation route is the only source allowed to populate this feed.
+      return [];
     }
 
     // Convert onboarding data to recommendation profile
@@ -333,9 +333,9 @@ export async function fetchPersonalizedOpportunities(
     return getPersonalizedOpportunities(userProfile, opportunities, { minScore, limit });
   } catch (error) {
     console.error('Failed to fetch personalized opportunities:', error);
-    // Fallback: return all opportunities without filtering
-    const opportunities = await fetchOpportunities({ force: forceRefresh });
-    return opportunities.map(opportunity => ({ opportunity, matchScore: 0 }));
+    // A failed recommendation request must not expose an unfiltered catalog as
+    // if it were personalized.
+    return [];
   }
 }
 

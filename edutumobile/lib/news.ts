@@ -25,7 +25,7 @@ const FETCH_TIMEOUT_MS = 12000;
 export const EDUTU_BLOG_BASE_URL = 'https://edutu.org/blog';
 
 function getApiBaseUrl(): string {
-  return (process.env.EXPO_PUBLIC_API_URL || 'https://edutu-platform.onrender.com').replace(/\/$/, '');
+  return (process.env.EXPO_PUBLIC_API_URL || 'https://backend.edutu.org').replace(/\/$/, '');
 }
 
 function normalisePost(row: any): NewsPost | null {
