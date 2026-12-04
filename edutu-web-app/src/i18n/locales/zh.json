@@ -117,6 +117,12 @@
         "recoverPassword": "找回密码"
     },
     "dashboard": {
+    "catalogFallback": {
+      "loading": "正在加载机会…",
+      "empty": "目前没有可显示的机会。",
+      "unavailable": "暂时无法刷新目录。",
+      "refresh": "刷新机会"
+    },
         "agenda": {
             "title": "即将到期",
             "hide": "隐藏即将到期的事项",
@@ -617,6 +623,9 @@
         "pending": "返回待结账订单"
     },
     "tracker": {
+        "track": "跟踪申请",
+        "saving": "正在保存…",
+        "saveFailed": "未能保存申请。请重试。",
         "title": "申请跟踪",
         "viewAll": "全部申请",
         "fewer": "收起",

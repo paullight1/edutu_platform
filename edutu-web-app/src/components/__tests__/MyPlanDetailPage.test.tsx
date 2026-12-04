@@ -127,6 +127,7 @@ describe("MyPlanDetailPage application confirmation", () => {
         "journey-1",
         2,
         "token",
+        { signal: expect.any(AbortSignal) },
       ),
     );
     expect(
@@ -158,7 +159,7 @@ describe("MyPlanDetailPage application confirmation", () => {
       await screen.findByRole("button", { name: /myPlan.confirmSubmitted/i }),
     );
     await waitFor(() =>
-      expect(confirmApplication).toHaveBeenCalledWith("journey-1", 3, "token"),
+      expect(confirmApplication).toHaveBeenCalledWith("journey-1", 3, "token", { signal: expect.any(AbortSignal) }),
     );
     expect(
       screen.getByText("myPlan.states.application_opened"),

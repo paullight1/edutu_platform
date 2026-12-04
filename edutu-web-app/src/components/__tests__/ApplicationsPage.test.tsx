@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import "../../i18n";
 import ApplicationsPage from "../ApplicationsPage";
 import {
   getApplication,
@@ -136,6 +137,29 @@ describe("ApplicationsPage recovery and loading", () => {
     );
     expect(screen.getByPlaceholderText("Search applications")).toHaveValue("");
     expect(screen.getByText(row.opportunity_title)).toBeVisible();
+  });
+
+  it("recovers a rejected session once and displays the authenticated page", async () => {
+    getToken.mockResolvedValueOnce("expired").mockResolvedValueOnce("fresh");
+    vi.mocked(getApplicationPage)
+      .mockRejectedValueOnce(new ProductApiError("Unauthorized", 401))
+      .mockResolvedValueOnce(page());
+    renderPage();
+    expect(await screen.findByText(row.opportunity_title)).toBeVisible();
+    expect(getToken).toHaveBeenCalledWith({ skipCache: true });
+    expect(getApplicationPage).toHaveBeenLastCalledWith(user.id, "fresh", expect.anything());
+  });
+
+  it("offers browsing during an outage and loads the tracker when retry succeeds", async () => {
+    vi.mocked(getApplicationPage)
+      .mockRejectedValueOnce(new ProductApiError("Unavailable", 503))
+      .mockResolvedValueOnce(page());
+    renderPage();
+    expect(await screen.findByRole("link", { name: "Explore opportunities" }))
+      .toHaveAttribute("href", "/app/opportunities");
+    expect(screen.queryByText("No applications yet")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /try again/i }));
+    expect(await screen.findByText(row.opportunity_title)).toBeVisible();
   });
 
   it("offers sign-in recovery for a missing session", async () => {

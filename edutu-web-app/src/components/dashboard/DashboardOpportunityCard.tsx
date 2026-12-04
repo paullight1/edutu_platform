@@ -19,11 +19,12 @@ type DashboardOpportunityCardVariant =
 interface DashboardOpportunityCardProps {
   opportunity: Opportunity;
   variant: DashboardOpportunityCardVariant;
-  isBookmarked: boolean;
-  isDarkMode: boolean;
+  showMatch?: boolean;
+  isBookmarked?: boolean;
+  isDarkMode?: boolean;
   onOpen: (opportunity: Opportunity) => void;
-  onToggleBookmark: (opportunity: Opportunity, event: React.MouseEvent) => void;
-  onShare: (opportunity: Opportunity, event: React.MouseEvent) => void;
+  onToggleBookmark?: (opportunity: Opportunity, event: React.MouseEvent) => void;
+  onShare?: (opportunity: Opportunity, event: React.MouseEvent) => void;
 }
 
 function formatOpportunityDeadline(deadline?: string | null) {
@@ -43,12 +44,13 @@ function formatOpportunityDeadline(deadline?: string | null) {
 const DashboardOpportunityCard = React.memo(function DashboardOpportunityCard({
   opportunity,
   variant,
+  showMatch = true,
   onOpen,
 }: DashboardOpportunityCardProps) {
   const openLabel = `Open ${opportunity?.title ?? "opportunity"}`;
 
   const { explainOpportunity } = usePersonalization();
-  const match = explainOpportunity(opportunity);
+  const match = showMatch ? explainOpportunity(opportunity) : null;
   const deadlineBadge = getDeadlineBadge(opportunity.deadline);
   const deadlineText =
     deadlineBadge.isUrgent ||

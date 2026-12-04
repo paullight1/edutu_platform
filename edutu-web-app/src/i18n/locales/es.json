@@ -117,6 +117,12 @@
         "recoverPassword": "Recuperar contraseña"
     },
     "dashboard": {
+    "catalogFallback": {
+      "loading": "Cargando oportunidades…",
+      "empty": "No hay oportunidades disponibles para mostrar aquí.",
+      "unavailable": "No se pudo actualizar el catálogo.",
+      "refresh": "Actualizar oportunidades"
+    },
         "agenda": {
             "title": "Próximos plazos",
             "hide": "Ocultar próximos plazos",
@@ -617,6 +623,9 @@
         "pending": "Volver al pago pendiente"
     },
     "tracker": {
+        "track": "Registrar candidatura",
+        "saving": "Guardando…",
+        "saveFailed": "No se pudo guardar tu candidatura. Inténtalo de nuevo.",
         "title": "Seguimiento de solicitudes",
         "viewAll": "Todas las solicitudes",
         "fewer": "Mostrar menos",

@@ -111,10 +111,11 @@ export default function ApplicationFollowUpPrompt() {
         event as CustomEvent<{
           userId?: string;
           application?: ApplicationRecord;
+          openedExternally?: boolean;
         }>
       ).detail;
       if (detail?.userId !== userId) return;
-      if (detail.application?.status === "draft") {
+      if (detail.openedExternally && detail.application?.status === "draft") {
         trackedId.current = detail.application.id;
         void check(true);
       } else {

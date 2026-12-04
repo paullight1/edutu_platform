@@ -318,7 +318,7 @@ export async function addApplication(
           opportunity_category: opportunity.category,
           ...(options.openedExternally
             ? { application_opened_at: new Date().toISOString() }
-            : {}),
+            : { tracking_source: 'tracker' }),
         },
       }),
     },
@@ -333,7 +333,7 @@ export async function addApplication(
     void recordApplicationEvent(record.id, 'application_opened', token);
   window.dispatchEvent(
     new CustomEvent('edutu:applications-changed', {
-      detail: { userId, application: record },
+      detail: { userId, application: record, openedExternally: Boolean(options.openedExternally) },
     }),
   );
   return record;

@@ -6,10 +6,7 @@ import {
   parseOpportunityDeadline,
   type PersonalizedOpportunity,
 } from "../services/opportunities";
-import {
-  getProductApiToken,
-  isInvalidOrExpiredTokenError,
-} from "../lib/clerkToken";
+import { withProductSession } from "../lib/clerkToken";
 import {
   formatUserProfileForRecommendations,
   type UserProfileForRecommendations,
@@ -206,6 +203,7 @@ export function usePersonalizedOpportunities(): UsePersonalizedOpportunitiesResu
 
   useEffect(() => {
     let isActive = true;
+    if (isSignedIn === undefined) return;
 
     if (
       !isSignedIn ||
@@ -274,32 +272,12 @@ export function usePersonalizedOpportunities(): UsePersonalizedOpportunitiesResu
       error: refreshIndex === 0 ? null : prev.error,
     }));
 
-    async function requestRecommendationsWithRetry() {
-      // Use the cached Clerk token first; only force a refresh when the API
-      // rejects it. Saves a Clerk round-trip on every feed load.
-      const token = await getProductApiToken(getToken);
-      if (!token) throw new Error("Sign in to load your matches.");
-
-      try {
-        return await fetchDashboardPicks(token);
-      } catch (err) {
-        if (!isInvalidOrExpiredTokenError(err)) {
-          throw err;
-        }
-        const freshToken = await getProductApiToken(getToken, {
-          forceRefresh: true,
-        });
-        if (!freshToken) throw err;
-        return fetchDashboardPicks(freshToken);
-      }
-    }
-
     async function loadPersonalizedOpportunities() {
       let backendError: unknown = null;
 
       if (isSignedIn) {
         try {
-          const { recommendations, awaitingCatalogReview } = await requestRecommendationsWithRetry();
+          const { recommendations, awaitingCatalogReview } = await withProductSession(getToken, fetchDashboardPicks);
 
           if (!isActive) {
             return;
@@ -416,10 +394,13 @@ export function usePersonalizedOpportunities(): UsePersonalizedOpportunitiesResu
         ) {
           return prev;
         }
-        clearRecommendationCache();
+        // On remount the cache is already keyed by account and full profile.
+        if (previousProfile) clearRecommendationCache();
+        else clearServerMatches();
         verifiedDataRef.current = null;
         return {
           ...prev,
+          error: null,
           userPreferences: profile,
           data: [],
           loading: true,

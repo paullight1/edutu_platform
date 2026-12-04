@@ -17,7 +17,7 @@ import {
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 import { useAuth as useClerkAuth } from "@clerk/clerk-react";
-import { StateView, useScreenState } from "./state";
+import { StateView } from "./state";
 import { ShortcutIllustration } from "./dashboard/ShortcutIllustration";
 import { nextMatchingDetail } from "./dashboard/nextMatchingDetail";
 import CalendarStrip from "./CalendarStrip";
@@ -55,6 +55,7 @@ import {
 import {
   getDismissedOpportunityIds,
 } from "../services/dismissedOpportunities";
+import DashboardCatalogFallback from "./dashboard/DashboardCatalogFallback";
 import DashboardOpportunityCard from "./dashboard/DashboardOpportunityCard";
 import BannerCarousel, {
   DEFAULT_BANNERS,
@@ -637,11 +638,7 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
       refresh: hookRefreshOpportunities,
       setUserProfile: setPersonalizedUserProfile,
     } = personalized;
-    // Dashboard cards are populated only from the verified personalized
-    // response. Explicit public catalog discovery remains on the browse route
-    // linked by the dashboard actions.
     const opportunityFeed = personalizedOpportunityFeed;
-    const feedErrorMessage = opportunityFeedError;
 
     useEffect(() => {
       opportunitiesRefreshRef.current = hookRefreshOpportunities;
@@ -877,15 +874,6 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
       [shuffledOpportunityFeed],
     );
 
-    // The feed's failure state, shared by all three render sites below. A
-    // discovery category is a filter, so selecting one and finding nothing is
-    // a filtered empty rather than "you have no recommendations" — a
-    // distinction the primitive this replaces could not express.
-    const feedState = useScreenState({
-      data: availableOpportunityFeed,
-      error: opportunityFeedError,
-      filtersActive: Boolean(selectedDiscoveryCategory),
-    });
     const feedEmptyState = { kind: "empty", reason: selectedDiscoveryCategory ? "filtered" : "firstRun" } as const;
 
     const opportunityEmptyTitle = selectedDiscoveryCategory
@@ -1429,6 +1417,14 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
               <div className="lg:col-span-12 space-y-10">
                 {/* Free browsing remains visible; the paid feature is profile
                     based ranking and insight, not access to the opportunity feed. */}
+                  {opportunityFeedError && normalizedOpportunityFeed.length === 0 ? (
+                    <DashboardCatalogFallback
+                      dismissedIds={dismissedOpportunitySet}
+                      onOpen={handleOpenOpportunity}
+                      onBrowse={onViewAllOpportunities}
+                      onRetryMatches={hookRefreshOpportunities}
+                    />
+                  ) : (
                   <section aria-labelledby="recommended-picks-heading">
                   <div className="mb-3 sm:mb-5">
                     <div className="flex items-center justify-between gap-3 lg:items-end">
@@ -1517,16 +1513,6 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
                           />
                         ))}
                       </div>
-                    ) : feedErrorMessage && normalizedOpportunityFeed.length === 0 ? (
-                      <div
-                        className={`rounded-[18px] border border-subtle bg-white`}
-                      >
-                        <StateView
-                          state={feedState}
-                          flow="home"
-                          onRetry={hookRefreshOpportunities}
-                        />
-                      </div>
                     ) : mobileOpportunityCards.length === 0 ? (
                       <div
                         className={`rounded-[18px] border border-subtle bg-white`}
@@ -1605,16 +1591,6 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
                             </div>
                           </div>
                         ))
-                      ) : feedErrorMessage && normalizedOpportunityFeed.length === 0 ? (
-                        <div
-                          className={`col-span-full rounded-[18px] border border-subtle bg-white`}
-                        >
-                          <StateView
-                            state={feedState}
-                            flow="home"
-                            onRetry={hookRefreshOpportunities}
-                          />
-                        </div>
                       ) : homeFeedItems.length === 0 ? (
                         <div
                           className={`col-span-full rounded-[18px] border border-subtle bg-white`}
@@ -1674,16 +1650,6 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
                             className="h-20 rounded-xl animate-pulse bg-surface-elevated"
                           />
                         ))
-                      ) : feedErrorMessage && normalizedOpportunityFeed.length === 0 ? (
-                        <div
-                          className={`rounded-[18px] border border-subtle bg-white`}
-                        >
-                          <StateView
-                            state={feedState}
-                            flow="home"
-                            onRetry={hookRefreshOpportunities}
-                          />
-                        </div>
                       ) : homeFeedItems.length === 0 ? (
                         <div
                           className={`rounded-[18px] border border-subtle bg-white`}
@@ -1734,6 +1700,7 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
                     </div>
                   )}
                   </section>
+                  )}
 
               </div>
 

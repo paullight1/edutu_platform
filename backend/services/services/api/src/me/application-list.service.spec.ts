@@ -39,6 +39,7 @@ beforeAll(async () => {
   await database.exec(`create table opportunities(id uuid primary key, title text, category text);
     create table opportunity_applications(id uuid primary key default gen_random_uuid(),user_id text,opportunity_id uuid,status text,
       notes text, metadata jsonb default '{}', created_at timestamptz default now(), updated_at timestamptz default now(), submitted_at timestamptz,version int default 1);
+    create table application_events(application_id uuid references opportunity_applications(id), user_id text, event text, created_at timestamptz);
     create schema private;
     create table private.auto_apply_attempts(application_id uuid not null references opportunity_applications(id), state text not null);
     insert into opportunities select ('33333333-3333-4333-8333-'||lpad(i::text,12,'0'))::uuid, 'Fellowship '||i, 'Fellowships' from generate_series(1,1205) i;
@@ -139,6 +140,21 @@ it("rejects malformed cursors and unbounded limits", async () => {
 it("excludes tracked opportunities across every page without exposing another account", async () => {
   expect(await service.opportunityIds(OWNER)).toHaveLength(1205);
   expect(await service.opportunityIds(OTHER)).toHaveLength(1);
+});
+
+it("only prompts for manually tracked drafts after a real provider open is due", async () => {
+  const owner = toDatabaseUserId("user_manual_tracker");
+  const { rows: [draft] } = await database.query<{ id: string }>(
+    `insert into opportunity_applications(user_id,opportunity_id,status,metadata,created_at)
+     select $1,id,'draft','{"tracking_source":"tracker"}',now()-interval '3 days'
+     from opportunities limit 1 returning id`, [owner],
+  );
+  const query = ApplicationListQuerySchema.parse({ confirmationDue: "true" });
+  expect((await service.page(owner, query)).items).toHaveLength(0);
+  await database.query("insert into application_events values ($1,$2,'application_opened',now())", [draft.id, owner]);
+  expect((await service.page(owner, query)).items).toHaveLength(0);
+  await database.query("update application_events set created_at=now()-interval '25 hours' where application_id=$1", [draft.id]);
+  expect((await service.page(owner, query)).items).toHaveLength(1);
 });
 
 it("includes raw and derived Clerk-owned rows in pages, counts, and exclusions", async () => {

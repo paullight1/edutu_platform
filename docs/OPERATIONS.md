@@ -90,6 +90,61 @@ catalog using its **Refresh** button to replace an old browser snapshot.
 Remove the two overrides to return public browsing to the local API.
 This preview does not repair the local API's database configuration.
 
+### Run the signed-in tracker locally
+
+The Nest API reads paginated applications with PostgreSQL and creates or edits
+them through the Supabase Data API. Both connections in the existing macOS
+development profile point to `edutu_web_dev`. Clerk authenticates the learner
+and Nest applies ownership checks. The Data API token stays in the private
+server profile. A hosted development Supabase project can provide the same
+interface by setting `DATABASE_URL`, `SUPABASE_URL`, and
+`SUPABASE_SERVICE_ROLE_KEY` together in that profile.
+
+The local profile uses a JWT-authenticated PostgREST login and a dedicated
+database role. The role can read opportunities and write application records,
+history, events, outcome signals, and the development notification outbox.
+The local schema includes the API migrations for application history,
+tracking reliability, and the Auto Apply attempt tables referenced by tracker
+reads and deletion.
+
+Start these commands in separate terminals if the services are stopped. Run
+the last block from the repository root.
+
+```bash
+cd "$HOME/Library/Application Support/Edutu/web-development-api"
+postgrest postgrest.conf
+```
+
+```bash
+cd "$HOME/Library/Application Support/Edutu/web-development-api"
+caddy run --config Caddyfile
+```
+
+```bash
+(cd backend/services/services/api && npm run build)
+api_entry="$PWD/backend/services/services/api/dist/main.js"
+(cd "$HOME/Library/Application Support/Edutu/web-development-api" && node "$api_entry")
+```
+
+Caddy serves `http://127.0.0.1:54321/rest/v1/` and forwards to PostgREST on
+loopback port 54322. A request for `/rest/v1/opportunity_applications` without a
+token should return 401. Check the Nest database connection at
+`http://127.0.0.1:3010/health/ready`.
+
+For a writable tracker preview, browse the local Nest catalog on port 3010.
+Clear `VITE_DEV_OPPORTUNITIES_API_URL` in the web app's local overrides. To
+add current verified opportunities to the development catalog, run this
+command from the repository root. It reads the public feed and inserts missing
+listings using their original IDs.
+
+```bash
+node backend/services/services/api/scripts/seed-dev-tracker-catalog.mjs
+```
+
+To verify, sign in locally, open an opportunity, and select **Track application**.
+Change the status and reload the tracker. Tracking the same opportunity again
+should reopen the saved record with its current status.
+
 ## Scholarship Engine Docs Site
 
 Path:

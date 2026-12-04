@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import "../../i18n";
+import { addApplication } from "../../services/applications";
 import OpportunityDetail from "../../components/OpportunityDetail";
 import type { Opportunity } from "../../types/opportunity";
 import { createOpportunityJourney } from "../../services/opportunityJourneys";
@@ -17,6 +19,8 @@ vi.mock("@clerk/clerk-react", () => ({
 vi.mock("../../components/OpportunityDetailLegacy", () => ({
   default: () => <main data-testid="opportunity-main" />,
 }));
+
+vi.mock("../../services/applications", () => ({ addApplication: vi.fn() }));
 
 vi.mock("../../services/opportunityJourneys", () => ({
   createOpportunityJourney: vi.fn(),
@@ -98,6 +102,24 @@ describe("opportunity plan handoff", () => {
         "/app/my-plan/journey-42",
       );
     });
+  });
+
+  it("opens the saved tracker record after a failed save is retried", async () => {
+    vi.mocked(addApplication)
+      .mockRejectedValueOnce(new Error("Unavailable"))
+      .mockResolvedValueOnce({ id: "saved-record" } as Awaited<ReturnType<typeof addApplication>>);
+    render(
+      <MemoryRouter initialEntries={["/app/opportunity/opportunity-1"]}>
+        <OpportunityDetail opportunity={opportunity} onBack={vi.fn()} embedded />
+        <LocationProbe />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Track application" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t save your application.");
+    expect(screen.getByTestId("location")).toHaveTextContent("/app/opportunity/opportunity-1");
+    fireEvent.click(screen.getByRole("button", { name: "Track application" }));
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/app/applications?id=saved-record"));
+    expect(addApplication).toHaveBeenLastCalledWith("user-1", opportunity, { status: "draft" }, "token-1");
   });
 
   it("preserves the opportunity return path through sign-in and OAuth", async () => {

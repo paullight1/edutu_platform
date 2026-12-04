@@ -62,6 +62,6 @@ export async function withProductSession<T>(
     }
   }
   const fresh = await getProductApiToken(getToken, { forceRefresh: true });
-  if (!fresh) throw new Error("Invalid or expired token");
+  if (!fresh) throw Object.assign(new Error("Invalid or expired token"), { status: 401 });
   return request(fresh);
 }

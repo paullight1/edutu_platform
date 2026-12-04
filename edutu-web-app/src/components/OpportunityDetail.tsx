@@ -12,9 +12,11 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "@clerk/clerk-react";
-import { useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import { Navigate, useNavigate } from "react-router-dom";
 import type { Opportunity } from "../types/opportunity";
-import { getProductApiToken } from "../lib/clerkToken";
+import { addApplication } from "../services/applications";
+import { getProductApiToken, withProductSession } from "../lib/clerkToken";
 import { parseOpportunityDeadline } from "../services/opportunities";
 import { createOpportunityJourney } from "../services/opportunityJourneys";
 import { organizationLabel } from "../lib/organizationLabel";
@@ -62,6 +64,48 @@ function formatFunding(opportunity: Opportunity): string | null {
   const symbol = symbols[currency] ?? (currency ? `${currency} ` : "");
 
   return `${symbol}${Number(opportunity.stipend).toLocaleString()}`;
+}
+
+function TrackApplicationButton({ opportunity }: { opportunity: Opportunity }) {
+  const { userId, getToken } = useAuth();
+  const { t } = useTranslation();
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [applicationId, setApplicationId] = useState<string | null>(null);
+
+  if (!userId) return null;
+  if (applicationId)
+    return <Navigate to={`/app/applications?id=${encodeURIComponent(applicationId)}`} />;
+
+  const track = async () => {
+    setSaving(true);
+    setFailed(false);
+    try {
+      const application = await withProductSession(getToken, (token) =>
+        addApplication(userId, opportunity, { status: "draft" }, token),
+      );
+      setApplicationId(application.id);
+    } catch {
+      setFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => void track()}
+        disabled={saving}
+        aria-busy={saving}
+        className="inline-flex min-h-11 items-center justify-center rounded-xl border border-subtle px-4 text-sm font-medium text-text-primary hover:border-strong focus-visible:outline disabled:opacity-60 active:scale-[0.97] motion-safe:transition-transform motion-safe:duration-100"
+      >
+        {t(saving ? "tracker.saving" : "tracker.track")}
+      </button>
+      {failed && <p role="alert" className="w-full text-sm text-text-secondary">{t("tracker.saveFailed")}</p>}
+    </>
+  );
 }
 
 function OpportunityHero({
@@ -175,28 +219,31 @@ function OpportunityHero({
         </div>
 
         <div className="mt-7 border-t border-subtle pt-6 sm:mt-8 sm:pt-7">
-          <button
-            type="button"
-            onClick={onAddToPlan}
-            disabled={planLoading}
-            className={`inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold shadow-soft transition disabled:cursor-default disabled:opacity-90 ${
-              planAdded
-                ? "bg-success text-white"
-                : "bg-brand text-white hover:bg-brand-700"
-            }`}
-          >
-            {planAdded ? (
-              <Check size={17} aria-hidden="true" />
-            ) : (
-              <Plus size={17} aria-hidden="true" />
-            )}
-            {planLoading
-              ? "Adding to My Plan…"
-              : planAdded
-                ? "View My Plan"
-                : "Add to My Plan"}
-            {planAdded ? <ArrowRight size={16} aria-hidden="true" /> : null}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onAddToPlan}
+              disabled={planLoading}
+              className={`inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold shadow-soft transition disabled:cursor-default disabled:opacity-90 ${
+                planAdded
+                  ? "bg-success text-white"
+                  : "bg-brand text-white hover:bg-brand-700"
+              }`}
+            >
+              {planAdded ? (
+                <Check size={17} aria-hidden="true" />
+              ) : (
+                <Plus size={17} aria-hidden="true" />
+              )}
+              {planLoading
+                ? "Adding to My Plan…"
+                : planAdded
+                  ? "View My Plan"
+                  : "Add to My Plan"}
+              {planAdded ? <ArrowRight size={16} aria-hidden="true" /> : null}
+            </button>
+            <TrackApplicationButton opportunity={opportunity} />
+          </div>
           <div className="mt-6 max-w-3xl border-t border-subtle pt-6">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-brand">
               About this opportunity
@@ -382,6 +429,7 @@ export default function OpportunityDetail({
       {mainTarget
         ? createPortal(
             <OpportunityHero
+              key={JSON.stringify([opportunity.id, userId])}
               opportunity={opportunity}
               onAddToPlan={() => void handleAddToPlan()}
               planLoading={planLoading}

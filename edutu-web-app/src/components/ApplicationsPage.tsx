@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { withProductSession } from "../lib/clerkToken";
 import { registerReleaseDraftSaver } from "../lib/releaseSafety";
 import { useAuth as useClerkAuth } from "@clerk/clerk-react";
 import { useTranslation } from "react-i18next";
@@ -337,17 +338,20 @@ function ApplicationTracker({ focusedId }: { focusedId: string | null }) {
     setError(null);
     setLoadError(null);
     try {
-      const token = await resolveToken();
       if (focusedId) {
-        const record = await getApplication(focusedId, user.id, token);
+        const record = await withProductSession(tokenGetter.current, (token) =>
+          getApplication(focusedId, user.id, token),
+        );
         if (!controller.signal.aborted) setApplications([record]);
         return;
       }
-      const page = await getApplicationPage(user.id, token, {
-        signal: controller.signal,
-        q: searchQuery,
-        status: filter === "all" ? undefined : filter,
-      });
+      const page = await withProductSession(tokenGetter.current, (token) =>
+        getApplicationPage(user.id, token, {
+          signal: controller.signal,
+          q: searchQuery,
+          status: filter === "all" ? undefined : filter,
+        }),
+      );
       if (controller.signal.aborted) return;
       setApplications(page.items);
       setPageSummary(page);
@@ -362,7 +366,7 @@ function ApplicationTracker({ focusedId }: { focusedId: string | null }) {
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
-  }, [resolveToken, user?.id, searchQuery, filter, focusedId]);
+  }, [user?.id, searchQuery, filter, focusedId]);
 
   const loadMore = async () => {
     if (
@@ -379,13 +383,14 @@ function ApplicationTracker({ focusedId }: { focusedId: string | null }) {
     setLoadingMore(true);
     setError(null);
     try {
-      const token = await resolveToken();
-      const page = await getApplicationPage(user.id, token, {
-        cursor: pageSummary.nextCursor,
-        signal: controller.signal,
-        q: searchQuery,
-        status: filter === "all" ? undefined : filter,
-      });
+      const page = await withProductSession(tokenGetter.current, (token) =>
+        getApplicationPage(user.id, token, {
+          cursor: pageSummary.nextCursor,
+          signal: controller.signal,
+          q: searchQuery,
+          status: filter === "all" ? undefined : filter,
+        }),
+      );
       if (controller.signal.aborted) return;
       setApplications((current) => [
         ...current,
@@ -563,6 +568,11 @@ function ApplicationTracker({ focusedId }: { focusedId: string | null }) {
     locked: !user?.id ? "guest" : null,
     filtersActive,
   });
+
+  const trackerUnavailable =
+    screenState.kind === "offline" ||
+    (screenState.kind === "error" &&
+      ["network", "server", "timeout"].includes(screenState.cause));
 
   const stageCounts = useMemo(() => {
     if (pageSummary)
@@ -751,7 +761,7 @@ function ApplicationTracker({ focusedId }: { focusedId: string | null }) {
             // A status update or delete that failed while the list is on screen:
             // recover in place rather than replacing what the user was reading.
             <InlineError
-              message={error}
+              message={loadError ? t("tracker.unavailable") : error}
               onRetry={() => void loadApplications()}
             />
           ) : null}
@@ -841,6 +851,7 @@ function ApplicationTracker({ focusedId }: { focusedId: string | null }) {
                 </button>
                 <input
                   aria-label="Search applications"
+                  maxLength={160}
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder="Search applications"
@@ -901,6 +912,22 @@ function ApplicationTracker({ focusedId }: { focusedId: string | null }) {
                   </div>
                 ))}
               </div>
+            ) : trackerUnavailable ? (
+              <div className="mt-5 space-y-2">
+                <p role="status" className="text-sm text-text-secondary">
+                  {t("tracker.unavailable")}
+                </p>
+                <div className="flex flex-wrap gap-2 text-sm font-medium">
+                  <button type="button" onClick={() => void loadApplications()}
+                    className="inline-flex min-h-11 items-center rounded-xl border border-subtle px-4 text-text-primary focus-visible:outline active:scale-[0.97] motion-safe:transition-transform motion-safe:duration-100">
+                    {t("common.retry")}
+                  </button>
+                  <Link to="/app/opportunities"
+                    className="inline-flex min-h-11 items-center rounded-xl px-3 text-brand focus-visible:outline">
+                    {t("guidanceHome.explore")}
+                  </Link>
+                </div>
+              </div>
             ) : !showsContent(screenState) ? (
               <div className="mt-5 rounded-[20px] border border-subtle bg-surface-layer">
                 <StateView
@@ -908,20 +935,6 @@ function ApplicationTracker({ focusedId }: { focusedId: string | null }) {
                   flow="applied"
                   sceneSize={100}
                   className="!min-h-0 !px-5 !py-6"
-                  title={
-                    screenState.kind === "error" &&
-                    screenState.cause === "server"
-                      ? "Applications are temporarily unavailable"
-                      : undefined
-                  }
-                  body={
-                    screenState.kind === "offline"
-                      ? "Connect to load and update your application tracker."
-                      : screenState.kind === "error" &&
-                          screenState.cause === "server"
-                        ? "We couldn’t load your tracker. Please try again in a moment."
-                        : undefined
-                  }
                   onRetry={() => void loadApplications()}
                   onAction={() => {
                     if (
@@ -936,7 +949,7 @@ function ApplicationTracker({ focusedId }: { focusedId: string | null }) {
                         screenState.cause === "auth")
                     )
                       navigate("/auth?mode=sign-in");
-                    else navigate("/opportunities");
+                    else navigate(focusedId ? "/app/applications" : "/app/opportunities");
                   }}
                 />
               </div>
@@ -1256,7 +1269,7 @@ function ApplicationTracker({ focusedId }: { focusedId: string | null }) {
             )}
           </section>
 
-          {pageSummary?.nextCursor ? (
+          {pageSummary?.nextCursor && !loadError ? (
             <button
               type="button"
               disabled={loading || loadingMore || Boolean(updatingId)}

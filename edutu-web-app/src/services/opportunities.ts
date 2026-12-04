@@ -32,6 +32,7 @@ let revalidatePromise: Promise<void> | null = null;
 // sanitizer. Otherwise an updated app can keep showing stale deadline copy
 // from localStorage even after the API has corrected the public projection.
 const SNAPSHOT_STORAGE_KEY = "edutu:opportunities:snapshot:v4";
+const DASHBOARD_CATALOG_KEY = "edutu:dashboard:public-catalog:v1";
 const SNAPSHOT_FRESH_MS = 10 * 60 * 1000;
 
 type OpportunitiesListener = (opportunities: Opportunity[], preview: boolean) => void;
@@ -61,10 +62,10 @@ function notifyOpportunityListeners(rows: Opportunity[], preview = false) {
   });
 }
 
-function persistSnapshot(rows: Opportunity[], savedAt = Date.now()) {
+function persistSnapshot(rows: Opportunity[], savedAt = Date.now(), key = SNAPSHOT_STORAGE_KEY) {
   try {
     window.localStorage.setItem(
-      SNAPSHOT_STORAGE_KEY,
+      key,
       JSON.stringify({ savedAt, rows }),
     );
   } catch {
@@ -72,16 +73,15 @@ function persistSnapshot(rows: Opportunity[], savedAt = Date.now()) {
   }
 }
 
-function readSnapshot(): { savedAt: number; rows: Opportunity[] } | null {
+function readSnapshot(key = SNAPSHOT_STORAGE_KEY): { savedAt: number; rows: Opportunity[] } | null {
   try {
-    const raw = window.localStorage.getItem(SNAPSHOT_STORAGE_KEY);
+    const raw = window.localStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (
       !parsed ||
       typeof parsed.savedAt !== "number" ||
-      !Array.isArray(parsed.rows) ||
-      parsed.rows.length === 0
+      !Array.isArray(parsed.rows)
     ) {
       return null;
     }
@@ -108,7 +108,7 @@ export function getCachedOpportunitiesSync(): Opportunity[] | null {
   }
 
   const snapshot = readSnapshot();
-  if (snapshot && Date.now() - snapshot.savedAt <= SNAPSHOT_FRESH_MS) {
+  if (snapshot?.rows.length && Date.now() - snapshot.savedAt <= SNAPSHOT_FRESH_MS) {
     // A snapshot may have been saved by an older app build before duplicate
     // imports were collapsed. Clean it before the first paint so a fresh local
     // cache never brings duplicate opportunities back after an app update.
@@ -1148,6 +1148,19 @@ export async function fetchOpportunityRecommendations(
     { method: "POST", body: JSON.stringify(body) },
   );
   return readVerifiedRecommendations(payload);
+}
+
+/** Fetch one public page without replacing Explore's complete catalog cache. */
+export async function fetchDashboardCatalog(signal: AbortSignal): Promise<Opportunity[]> {
+  const rows = await requestOpportunityList({ limit: 24, status: "active", signal });
+  if (!signal.aborted) persistSnapshot(rows, Date.now(), DASHBOARD_CATALOG_KEY);
+  return rows;
+}
+
+export function getCachedDashboardCatalog(): Opportunity[] {
+  const page = readSnapshot(DASHBOARD_CATALOG_KEY);
+  if (page && Date.now() - page.savedAt <= SNAPSHOT_FRESH_MS) return page.rows;
+  return getCachedOpportunitiesSync() ?? [];
 }
 
 export async function fetchDashboardPicks(token: string) {

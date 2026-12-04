@@ -16,11 +16,6 @@ vi.mock("@clerk/clerk-react", () => ({
   useAuth: () => mocks.auth,
 }));
 
-vi.mock("../lib/clerkToken", () => ({
-  getProductApiToken: vi.fn().mockResolvedValue("token"),
-  isInvalidOrExpiredTokenError: vi.fn().mockReturnValue(false),
-}));
-
 vi.mock("../services/opportunities", async (importOriginal) => ({
   ...await importOriginal<typeof import("../services/opportunities")>(),
   fetchDashboardPicks: async (...args: unknown[]) => ({ recommendations: await mocks.fetchRecommendations(...args), awaitingCatalogReview: false }),
@@ -96,6 +91,38 @@ describe("usePersonalizedOpportunities eligibility boundaries", () => {
     mocks.primeServerMatches.mockClear();
     mocks.auth.isSignedIn = true;
     mocks.auth.userId = "user-a";
+  });
+
+  it("renews a missing session token before falling back to public discovery", async () => {
+    mocks.auth.getToken.mockResolvedValueOnce(null).mockResolvedValueOnce("renewed");
+    mocks.fetchRecommendations.mockResolvedValueOnce([recommendation("verified")]);
+    const { result } = renderHook(() => usePersonalizedOpportunities());
+    act(() => result.current.setUserProfile({ id: "user-a", name: "A" }));
+    await waitFor(() => expect(result.current.data[0]?.opportunity.id).toBe("verified"));
+    expect(mocks.auth.getToken).toHaveBeenCalledWith({ skipCache: true });
+    expect(mocks.fetchRecommendations).toHaveBeenCalledWith("renewed");
+  });
+
+  it("restores fresh verified matches on remount during an outage only for the exact profile", async () => {
+    const learner = { id: "user-a", name: "A" };
+    mocks.fetchRecommendations.mockResolvedValueOnce([recommendation("confirmed")]);
+    const first = renderHook(() => usePersonalizedOpportunities());
+    act(() => first.result.current.setUserProfile(learner));
+    await waitFor(() => expect(first.result.current.data).toHaveLength(1));
+    first.unmount();
+
+    mocks.fetchRecommendations.mockRejectedValue(new Error("offline"));
+    const second = renderHook(() => usePersonalizedOpportunities());
+    act(() => second.result.current.setUserProfile(learner));
+    await waitFor(() => expect(second.result.current.data[0]?.opportunity.id).toBe("confirmed"));
+    expect(mocks.fetchRecommendations).toHaveBeenCalledTimes(1);
+    second.unmount();
+
+    mocks.auth.userId = "user-b";
+    const other = renderHook(() => usePersonalizedOpportunities());
+    act(() => other.result.current.setUserProfile({ id: "user-b", name: "B" }));
+    await waitFor(() => expect(other.result.current.error).toBeTruthy());
+    expect(other.result.current.data).toEqual([]);
   });
 
   it("clears verified cards and scores after a successful empty response", async () => {

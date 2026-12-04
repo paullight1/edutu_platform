@@ -111,6 +111,18 @@ describe("submission confirmation prompt", () => {
     await waitFor(() => expect(getApplicationPage).toHaveBeenCalled());
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
+  it("keeps a manually tracked draft out of the provider submission prompt", async () => {
+    vi.mocked(getApplicationPage).mockResolvedValue(page([]));
+    renderPrompt();
+    await waitFor(() => expect(getApplicationPage).toHaveBeenCalled());
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("edutu:applications-changed", {
+        detail: { userId: "user-1", application, openedExternally: false },
+      }));
+    });
+    expect(getApplication).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
   it("asks about a freshly opened draft when the user returns from its external form", async () => {
     const fresh = { ...application, applied_at: new Date().toISOString() };
     vi.mocked(getApplicationPage).mockResolvedValue(page([fresh]));
@@ -121,7 +133,7 @@ describe("submission confirmation prompt", () => {
     act(() => {
       window.dispatchEvent(
         new CustomEvent("edutu:applications-changed", {
-          detail: { userId: "user-1", application: fresh },
+          detail: { userId: "user-1", application: fresh, openedExternally: true },
         }),
       );
       window.dispatchEvent(new Event("focus"));
@@ -143,7 +155,7 @@ describe("submission confirmation prompt", () => {
       window.dispatchEvent(new Event("focus"));
       window.dispatchEvent(
         new CustomEvent("edutu:applications-changed", {
-          detail: { userId: "user-1", application: fresh },
+          detail: { userId: "user-1", application: fresh, openedExternally: true },
         }),
       );
     });

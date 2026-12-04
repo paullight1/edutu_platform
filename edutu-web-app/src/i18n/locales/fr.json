@@ -117,6 +117,12 @@
         "recoverPassword": "Récupérer le mot de passe"
     },
     "dashboard": {
+    "catalogFallback": {
+      "loading": "Chargement des opportunités…",
+      "empty": "Aucune offre à afficher pour le moment.",
+      "unavailable": "Le catalogue n’a pas pu être actualisé.",
+      "refresh": "Actualiser les opportunités"
+    },
         "agenda": {
             "title": "Prochaines échéances",
             "hide": "Masquer les prochaines échéances",
@@ -617,6 +623,9 @@
         "pending": "Revenir au paiement en attente"
     },
     "tracker": {
+        "track": "Suivre ma candidature",
+        "saving": "Enregistrement…",
+        "saveFailed": "Impossible d’enregistrer votre candidature. Réessayez.",
         "title": "Suivi des candidatures",
         "viewAll": "Toutes les candidatures",
         "fewer": "Afficher moins",

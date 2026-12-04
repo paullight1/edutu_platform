@@ -117,6 +117,12 @@
         "recoverPassword": "Passwort wiederherstellen"
     },
     "dashboard": {
+    "catalogFallback": {
+      "loading": "Chancen werden geladen…",
+      "empty": "Hier gibt es derzeit keine Angebote.",
+      "unavailable": "Der Katalog konnte nicht aktualisiert werden.",
+      "refresh": "Chancen aktualisieren"
+    },
         "agenda": {
             "title": "Anstehende Fristen",
             "hide": "Anstehende Fristen ausblenden",
@@ -617,6 +623,9 @@
         "pending": "Zur ausstehenden Zahlung"
     },
     "tracker": {
+        "track": "Bewerbung erfassen",
+        "saving": "Wird gespeichert…",
+        "saveFailed": "Die Bewerbung konnte nicht gespeichert werden. Versuche es erneut.",
         "title": "Bewerbungsübersicht",
         "viewAll": "Alle Bewerbungen",
         "fewer": "Weniger anzeigen",

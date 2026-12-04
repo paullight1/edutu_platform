@@ -136,6 +136,12 @@
     "find": "Search opportunities"
   },
   "dashboard": {
+    "catalogFallback": {
+      "loading": "Loading opportunities…",
+      "empty": "There are no current listings to show here.",
+      "unavailable": "The catalog couldn’t refresh.",
+      "refresh": "Refresh opportunities"
+    },
     "agenda": {
       "title": "Upcoming deadlines",
       "hide": "Hide upcoming deadlines",
@@ -636,6 +642,9 @@
     "pending": "Return to pending checkout"
   },
   "tracker": {
+    "track": "Track application",
+    "saving": "Saving…",
+    "saveFailed": "Couldn’t save your application. Try again.",
     "title": "Application tracker",
     "viewAll": "All applications",
     "fewer": "Show fewer",

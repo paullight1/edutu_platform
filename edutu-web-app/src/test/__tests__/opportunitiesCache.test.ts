@@ -54,6 +54,23 @@ describe("opportunities snapshot cache", () => {
     vi.stubEnv("VITE_DEV_OPPORTUNITIES_API_URL", "");
   });
 
+  it("retains the dashboard's public page across a failed refresh without truncating Explore", async () => {
+    const service = await importOpportunities();
+    mockFetchSuccess();
+    const rows = await service.fetchDashboardCatalog(new AbortController().signal);
+    expect(rows.map(row => row.id)).toEqual(["opp-1"]);
+    const [url, options] = vi.mocked(fetch).mock.calls[0];
+    expect(String(url)).toContain("limit=24");
+    expect(options?.credentials).toBe("omit");
+    expect(service.getCachedOpportunitiesSync()).toBeNull();
+
+    vi.resetModules();
+    const reloaded = await importOpportunities();
+    mockFetchFailure();
+    await expect(reloaded.fetchDashboardCatalog(new AbortController().signal)).rejects.toThrow();
+    expect(reloaded.getCachedDashboardCatalog().map(row => row.id)).toEqual(["opp-1"]);
+  });
+
   it("loads a public detail through the development proxy without sending credentials", async () => {
     vi.stubEnv("DEV", true);
     vi.stubEnv("VITE_DEV_OPPORTUNITIES_API_URL", "/__api");

@@ -17,6 +17,13 @@ const opportunity: Opportunity = {
   image: "/fellowship.png",
 } as Opportunity;
 
+const feed = { error: null as string | null, data: [opportunity], retry: vi.fn() };
+const { publicPage } = vi.hoisted(() => ({ publicPage: vi.fn() }));
+vi.mock("../../services/opportunities", async importOriginal => ({
+  ...await importOriginal<typeof import("../../services/opportunities")>(),
+  fetchDashboardCatalog: publicPage,
+}));
+
 const personalization = {
   preferences: null,
   personalizeFeed: (rows: Opportunity[]) => rows,
@@ -77,10 +84,10 @@ vi.mock("../../hooks/useOpportunities", () => ({
 
 vi.mock("../../hooks/usePersonalizedOpportunities", () => ({
   usePersonalizedOpportunities: () => ({
-    data: [opportunity],
+    data: feed.data,
     loading: false,
-    error: null,
-    refresh: vi.fn(),
+    error: feed.error,
+    refresh: feed.retry,
     setUserProfile: vi.fn(),
   }),
 }));
@@ -169,8 +176,45 @@ vi.mock("./ProfileCompletionPrompt", () => ({
 
 describe("Dashboard desktop priority layout", () => {
   beforeEach(() => {
+    feed.data = [opportunity];
+    feed.error = null;
+    publicPage.mockReset();
     window.localStorage.clear();
     window.sessionStorage.clear();
+  });
+
+  it("offers real, unscored catalog listings when personalized picks fail", async () => {
+    feed.error = "Unavailable";
+    feed.data = [];
+    const row = { ...opportunity, id: "open", title: "Public fellowship", deadline: "2099-01-01" };
+    publicPage.mockResolvedValue([row, { ...row, id: "closed", title: "Expired", deadline: "2000-01-01" }]);
+    const onOpen = vi.fn();
+    render(<MemoryRouter><Dashboard user={{ id: "user-1", name: "Ada Student" } as never}
+      onOpportunityClick={onOpen} onViewAllOpportunities={vi.fn()} /></MemoryRouter>);
+    const catalog = await screen.findByRole("region", { name: "Explore opportunities" });
+    fireEvent.click(await within(catalog).findByRole("button", { name: "Open Public fellowship" }));
+    expect(onOpen).toHaveBeenCalledWith(row);
+    expect(within(catalog).queryByText("Expired")).toBeNull();
+    expect(within(catalog).queryByText(/42%|Matches your goals|Something went wrong/i)).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Opportunities for you" })).toBeNull();
+  });
+
+  it("keeps browsing and refresh available if both feeds are unavailable", async () => {
+    feed.error = "Unavailable";
+    feed.data = [];
+    publicPage.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([
+      { ...opportunity, title: "Recovered opportunity", deadline: "2099-01-01" },
+    ]);
+    const onBrowse = vi.fn();
+    render(<MemoryRouter><Dashboard user={{ id: "user-1", name: "Ada Student" } as never}
+      onOpportunityClick={vi.fn()} onViewAllOpportunities={onBrowse} /></MemoryRouter>);
+    const catalog = await screen.findByRole("region", { name: "Explore opportunities" });
+    await within(catalog).findByText("dashboard.catalogFallback.unavailable");
+    fireEvent.click(within(catalog).getByRole("button", { name: "dashboard.browseAll" }));
+    expect(onBrowse).toHaveBeenCalled();
+    fireEvent.click(within(catalog).getByRole("button", { name: "dashboard.catalogFallback.refresh" }));
+    expect(feed.retry).toHaveBeenCalled();
+    expect(await within(catalog).findByRole("button", { name: "Open Recovered opportunity" })).toBeInTheDocument();
   });
 
   it("does not repeat the My Plan announcement above the next-step card", async () => {
