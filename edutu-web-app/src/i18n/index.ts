@@ -1,13 +1,7 @@
-import i18n from 'i18next';
+import i18n, { type BackendModule } from 'i18next';
 import { initReactI18next } from 'react-i18next';
 
 import enTranslations from './locales/en.json';
-import esTranslations from './locales/es.json';
-import frTranslations from './locales/fr.json';
-import deTranslations from './locales/de.json';
-import zhTranslations from './locales/zh.json';
-import arTranslations from './locales/ar.json';
-
 export type SupportedLanguage = 'en' | 'es' | 'fr' | 'de' | 'zh' | 'ar';
 
 export type SupportedLanguageOption = {
@@ -60,16 +54,32 @@ const applyDocumentLanguage = (lang: SupportedLanguage) => {
     document.documentElement.dir = LANGUAGE_CONFIG[lang].dir;
 };
 
-i18n.use(initReactI18next).init({
-    resources: {
-        en: { translation: enTranslations },
-        es: { translation: esTranslations },
-        fr: { translation: frTranslations },
-        de: { translation: deTranslations },
-        zh: { translation: zhTranslations },
-        ar: { translation: arTranslations },
+const loadLocale = {
+    es: () => import('./locales/es.json'),
+    fr: () => import('./locales/fr.json'),
+    de: () => import('./locales/de.json'),
+    zh: () => import('./locales/zh.json'),
+    ar: () => import('./locales/ar.json'),
+};
+
+const localeBackend: BackendModule = {
+    type: 'backend',
+    init() {},
+    read(language, _namespace, done) {
+        if (!isSupportedLanguage(language) || language === 'en') {
+            done(null, enTranslations);
+            return;
+        }
+        loadLocale[language]().then(bundle => done(null, bundle.default), error => done(error, false));
     },
-    lng: detectLanguage(),
+};
+
+const initialLanguage = detectLanguage();
+i18n.use(localeBackend).use(initReactI18next).init({
+    resources: { en: { translation: enTranslations } },
+    partialBundledLanguages: true,
+    initAsync: false,
+    lng: initialLanguage,
     fallbackLng: 'en',
     debug: import.meta.env.DEV,
     interpolation: {
@@ -82,7 +92,7 @@ i18n.use(initReactI18next).init({
     },
 });
 
-applyDocumentLanguage(getResolvedLanguage());
+applyDocumentLanguage(initialLanguage);
 i18n.on('languageChanged', () => applyDocumentLanguage(getResolvedLanguage()));
 
 function getResolvedLanguage(): SupportedLanguage {

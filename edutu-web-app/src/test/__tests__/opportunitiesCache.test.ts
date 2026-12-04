@@ -84,6 +84,36 @@ describe("opportunities snapshot cache", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
+  it("shows the first page while the full catalog is pending and never persists the preview as complete", async () => {
+    const service = await importOpportunities();
+    const firstPage = Array.from({ length: 60 }, (_, index) => ({
+      ...backendRow, id: String(index), title: `Opportunity ${index}`,
+    }));
+    let finish!: () => void;
+    const laterPages = new Promise<void>(resolve => { finish = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+      const offset = Number(new URL(input).searchParams.get("offset"));
+      if (offset) await laterPages;
+      return Response.json(offset === 0 ? firstPage : offset === 60 ? [backendRow] : []);
+    }));
+    const firstListener = vi.fn();
+    const stop = service.subscribeToOpportunities(firstListener);
+    const catalog = service.fetchOpportunities();
+    await vi.waitFor(() => expect(firstListener).toHaveBeenCalledWith(expect.any(Array), true));
+    const lateListener = vi.fn();
+    const stopLate = service.subscribeToOpportunities(lateListener);
+    expect(lateListener.mock.calls[0][0]).toHaveLength(60);
+    expect(service.getCachedOpportunitiesSync()).toBeNull();
+    expect(window.localStorage.getItem(SNAPSHOT_KEY)).toBeNull();
+    finish();
+    const complete = await catalog;
+    expect(complete).toHaveLength(61);
+    expect(lateListener).toHaveBeenLastCalledWith(complete, false);
+    expect(service.getCachedOpportunitiesSync()).toBe(complete);
+    stop();
+    stopLate();
+  });
+
   it("persists fetched opportunities and serves them synchronously in a new session", async () => {
     mockFetchSuccess();
     const first = await importOpportunities();

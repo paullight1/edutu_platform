@@ -24,6 +24,7 @@ import { deduplicateOpportunities } from "./opportunityDeduplication";
 
 let cachedOpportunities: Opportunity[] | null = null;
 let cachedOpportunitiesAt = 0;
+let publicFeedPreview: Opportunity[] | null = null;
 let pendingPublicFeed: Promise<Opportunity[]> | null = null;
 let revalidatePromise: Promise<void> | null = null;
 
@@ -33,7 +34,7 @@ let revalidatePromise: Promise<void> | null = null;
 const SNAPSHOT_STORAGE_KEY = "edutu:opportunities:snapshot:v4";
 const SNAPSHOT_FRESH_MS = 10 * 60 * 1000;
 
-type OpportunitiesListener = (opportunities: Opportunity[]) => void;
+type OpportunitiesListener = (opportunities: Opportunity[], preview: boolean) => void;
 const opportunityListeners = new Set<OpportunitiesListener>();
 
 /**
@@ -44,15 +45,16 @@ export function subscribeToOpportunities(
   listener: OpportunitiesListener,
 ): () => void {
   opportunityListeners.add(listener);
+  if (publicFeedPreview && !cachedOpportunities) listener(publicFeedPreview, true);
   return () => {
     opportunityListeners.delete(listener);
   };
 }
 
-function notifyOpportunityListeners(rows: Opportunity[]) {
+function notifyOpportunityListeners(rows: Opportunity[], preview = false) {
   opportunityListeners.forEach((listener) => {
     try {
-      listener(rows);
+      listener(rows, preview);
     } catch {
       // A broken listener must not take down the cache pipeline.
     }
@@ -885,6 +887,7 @@ export async function fetchPublicArchive(page: number, category: string, query: 
 
 async function requestOpportunityList(
   options: FetchOptions = {},
+  onFirstPage?: (rows: Opportunity[]) => void,
 ): Promise<Opportunity[]> {
   // Callers that ask for an explicit single page (limit/offset) get exactly
   // that page. The default browse feed pulls every page so the UI shows the
@@ -915,6 +918,7 @@ async function requestOpportunityList(
 
   // A short first page means the catalog fits in one request — no walk needed.
   if (firstPage.length >= PUBLIC_FEED_PAGE_SIZE) {
+    onFirstPage?.(firstPage);
     // Pull the rest in parallel batches: each batch collapses several
     // round-trips (the cold-start win) while a short/empty page inside a
     // batch ends the walk, so a small catalog never fans out to 30+ requests.
@@ -995,17 +999,24 @@ export async function fetchOpportunities(
     return loadOpportunityFeed(options);
   }
   if (!pendingPublicFeed) {
-    const pending = loadOpportunityFeed(options).finally(() => {
-      if (pendingPublicFeed === pending) pendingPublicFeed = null;
+    const pending = loadOpportunityFeed(options, (firstPage) => {
+      if (pendingPublicFeed !== pending || cachedOpportunities) return;
+      publicFeedPreview = deduplicateOpportunities(firstPage);
+      notifyOpportunityListeners(publicFeedPreview, true);
+    }).finally(() => {
+      if (pendingPublicFeed === pending) {
+        pendingPublicFeed = null;
+        publicFeedPreview = null;
+      }
     });
     pendingPublicFeed = pending;
   }
   return pendingPublicFeed;
 }
 
-async function loadOpportunityFeed(options: FetchOptions): Promise<Opportunity[]> {
+async function loadOpportunityFeed(options: FetchOptions, onFirstPage?: (rows: Opportunity[]) => void): Promise<Opportunity[]> {
   try {
-    const normalised = await requestOpportunityList(options);
+    const normalised = await requestOpportunityList(options, onFirstPage);
     const resolvedOpportunities =
       normalised.length > 0
         ? normalised
@@ -1373,6 +1384,7 @@ export async function getOpportunity(id: string, options: { revalidate?: boolean
 }
 
 export function clearOpportunitiesCache() {
+  publicFeedPreview = null;
   pendingPublicFeed = null;
   cachedOpportunities = null;
   cachedOpportunitiesAt = 0;

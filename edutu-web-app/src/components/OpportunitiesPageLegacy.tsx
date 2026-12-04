@@ -41,6 +41,7 @@ import {
 } from "../services/opportunitySignals";
 import { format } from "date-fns";
 import { useTranslation } from "react-i18next";
+import { useDesktopOpportunityLayout } from "../hooks/useDesktopOpportunityLayout";
 import { useOpportunities } from "../hooks/useOpportunities";
 import { usePersonalization } from "../hooks/usePersonalization";
 import { useServerMatchHydration } from "../hooks/useServerMatchHydration";
@@ -54,6 +55,7 @@ import {
 } from "../services/deadlineUrgency";
 import {
   fetchClosedOpportunities,
+  fetchOpportunities,
   isOpportunityExpired,
   parseOpportunityDeadline,
 } from "../services/opportunities";
@@ -468,6 +470,7 @@ function truncateSeoText(value: string, maxLength = 155): string {
 }
 
 function OpportunityCard({
+  desktop,
   opportunity,
   onShare,
   isSharing,
@@ -480,6 +483,7 @@ function OpportunityCard({
   onOpen,
   onNotInterested,
 }: {
+  desktop: boolean;
   opportunity: Opportunity;
   onShare: (opportunity: Opportunity) => void;
   isSharing: boolean;
@@ -509,8 +513,7 @@ function OpportunityCard({
     return { text: formatDeadline(opportunity.deadline), className: "" };
   })();
 
-  return (
-    <>
+  if (!desktop) return (
       <article
         className={`mobile-opportunity-result-card group relative flex min-h-[216px] min-w-0 flex-col overflow-hidden border transition active:scale-[0.98] sm:hidden ${CARD_SURFACE}`}
       >
@@ -586,7 +589,9 @@ function OpportunityCard({
           </p>
         </div>
       </article>
+  );
 
+  return (
       <article
         className={`group relative hidden h-full flex-col overflow-hidden border transition duration-200 hover:-translate-y-1 hover:shadow-elevated sm:flex ${CARD_SURFACE}`}
       >
@@ -713,7 +718,6 @@ function OpportunityCard({
           aria-label={`View ${opportunity.title}`}
         />
       </article>
-    </>
   );
 }
 
@@ -761,7 +765,8 @@ interface OpportunitiesPageProps {
 
 export default function OpportunitiesPage({ embedded = false }: OpportunitiesPageProps) {
   const { t } = useTranslation();
-  const { data: opportunities, loading, error, refresh } = useOpportunities();
+  const { data: opportunities, loading, loadingMore, error, refresh } = useOpportunities();
+  const desktopCards = useDesktopOpportunityLayout();
   const { explainOpportunity, isPersonalized, personalizeFeed, trackInteraction } =
     usePersonalization();
   const { success, error: showError } = useToast();
@@ -808,7 +813,7 @@ export default function OpportunitiesPage({ embedded = false }: OpportunitiesPag
   useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState === "visible") {
-        refresh();
+        void fetchOpportunities().catch(() => {});
       }
     };
     document.addEventListener("visibilitychange", onVisible);
@@ -817,7 +822,7 @@ export default function OpportunitiesPage({ embedded = false }: OpportunitiesPag
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
     };
-  }, [refresh]);
+  }, []);
 
   useEffect(() => {
     if (!showClosed || closedOpportunities.length > 0) return;
@@ -1024,17 +1029,6 @@ export default function OpportunitiesPage({ embedded = false }: OpportunitiesPag
     );
   }, [selectedCategoryId, isSignedIn, getToken]);
 
-  // Pull authoritative server-computed match scores for what's on screen;
-  // explainOpportunity reads them synchronously once the store is primed.
-  const hydrationIds = useMemo(
-    () =>
-      filteredOpportunities
-        .slice(0, 100)
-        .map((opportunity) => opportunity.id),
-    [filteredOpportunities],
-  );
-  useServerMatchHydration(hydrationIds);
-
   const sortedOpportunities = useMemo(() => {
     if (sortOption === "recommended") {
       // Rotate the newest listings within seven-day windows, then move through
@@ -1055,7 +1049,7 @@ export default function OpportunitiesPage({ embedded = false }: OpportunitiesPag
   // Discovery rails shown on the browse landing (no search, no category):
   // horizontal strips of the freshest, most urgent and best-matched items so
   // the page leads with what's new even before the user scrolls the grid.
-  const showRails = !selectedCategoryId && !deferredSearchTerm.trim();
+  const showRails = desktopCards && !selectedCategoryId && !deferredSearchTerm.trim();
   const discoveryRails = useMemo<OpportunityRail[]>(() => {
     if (!showRails) return [];
 
@@ -1152,6 +1146,18 @@ export default function OpportunitiesPage({ embedded = false }: OpportunitiesPag
     () => sortedOpportunities.slice(0, visibleCount),
     [sortedOpportunities, visibleCount],
   );
+  const hydrationIds = useMemo(() => {
+    const ids = new Set(visibleOpportunities.slice(-100).map(item => item.id));
+    for (const rail of discoveryRails) {
+      for (const item of rail.items) ids.add(item.id);
+    }
+    // Desktop's personalized rail needs candidates before it has any verified matches.
+    if (showRails && isPersonalized) {
+      for (const item of filteredOpportunities.slice(0, 100)) ids.add(item.id);
+    }
+    return [...ids];
+  }, [visibleOpportunities, discoveryRails, filteredOpportunities, showRails, isPersonalized]);
+  useServerMatchHydration(hydrationIds);
   const matchInsights = useMemo(() => {
     if (!isPersonalized) return null;
     const insights = new Map<string, MatchResult>();
@@ -1174,9 +1180,10 @@ export default function OpportunitiesPage({ embedded = false }: OpportunitiesPag
   // so it is exactly the signal that separates "nothing matched your filters"
   // from "we have nothing to show" — two states this screen used to render
   // with two different components and no shared language.
+  const waitingForResults = loading || (loadingMore && sortedOpportunities.length === 0);
   const screenState = useScreenState({
     data: sortedOpportunities,
-    loading,
+    loading: waitingForResults,
     error,
     filtersActive: hasActiveFilters,
   });
@@ -1544,7 +1551,7 @@ export default function OpportunitiesPage({ embedded = false }: OpportunitiesPag
           />
         ) : null}
 
-        {loading ? (
+        {waitingForResults ? (
           <section className="mobile-opportunity-results-grid mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3">
             {Array.from({ length: Math.min(pageSize, 12) }).map((_, index) => (
               <LoadingCard key={index} />
@@ -1566,6 +1573,7 @@ export default function OpportunitiesPage({ embedded = false }: OpportunitiesPag
                   className="h-full min-w-0"
                 >
                   <OpportunityCard
+                    desktop={desktopCards}
                     opportunity={opportunity}
                     onShare={handleShareOpportunity}
                     isSharing={sharingId === opportunity.id}

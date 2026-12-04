@@ -62,6 +62,7 @@ export default defineConfig(({ mode, command }) => {
           };
           for (const item of Object.values(bundle)) {
             if (item.type === 'chunk' && (item.isEntry ||
+                /\/i18n\/locales\/[^/]+\.json$/.test(item.facadeModuleId ?? '') ||
                 /\/(PublicOpportunitiesArchivePage|OpportunityDetailFetcher|OpportunityDetail)\.tsx$/.test(item.facadeModuleId ?? ''))) {
               include(item.fileName);
             }

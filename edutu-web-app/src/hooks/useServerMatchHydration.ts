@@ -23,9 +23,10 @@ export function useServerMatchHydration(ids: string[]): void {
   const { isSignedIn, userId, getToken } = useClerkAuth();
   const requestedRef = useRef<Set<string>>(new Set());
 
-  // Scores are per-user; a new user may re-request everything.
+  // In-flight scores may finish after scrolling, but only for the same mounted account.
   useEffect(() => {
-    requestedRef.current.clear();
+    requestedRef.current = new Set();
+    return () => { requestedRef.current = new Set(); };
   }, [userId]);
 
   // A stable key avoids re-running the effect on every new array identity.
@@ -34,26 +35,29 @@ export function useServerMatchHydration(ids: string[]): void {
   useEffect(() => {
     if (!isSignedIn || !userId || !idsKey) return;
 
-    let cancelled = false;
+    const requested = requestedRef.current;
     const timer = window.setTimeout(() => {
       const missing = idsKey
         .split("|")
         .filter(
           (id) =>
             id &&
-            !requestedRef.current.has(id) &&
+            !requested.has(id) &&
             getServerMatch(userId, id) === null,
         );
       if (missing.length === 0) return;
-      missing.forEach((id) => requestedRef.current.add(id));
+      missing.forEach((id) => requested.add(id));
 
       void (async () => {
         try {
           const token = await getProductApiToken(getToken);
-          if (!token || cancelled) return;
+          if (!token || requested !== requestedRef.current) {
+            missing.forEach(id => requested.delete(id));
+            return;
+          }
 
           const scores = await fetchOpportunityMatchScores(token, missing);
-          if (cancelled) return;
+          if (requested !== requestedRef.current) return;
 
           const returnedIds = new Set(scores.map((score) => score.id));
           const unknownEntries = missing
@@ -84,7 +88,7 @@ export function useServerMatchHydration(ids: string[]): void {
         } catch {
           // Mark failures as unknown so a local heuristic cannot masquerade as
           // an eligibility-confirmed match.
-          if (!cancelled) {
+          if (requested === requestedRef.current) {
             primeServerMatches(
               userId,
               missing.map((id) => ({
@@ -102,7 +106,6 @@ export function useServerMatchHydration(ids: string[]): void {
     }, HYDRATION_DEBOUNCE_MS);
 
     return () => {
-      cancelled = true;
       window.clearTimeout(timer);
     };
   }, [idsKey, isSignedIn, userId, getToken]);

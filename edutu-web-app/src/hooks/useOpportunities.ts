@@ -9,6 +9,7 @@ import type { Opportunity } from '../types/opportunity';
 interface UseOpportunitiesState {
   data: Opportunity[];
   loading: boolean;
+  loadingMore: boolean;
   error: string | null;
 }
 
@@ -19,12 +20,13 @@ export interface UseOpportunitiesResult extends UseOpportunitiesState {
 export function useOpportunities(): UseOpportunitiesResult {
   // Seed synchronously from the cache so revisits paint instantly instead of
   // flashing skeletons while the (already cached) data resolves.
-  const [{ data, loading, error }, setState] = useState<UseOpportunitiesState>(
+  const [{ data, loading, loadingMore, error }, setState] = useState<UseOpportunitiesState>(
     () => {
       const cached = getCachedOpportunitiesSync();
       return {
         data: cached ?? [],
         loading: !cached,
+        loadingMore: false,
         error: null
       };
     }
@@ -34,7 +36,7 @@ export function useOpportunities(): UseOpportunitiesResult {
   useEffect(() => {
     // Reflect background revalidations (stale-while-revalidate) triggered by
     // any other screen or the boot-time warm-up.
-    return subscribeToOpportunities((opportunities) => {
+    return subscribeToOpportunities((opportunities, preview) => {
       setState((prev) => {
         if (opportunities.length === 0 && prev.data.length > 0) {
           return prev;
@@ -42,7 +44,8 @@ export function useOpportunities(): UseOpportunitiesResult {
         return {
           data: opportunities,
           loading: false,
-          error: prev.error
+          loadingMore: preview,
+          error: null
         };
       });
     });
@@ -66,6 +69,7 @@ export function useOpportunities(): UseOpportunitiesResult {
         setState({
           data: opportunities,
           loading: false,
+          loadingMore: false,
           error: null
         });
       })
@@ -80,6 +84,7 @@ export function useOpportunities(): UseOpportunitiesResult {
         setState((prev) => ({
           ...prev,
           loading: false,
+          loadingMore: false,
           error: message
         }));
       });
@@ -97,9 +102,10 @@ export function useOpportunities(): UseOpportunitiesResult {
     () => ({
       data,
       loading,
+      loadingMore,
       error,
       refresh
     }),
-    [data, error, loading, refresh]
+    [data, error, loading, loadingMore, refresh]
   );
 }

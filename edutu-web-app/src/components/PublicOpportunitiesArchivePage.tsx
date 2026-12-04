@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { recordArchiveReady } from "../lib/sentry";
+import { useDesktopOpportunityLayout } from "../hooks/useDesktopOpportunityLayout";
 import { usePublicArchive } from "../hooks/usePublicArchive";
 import { deadlineDisplayLabel, getDeadlineNotice } from "../lib/opportunityDeadlineNotice";
 import type { Opportunity } from "../types/opportunity";
@@ -165,17 +166,11 @@ function formatDeadline(value: string | null | undefined, dateLabel: string): st
   return `${dateLabel}: ${formattedDate}`;
 }
 
-function OpportunityCard({ opportunity }: { opportunity: Opportunity }) {
-  const summary = cleanOpportunityText(
-    opportunity.summary || opportunity.description,
-  );
-  const image =
-    opportunity.image || opportunity.imageFallback || getDefaultSeoImage();
+function OpportunityCard({ opportunity, desktop }: { opportunity: Opportunity; desktop: boolean }) {
   const deadlineNotice = getDeadlineNotice(opportunity.trust);
   const dateLabel = deadlineDisplayLabel(opportunity.trust);
 
-  return (
-    <>
+  if (!desktop) return (
       <article className="group relative flex min-h-[132px] overflow-hidden rounded-[20px] border border-subtle bg-surface-layer shadow-soft sm:hidden">
         <div className="opportunity-cinematic-media relative w-[34%] min-w-[108px] max-w-[132px] shrink-0 overflow-hidden bg-surface-elevated">
           <ImageWithFallback
@@ -220,7 +215,14 @@ function OpportunityCard({ opportunity }: { opportunity: Opportunity }) {
           aria-label={`View ${opportunity.title}`}
         />
       </article>
+  );
 
+  const summary = cleanOpportunityText(
+    opportunity.summary || opportunity.description,
+  );
+  const image =
+    opportunity.image || opportunity.imageFallback || getDefaultSeoImage();
+  return (
       <article className="group relative hidden h-full flex-col overflow-hidden rounded-[20px] border border-subtle bg-surface-layer shadow-soft transition hover:-translate-y-1 hover:border-brand/40 hover:shadow-elevated sm:flex">
       <div className="opportunity-cinematic-media relative aspect-[16/9] overflow-hidden bg-surface-elevated">
         <ImageWithFallback
@@ -287,11 +289,11 @@ function OpportunityCard({ opportunity }: { opportunity: Opportunity }) {
         aria-label={`View ${opportunity.title}`}
       />
       </article>
-    </>
   );
 }
 
 export default function PublicOpportunitiesArchivePage() {
+  const desktopCards = useDesktopOpportunityLayout();
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -751,24 +753,11 @@ export default function PublicOpportunitiesArchivePage() {
           ) : null}
 
           {!loading && visible.length > 0 ? (
-            <>
-            <div className="grid gap-3 sm:hidden">
+            <div className="grid gap-3 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3">
               {visible.map((opportunity) => (
-                <OpportunityCard
-                  key={opportunity.id}
-                  opportunity={opportunity}
-                />
+                <OpportunityCard key={opportunity.id} opportunity={opportunity} desktop={desktopCards} />
               ))}
             </div>
-            <div className="hidden sm:grid sm:grid-cols-2 sm:gap-5 lg:grid-cols-3">
-              {visible.map((opportunity) => (
-                <OpportunityCard
-                  key={opportunity.id}
-                  opportunity={opportunity}
-                />
-              ))}
-            </div>
-            </>
           ) : null}
 
           {!loading && visible.length === 0 ? (

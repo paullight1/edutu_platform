@@ -6,6 +6,10 @@ type Page = { data: Opportunity[]; total: number };
 type State = Page & { key: string; error: string | null };
 const pending = new Map<string, Promise<Page>>();
 
+// Back navigation and repeated category taps can reuse the same public page
+// for the API's 30-second freshness window. Search terms stay out of this cache.
+const recentPages = new Map<string, { result: Page; expiresAt: number }>();
+
 export function usePublicArchive(
   page: number,
   category: string,
@@ -14,17 +18,26 @@ export function usePublicArchive(
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<State | null>(null);
   const term = query.trim();
-  const key = JSON.stringify([page, category, term, revision]);
+  const pageKey = JSON.stringify([page, category, term]);
+  const key = JSON.stringify([pageKey, revision]);
+  const cached = recentPages.get(pageKey);
+  const fresh = cached && cached.expiresAt > Date.now() ? cached.result : null;
   useEffect(() => {
+    if (fresh) return;
     let active = true;
     const timer = window.setTimeout(
       () => {
-        let request = pending.get(key);
+        let request = pending.get(pageKey);
         if (!request) {
-          request = fetchPublicArchive(page, category, term).finally(() =>
-            pending.delete(key),
-          );
-          pending.set(key, request);
+          request = fetchPublicArchive(page, category, term).then(result => {
+            if (!term) {
+              recentPages.delete(pageKey);
+              recentPages.set(pageKey, { result, expiresAt: Date.now() + 30_000 });
+              if (recentPages.size > 16) recentPages.delete(recentPages.keys().next().value!);
+            }
+            return result;
+          }).finally(() => pending.delete(pageKey));
+          pending.set(pageKey, request);
         }
         request.then(
           (result) => {
@@ -47,13 +60,16 @@ export function usePublicArchive(
       active = false;
       clearTimeout(timer);
     };
-  }, [page, category, term, key]);
-  const current = state?.key === key ? state : null;
+  }, [page, category, term, key, pageKey, fresh]);
+  const current = fresh ?? (state?.key === key ? state : null);
   return {
     data: current?.data ?? [],
     total: current?.total ?? 0,
     loading: !current,
-    error: current?.error ?? null,
-    refresh: () => setRevision((value) => value + 1),
+    error: fresh || state?.key !== key ? null : state.error,
+    refresh: () => {
+      recentPages.delete(pageKey);
+      setRevision(value => value + 1);
+    },
   };
 }

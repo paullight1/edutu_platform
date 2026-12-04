@@ -33,6 +33,6 @@ describe("mobile opportunity layout", () => {
     expect(archive).toContain("More opportunity categories");
     expect(archive).toContain("Public opportunity filters");
     expect(archive).toContain("sm:hidden");
-    expect(archive).toContain("hidden sm:grid");
+    expect(archive).toContain("grid gap-3 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3");
   });
 });

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import i18n, { changeLanguage, supportedLanguages } from "./index";
 
 function strings(value: Record<string, unknown>, prefix = ""): Array<[string, string]> {
@@ -11,7 +11,8 @@ function strings(value: Record<string, unknown>, prefix = ""): Array<[string, st
 describe("language catalog", () => {
   const english = strings(i18n.getResourceBundle("en", "translation"));
   for (const { code } of supportedLanguages) {
-    it(`translates every registered label and keeps interpolation values in ${code}`, () => {
+    it(`translates every registered label and keeps interpolation values in ${code}`, async () => {
+      await i18n.loadLanguages(code);
       const entries = new Map(strings(i18n.getResourceBundle(code, "translation")));
       const placeholders = (text: string) => (text.match(/{{[^}]+}}/g) ?? []).sort();
       const missing = english.filter(([key, source]) => {
@@ -22,12 +23,12 @@ describe("language catalog", () => {
     });
   }
 
-  it("applies another tab’s saved language and text direction", () => {
+  it("applies another tab’s saved language and text direction", async () => {
     try {
       changeLanguage("fr");
       expect(localStorage.getItem("edutu-language")).toBe("fr");
       window.dispatchEvent(new StorageEvent("storage", { key: "edutu-language", newValue: "ar" }));
-      expect(document.documentElement.lang).toBe("ar");
+      await vi.waitFor(() => expect(document.documentElement.lang).toBe("ar"));
       expect(document.documentElement.dir).toBe("rtl");
     } finally { changeLanguage("en"); }
   });
