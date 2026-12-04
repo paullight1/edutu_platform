@@ -15,6 +15,63 @@ type CheckoutCreator = (
 
 const createBachsCheckout = createCheckout as unknown as CheckoutCreator;
 
+describe("getBillingStatus", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubEnv("VITE_BACKEND_URL", "https://api.edutu.test");
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it("recovers from a temporary server failure with a fresh request ID", async () => {
+    const plan = { isPro: true, planTier: "lite" };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json(plan));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = billing.getBillingStatus("token");
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(result).resolves.toEqual(plan);
+    const ids = fetchMock.mock.calls.map(([, init]) => init.headers["X-Request-Id"]);
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).toBeTruthy();
+    expect(ids[1]).not.toBe(ids[0]);
+  });
+
+  it.each([401, 403, 429])("preserves HTTP %i and its request ID without a transport retry", async status => {
+    const requestId = "52866d9e-f509-41ac-aedd-e21d41066f61";
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, {
+      status, headers: { "X-Edutu-Request-Id": requestId },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(billing.getBillingStatus("token")).rejects.toMatchObject({ status, requestId });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("aborts stalled requests and stops after the second timeout", async () => {
+    const fetchMock = vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_, reject) => {
+      init.signal!.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const failed = expect(billing.getBillingStatus("token")).rejects.toMatchObject({ code: "timeout", status: 0 });
+    await vi.runAllTimersAsync();
+    await failed;
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([null, { isPro: true }, { isPro: true, planTier: "none" }])(
+    "keeps an invalid plan response unverified", async value => {
+      const fetchMock = vi.fn().mockResolvedValue(Response.json(value));
+      vi.stubGlobal("fetch", fetchMock);
+      await expect(billing.getBillingStatus("token")).rejects.toMatchObject({ code: "invalid_plan" });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    },
+  );
+});
+
 function checkoutResponse(
   checkoutUrl = "https://checkout.bachs.io/s/session-123",
 ) {

@@ -1,7 +1,9 @@
 import { withProductSession } from '../lib/clerkToken';
+import { captureMessage } from '../lib/sentry';
 import { useAuth } from '@clerk/clerk-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  BillingRequestError,
   getBillingStatus,
   getCreditProducts,
   type BillingStatus,
@@ -50,6 +52,12 @@ export function useBillingStatus() {
         })
         .catch((err: unknown) => {
           if (!current()) return;
+          const failure = err instanceof BillingRequestError ? err : null;
+          captureMessage('Plan verification failed', 'warning', {
+            status: failure?.status || null,
+            requestId: failure?.requestId,
+            reason: failure?.status === 0 ? failure.code : failure ? 'response' : 'session_or_client',
+          });
           setStatus(null);
           setError(err instanceof Error ? err.message : 'Unable to load billing status');
           setErrorCode(err && typeof err === 'object' && 'code' in err ? String(err.code) : null);

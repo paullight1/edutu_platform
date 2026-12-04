@@ -184,10 +184,10 @@ function CoachAccessState({
           alt=""
         />
         <div ref={primary} className="tool-locked-content">
-          <h2>{unverified ? "Coach access is unavailable" : "AI Coach"}</h2>
+          <h2>{unverified ? "We couldn’t verify your plan" : "AI Coach"}</h2>
           <p>
             {unverified
-              ? "Check your connection and try again."
+              ? "Retry to check your Coach access."
               : "Included with a paid plan."}
           </p>
           {unverified ? (

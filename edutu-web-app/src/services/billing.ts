@@ -1,4 +1,6 @@
 import { getApiBaseUrl } from "../lib/apiBaseUrl";
+import { retry, retryPresets } from "../lib/retry";
+import { addBreadcrumb } from "../lib/sentry";
 
 export type BillingInterval = "weekly" | "monthly" | "yearly";
 export type RenewalMode = "recurring" | "one_time";
@@ -76,6 +78,7 @@ export class BillingRequestError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    readonly requestId?: string,
   ) {
     super(message);
     this.name = "BillingRequestError";
@@ -117,7 +120,10 @@ async function requestBilling<T>(
     },
   });
 
-  const data = await response.json().catch(() => null);
+  const data = await response.json().catch((error: unknown) => {
+    if (options.signal && (options.signal.aborted || error instanceof TypeError)) throw error;
+    return null;
+  });
   if (!response.ok) {
     const body =
       data && typeof data === "object" ? (data as Record<string, unknown>) : {};
@@ -141,14 +147,55 @@ async function requestBilling<T>(
         : typeof nestedError.message === "string"
           ? nestedError.message
           : "Billing request failed";
-    throw new BillingRequestError(response.status, code, message);
+    const reference = response.headers.get("X-Edutu-Request-Id");
+    const requestId = reference && /^[a-f0-9-]{36}$/i.test(reference) ? reference : undefined;
+    throw new BillingRequestError(response.status, code, message, requestId);
   }
 
   return data as T;
 }
 
 export async function getBillingStatus(token: string): Promise<BillingStatus> {
-  return requestBilling<BillingStatus>("/billing/status", token);
+  return retry(async () => {
+    const controller = new AbortController();
+    const requestId = globalThis.crypto?.randomUUID?.();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    try {
+      const status = await requestBilling<BillingStatus>("/billing/status", token, {
+        signal: controller.signal,
+        headers: requestId ? { "X-Request-Id": requestId } : {},
+      });
+      if (!status || !["none", "lite", "pro", "scholar"].includes(status.planTier)
+        || status.isPro !== (status.planTier !== "none")) {
+        throw new BillingRequestError(200, "invalid_plan", "The plan could not be verified.");
+      }
+      return status;
+    } catch (error) {
+      if (controller.signal.aborted) {
+        throw new BillingRequestError(0, "timeout", "The plan check timed out.", requestId);
+      }
+      if (error instanceof TypeError) {
+        throw new BillingRequestError(0, "network", "The plan check could not connect.", requestId);
+      }
+      if (error instanceof BillingRequestError && !error.requestId) {
+        throw new BillingRequestError(error.status, error.code, error.message, requestId);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }, {
+    ...retryPresets.quick,
+    shouldRetry: error => error instanceof BillingRequestError &&
+      (error.status === 0 || error.status === 408 || (error.status >= 500 && error.status < 600)),
+    onRetry: error => {
+      if (error instanceof BillingRequestError) {
+        addBreadcrumb("Retrying plan check", "billing", "warning", {
+          status: error.status || null, requestId: error.requestId,
+        });
+      }
+    },
+  });
 }
 
 /** Read an authenticated user's server-confirmed checkout result. */

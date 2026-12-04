@@ -44,6 +44,7 @@ it("focuses Explore and offers plans to verified free members", () => {
 it("focuses Retry and lets a member close the failed access check", () => {
   const close = vi.fn();
   renderGate(close);
+  expect(screen.getByRole("heading", { name: "We couldn’t verify your plan" })).toBeVisible();
   const retry = screen.getByRole("button", { name: "Retry access" });
   expect(retry).toHaveFocus();
   fireEvent.click(retry);
