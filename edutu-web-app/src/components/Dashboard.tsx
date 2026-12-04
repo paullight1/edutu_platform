@@ -292,7 +292,6 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
     const [opportunityHomeState, setOpportunityHomeState] = useState<
       "loading" | "ready" | "error"
     >("loading");
-    const [applicationsFailed, setApplicationsFailed] = useState(false);
     const [applicationsAttempt, setApplicationsAttempt] = useState(0);
     const guidanceHomeEnabled =
       import.meta.env.VITE_GUIDANCE_HOME_ENABLED !== "false";
@@ -468,7 +467,14 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
       },
       [onOpportunityClick, trackInteraction],
     );
-    const [applications, setApplications] = useState<ApplicationRecord[]>([]);
+    const [applicationFeed, setApplicationFeed] = useState<{
+      userId: string;
+      rows: ApplicationRecord[];
+      failed: boolean;
+      loading: boolean;
+    } | null>(null);
+    const currentFeed = applicationFeed?.userId === user?.id ? applicationFeed : null;
+    const applications = currentFeed?.rows ?? [];
     const [deadlineResult, setDeadlineResult] = useState<{
       userId: string;
       rows: Deadline[];
@@ -775,15 +781,19 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
         controller?.abort();
         controller = new AbortController();
         const { signal } = controller;
+        setApplicationFeed(previous => previous?.userId === userId
+          ? { ...previous, loading: true }
+          : { userId, rows: [], failed: false, loading: true });
         try {
           const token = await getProductApiToken(getToken);
           if (signal.aborted) return;
           const rows = await getApplications(userId, token, { signal });
           if (signal.aborted) return;
-          setApplications(rows);
-          setApplicationsFailed(false);
+          setApplicationFeed({ userId, rows, failed: false, loading: false });
         } catch {
-          if (!signal.aborted) setApplicationsFailed(true);
+          if (!signal.aborted) setApplicationFeed(previous => previous?.userId === userId
+            ? { ...previous, failed: true, loading: false }
+            : previous);
         }
       };
       const changed = (event: Event) => {
@@ -1264,7 +1274,8 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
                 <NextStepCard
                 id="guidance-next-step"
                 applications={applications}
-                applicationsFailed={applicationsFailed}
+                applicationsFailed={currentFeed?.failed}
+                applicationsLoading={currentFeed?.loading}
                 onRetry={() => setApplicationsAttempt(value => value + 1)}
                 today={today}
                 home={opportunityHome}

@@ -1,3 +1,6 @@
+import { QuickOnboarding } from '../components/QuickOnboarding';
+import { mobileOnboardingVariant, studyGoals, type StudyGoal } from '../lib/quickOnboarding';
+import { requestProductApi } from '@edutu/core/src/services/productApi';
 import { SearchField } from '../components/ui/SearchField';
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react'
 import {
@@ -45,8 +48,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { LinearGradient } from 'expo-linear-gradient'
 import { useTheme, type ThemeColors } from '../components/context/ThemeContext'
-import { invalidateProfileRecommendations } from '@edutu/core/src/services/opportunities'
-import { updateProfile } from '@edutu/core/src/services/profile'
+import { enqueuePendingProfileUpdate, flushPendingProfileUpdate } from '@edutu/core/src/services/profile'
 
 import {
     COUNTRIES,
@@ -100,6 +102,7 @@ type FormData = {
     localPhone: string
     age: string
     degreePursuit: string | null
+    studyGoal: StudyGoal | null
     isGraduate: string | null
     gradeLevel: string | null
     schoolName: string
@@ -631,6 +634,17 @@ export default function OnboardingScreen() {
     const { t } = useTranslation('auth')
     const styles = useOnboardingStyles()
 
+    const variant = user && user.unsafeMetadata?.onboardingComplete !== true
+        ? mobileOnboardingVariant(user.id) : undefined
+    const userId = user?.id
+    useEffect(() => {
+        if (variant && userId) {
+            void requestProductApi('/me/onboarding/exposure', {
+                method: 'POST', body: JSON.stringify({ variant }),
+            }, getToken)
+        }
+    }, [variant, userId, getToken])
+
     const [currentStep, setCurrentStep] = useState(0)
     // State (not a ref): the render-time entering/exiting animation choice
     // must not read a ref during render. Set alongside setCurrentStep in the
@@ -644,6 +658,7 @@ export default function OnboardingScreen() {
         localPhone: '',
         age: '',
         degreePursuit: null,
+        studyGoal: null,
         isGraduate: null,
         gradeLevel: null,
         schoolName: '',
@@ -678,6 +693,8 @@ export default function OnboardingScreen() {
                     : '',
                 age: d.age != null ? String(d.age) : '',
                 degreePursuit: (d.pursuit as string) ?? null,
+                studyGoal: typeof d.studyGoal === 'string' && Object.hasOwn(studyGoals, d.studyGoal)
+                    ? d.studyGoal as StudyGoal : null,
                 isGraduate: (d.isGraduate as string) ?? null,
                 gradeLevel: (d.gradeLevel as string) ?? null,
                 schoolName: typeof d.schoolName === 'string' ? d.schoolName : '',
@@ -705,6 +722,7 @@ export default function OnboardingScreen() {
             phone: formData.localPhone && formData.selectedCountry ? `${formData.selectedCountry.dial}${formData.localPhone}` : '',
             age: formData.age ? parseInt(formData.age, 10) : null,
             pursuit: formData.degreePursuit,
+            studyGoal: formData.studyGoal,
             isGraduate: formData.isGraduate,
             schoolName: formData.schoolName.trim(),
             gradeLevel: formData.gradeLevel,
@@ -714,7 +732,7 @@ export default function OnboardingScreen() {
     }, [formData])
 
     // Refresh any open recommendation feeds when the durable answers arrive.
-    const syncBackendProfile = useCallback(async (draft: ReturnType<typeof buildDraft>) => {
+    const syncBackendProfile = useCallback(async (draft: ReturnType<typeof buildDraft>, flush = true) => {
         const patch: Record<string, unknown> = {}
         if (draft.fullName) patch.fullName = draft.fullName
         if (draft.country) patch.country = draft.country
@@ -722,17 +740,23 @@ export default function OnboardingScreen() {
         if (draft.pursuit) patch.degree = draft.pursuit
         if (typeof draft.age === 'number' && Number.isFinite(draft.age)) patch.age = draft.age
         if (draft.interests.length) patch.interests = draft.interests
-        if (draft.ambitions.length) {
-            patch.ambitions = draft.ambitions.map(value => AMBITIONS_DATA.find(item => item.value === value)?.label ?? value)
+        const ambitions = draft.ambitions.map(value => AMBITIONS_DATA.find(item => item.value === value)?.label ?? value)
+        if (draft.studyGoal) ambitions.push(studyGoals[draft.studyGoal].ambition)
+        if (ambitions.length) patch.ambitions = ambitions
+        if (Object.keys(patch).length === 0 || !userId) return
+        // Queue before navigation so a process kill or account switch cannot
+        // lose answers that Clerk has already marked as complete. A storage
+        // failure is allowed to reach persistAndLeave, which keeps the draft.
+        await enqueuePendingProfileUpdate(userId, patch)
+        if (flush) {
+            try {
+                await flushPendingProfileUpdate(userId, getToken)
+            } catch (e) {
+                // API failures remain pending and are retried by the app shell.
+                console.warn('Backend profile sync failed (pending):', e)
+            }
         }
-        if (Object.keys(patch).length === 0) return
-        try {
-            const saved = await updateProfile(getToken, patch)
-            if (saved && user?.id) invalidateProfileRecommendations(user.id)
-        } catch (e) {
-            console.warn('Backend profile sync failed (non-fatal):', e)
-        }
-    }, [getToken, user?.id])
+    }, [getToken, userId])
 
     /**
      * Persist onboarding and leave for the app.
@@ -746,6 +770,10 @@ export default function OnboardingScreen() {
         Keyboard.dismiss()
         const draft = buildDraft()
         try {
+            // Stage the canonical profile patch before Clerk marks onboarding
+            // complete. If the process dies between these writes, the account
+            // still has a durable backend sync to replay on the next launch.
+            await syncBackendProfile(draft, false)
             // Primary persistence: Clerk metadata. Reliable (same channel as
             // auth) and read by the profile header + personalization. Marking
             // onboardingComplete keeps the splash router from forcing the user
@@ -754,13 +782,14 @@ export default function OnboardingScreen() {
                 unsafeMetadata: {
                     ...(user.unsafeMetadata as Record<string, unknown>),
                     onboardingComplete: true,
+                    ...(variant && { onboardingExperimentVariant: variant }),
                     profilePending: !complete,
                     ...draft,
                     interests: draft.interests.length > 0 ? draft.interests : ['General'],
                 },
             })
             await AsyncStorage.removeItem(`${DRAFT_KEY}:${user.id}`).catch(() => {})
-            void syncBackendProfile(draft)
+            void flushPendingProfileUpdate(user.id, getToken)
             await user.reload()
             router.replace('/(app)')
         } catch (err) {
@@ -770,7 +799,7 @@ export default function OnboardingScreen() {
             Alert.alert(t('common:states.error'), t('onboarding.errors.saveFailed'))
             setLoading(false)
         }
-    }, [isLoaded, user, loading, buildDraft, syncBackendProfile, router, t])
+    }, [isLoaded, user, loading, buildDraft, syncBackendProfile, router, t, variant, getToken])
 
     const goToStep = useCallback((next: number) => {
         setDirection(next > currentStep ? 'forward' : 'back')
@@ -819,6 +848,14 @@ export default function OnboardingScreen() {
                 <ActivityIndicator size="large" color={colors.accent} />
             </View>
         )
+    }
+
+    if (variant === 'quick' && user) {
+        return <QuickOnboarding key={user.id} userId={user.id} getToken={getToken}
+            country={formData.selectedCountry} goal={formData.studyGoal}
+            setCountry={selectedCountry => setFormData({ selectedCountry })}
+            setGoal={studyGoal => setFormData({ studyGoal })}
+            onFinish={handleSkip} leaving={loading} />
     }
 
     const renderStepContent = () => {

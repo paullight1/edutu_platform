@@ -205,6 +205,7 @@ import {
         const config = loadBachsConfig();
         return {
           ...config,
+          annualPassSaleEnabled: process.env.BACHS_YEAR50_ENABLED === "true",
           // Direct Bachs checkout is available only when the provider API and
           // signed fulfillment webhooks are configured for the same environment.
           // The optional Edutu account shell is not part of purchase readiness.

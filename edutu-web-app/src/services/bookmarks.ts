@@ -177,7 +177,7 @@ async function flushPendingOperations(userId: string, token: string): Promise<bo
         const response = await productApiRequest<ApiBookmarkRecord | null>(
           `/me/opportunities/${encodeURIComponent(operation.opportunity.id)}/bookmark`,
           token,
-          { method: 'POST', body: JSON.stringify({}) },
+          { method: 'POST', body: JSON.stringify({ platform: 'web' }) },
         );
         if (response) {
           const synced = mapApiBookmark(response, userId, operation.opportunity);

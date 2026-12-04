@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@clerk/clerk-react";
 import { Link } from "react-router-dom";
-import { ArrowRight, Check, Loader2 } from "lucide-react";
+import { ArrowRight, Check, FileText, Loader2, MessageCircle, Mic, RefreshCw, Sparkles } from "lucide-react";
 import {
   BillingRequestError,
   checkoutUnavailableMessage,
@@ -9,9 +9,18 @@ import {
   type CheckoutResponse,
 } from "../../services/billing";
 import { productApiRequest } from "../../services/productApi";
+import { SubscriptionOptions } from "../../components/ui/subscription-screen";
 import { useProPricing } from "../../lib/proPricing";
+import { withProductSession } from "../../lib/clerkToken";
 interface Product {
   productKey: string;
+  promotion?: {
+    code?: string;
+    percentOff?: number;
+    regularAmountMinor: number;
+    expiresAt?: string | null;
+  };
+  coverageEndsAt?: string | null;
   amountMinor: number;
   currency: string;
   renewalMode: string;
@@ -25,6 +34,8 @@ interface Catalog {
   checkoutEnabled: boolean;
   checkoutUnavailableReason?: string | null;
 }
+type PlanTier = "lite" | "pro" | "scholar";
+const PLAN_TIERS = ["lite", "pro", "scholar"] as const;
 const title = (key: string) =>
   key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 function price(product: Product) {
@@ -36,6 +47,47 @@ function price(product: Product) {
     product.amountMinor /
       10 ** (format.resolvedOptions().maximumFractionDigits ?? 2),
   );
+}
+
+function isAnnualPass(product: Product) {
+  return product.renewalMode === "one_time" && product.validityDays === 365;
+}
+
+function formatDate(value: string | null | undefined) {
+  if (!value || !Number.isFinite(Date.parse(value))) return null;
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeZone: "UTC",
+  }).format(Date.parse(value));
+}
+
+function projectedCoverageEnd(product: Product) {
+  if (!isAnnualPass(product) || !product.coverageEndsAt) return null;
+  const current = Date.parse(product.coverageEndsAt);
+  if (!Number.isFinite(current)) return null;
+  const projected = new Date(current);
+  projected.setUTCDate(projected.getUTCDate() + 365);
+  return formatDate(projected.toISOString());
+}
+
+function annualPassTerms(product: Product) {
+  if (!isAnnualPass(product)) {
+    return product.renewalMode === "recurring"
+      ? "Auto-renews"
+      : product.validityDays
+        ? `One payment · ${product.validityDays} days`
+        : "One-time payment";
+  }
+  const projected = projectedCoverageEnd(product);
+  return projected
+    ? `One payment · 365 days. Early renewal adds 365 days to your access, through ${projected}.`
+    : "One payment · 365 days. Early renewal adds 365 days to your current access.";
+}
+
+function promotionPercent(product: Product) {
+  if (!product.promotion || product.promotion.regularAmountMinor <= 0) return null;
+  if (typeof product.promotion.percentOff === "number") return product.promotion.percentOff;
+  return Math.round((1 - product.amountMinor / product.promotion.regularAmountMinor) * 100);
 }
 
 function isNetworkFailure(error: unknown): boolean {
@@ -96,7 +148,12 @@ export default function PlanPicker({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showWalletLink, setShowWalletLink] = useState(false);
-  const [tier, setTier] = useState<"lite" | "pro" | "scholar">("pro");
+  const [tier, setTier] = useState<PlanTier>("pro");
+  const tierButtons = useRef<Record<PlanTier, HTMLButtonElement | null>>({
+    lite: null,
+    pro: null,
+    scholar: null,
+  });
   const [selectedProductKey, setSelectedProductKey] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [checkout, setCheckout] = useState<
@@ -106,18 +163,27 @@ export default function PlanPicker({
   const priceState = useProPricing(active);
   const owner = useRef(userId);
   owner.current = userId;
+  const [offerTime, setOfferTime] = useState(Date.now);
+  useEffect(() => {
+    const expiry = Math.min(...(catalog?.products ?? []).flatMap(p => p.promotion?.expiresAt ? [Date.parse(p.promotion.expiresAt)] : [])
+      .filter(time => Number.isFinite(time) && time > offerTime));
+    if (!Number.isFinite(expiry)) return;
+    const timer = window.setTimeout(() => setOfferTime(Date.now()), Math.min(2_147_000_000, Math.max(1, expiry - Date.now())));
+    return () => window.clearTimeout(timer);
+  }, [catalog, offerTime]);
   const load = useCallback(
     async (signal: AbortSignal) => {
       setLoading(true);
       setError(null);
       setShowWalletLink(false);
       try {
-        const token = await tokenGetter.current();
-        if (!token) throw new Error("Sign in to view available plans.");
-        const result = await productApiRequest<Catalog>(
-          "/billing/user-catalog",
-          token,
-          { signal },
+        const result = await withProductSession(
+          tokenGetter.current,
+          (token) => productApiRequest<Catalog>(
+            "/billing/user-catalog",
+            token,
+            { signal },
+          ),
         );
         if (!signal.aborted) setCatalog(result);
       } catch (e) {
@@ -278,6 +344,11 @@ export default function PlanPicker({
       if (owner.current === account) setBusy(null);
     }
   }
+  if (docked && (!isLoaded || loading)) return (
+    <div role="status" className="subscription-loading">
+      <Loader2 size={18} className="motion-safe:animate-spin" aria-hidden="true" />Loading plan prices…
+    </div>
+  );
   if (!isLoaded || loading)
     return (
       <div role="status" aria-live="polite" className="plan-picker-loading">
@@ -285,7 +356,6 @@ export default function PlanPicker({
         <div className="plan-picker-loading-periods" aria-hidden="true">
           {[0, 1, 2].map((item) => <div key={item}><span /><span /><span /></div>)}
         </div>
-        {docked && <div className="upgrade-docked-action"><button className="upgrade-docked-button" disabled>Loading plans…</button></div>}
         <p className="flex items-center justify-center gap-2 text-sm text-text-secondary">
           <Loader2 className="animate-spin" size={16} aria-hidden="true" /> Loading available plans…
         </p>
@@ -297,7 +367,17 @@ export default function PlanPicker({
         p.productKey.startsWith(`${tier}_`) ||
         (tier === "pro" && p.productKey === "season_pass"),
     ) || [];
-  const selectedProduct = products.find((p) => p.productKey === selectedProductKey) || products.find((p) => p.cadence === "monthly") || products[0];
+  const availableProducts = products.filter(p => {
+    if (!p.promotion?.expiresAt) return true;
+    const expiry = Date.parse(p.promotion.expiresAt);
+    return !Number.isFinite(expiry) || expiry > offerTime;
+  });
+  const selectedProduct = selectedProductKey ? availableProducts.find(p => p.productKey === selectedProductKey)
+    : availableProducts.find(p => p.cadence === "monthly") || availableProducts[0];
+  const offerProduct = availableProducts.find(p => p.promotion);
+  const offer = offerProduct?.promotion;
+  const offerPercent = offerProduct ? promotionPercent(offerProduct) : null;
+  const offerEnds = offer?.expiresAt ? formatDate(offer.expiresAt) : null;
   const enabled = !!catalog?.checkoutEnabled;
   // Prices and renewal terms must come only from /billing/user-catalog.
   // The general admin pricing feed may reflect different providers/currencies.
@@ -309,31 +389,52 @@ export default function PlanPicker({
   }[tier];
   return (
     <div className="plan-picker space-y-5">
-      <p className="plan-picker-step">Plan</p>
+      {docked ? <div className="subscription-heading">
+        <h1 className="subscription-title">Edutu {title(tier)}</h1>
+        <p>{tierSummary}</p>
+      </div> : <p className="plan-picker-step">Plan</p>}
       <div
-        className="flex gap-1 rounded-xl border border-subtle bg-surface-layer p-1"
+        className={docked ? "subscription-tiers" : "flex gap-1 rounded-xl border border-subtle bg-surface-layer p-1"}
+        role="group"
         aria-label="Choose a plan tier"
       >
-        {(["lite", "pro", "scholar"] as const).map((value) => (
+        {PLAN_TIERS.map((value) => (
           <button
             key={value}
+            ref={(element) => { tierButtons.current[value] = element; }}
             aria-pressed={tier === value}
             disabled={!!busy || !!checkout}
             onClick={() => { setTier(value); setSelectedProductKey(null); }}
-            className={`min-h-11 flex-1 rounded-lg px-3 text-sm font-semibold capitalize ${tier === value ? "bg-brand text-white" : "text-text-secondary"}`}
+            onKeyDown={(event) => {
+              if (!(["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"] as string[]).includes(event.key)) return;
+              event.preventDefault();
+              const current = PLAN_TIERS.indexOf(value);
+              const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : -1;
+              const next = PLAN_TIERS[(current + step + PLAN_TIERS.length) % PLAN_TIERS.length];
+              setTier(next);
+              setSelectedProductKey(null);
+              tierButtons.current[next]?.focus();
+            }}
+            className={docked ? "capitalize" : `min-h-11 flex-1 rounded-lg px-3 text-sm font-semibold capitalize ${tier === value ? "bg-brand text-white" : "text-text-secondary"}`}
           >
             {value}
           </button>
         ))}
       </div>
-      <p className="text-sm text-text-secondary">
-        {tierSummary}
-      </p>
+      {docked ? (
+        <ul className="subscription-benefits" aria-label={`${tier} plan benefits`}>
+          <li><MessageCircle />{allowance ? `${allowance.dailyChatMessages.toLocaleString()} AI Coach messages per day` : "Personal guidance from AI Coach"}</li>
+          <li><Mic />{allowance ? `${allowance.dailyVoiceMinutes.toLocaleString()} voice minutes per day` : "Voice coaching"}</li>
+          <li><Sparkles />{allowance ? `${allowance.dailyActionCredits.toLocaleString()} preparation credits per day` : "Opportunity fit insights"}</li>
+          <li><FileText />CV and application preparation tools</li>
+        </ul>
+      ) : <p className="text-sm text-text-secondary">{tierSummary}</p>}
       {error && (
         <div
           role="alert"
-          className="rounded-xl border border-red-500/20 bg-red-500/5 p-4 text-sm"
+          className={docked ? "subscription-notice" : "rounded-xl border border-red-500/20 bg-red-500/5 p-4 text-sm"}
         >
+          {docked && !catalog && <h2>Plan prices couldn’t load</h2>}
           <p>{error}</p>
           {showWalletLink && (
             <Link
@@ -345,10 +446,10 @@ export default function PlanPicker({
           )}
           {!catalog && (
             <button
-              className="mt-3 underline"
+              className={docked ? "subscription-retry" : "mt-3 underline"}
               onClick={() => void load(new AbortController().signal)}
             >
-              Try again
+              {docked ? <><RefreshCw size={15} aria-hidden="true" />Reload prices</> : "Try again"}
             </button>
           )}
         </div>
@@ -358,22 +459,33 @@ export default function PlanPicker({
           {checkoutUnavailableMessage(catalog) || "Online purchases are not ready yet."}
         </p>
       )}
-      {docked && products.length > 0 ? (
-        <div className="plan-picker-periods" aria-label="Choose a billing period">
-          {products.map((product) => (
-            <button key={product.productKey} type="button" aria-pressed={product.productKey === selectedProduct?.productKey} disabled={!!busy || !!checkout} onClick={() => setSelectedProductKey(product.productKey)} className="plan-product-choice">
-              <span className="plan-period-mark" aria-hidden="true">{product.productKey === selectedProduct?.productKey && <Check size={13} />}</span>
-              {product.cadence === "yearly" && products.some((monthly) => monthly.cadence === "monthly" && monthly.currency === product.currency && monthly.renewalMode === product.renewalMode && product.amountMinor < monthly.amountMinor * 12) ? <span className="plan-period-badge">Save on yearly</span> : null}
-              <span className="plan-period-name capitalize">{product.cadence || title(product.productKey)}</span>
-              <span className="plan-period-price">{price(product)}</span>
-              <span className="plan-period-unit">{product.renewalMode === "recurring" ? `Renews ${product.cadence || "automatically"}` : "One-time"}</span>
-            </button>
-          ))}
-        </div>
+      {docked && availableProducts.length > 0 ? (
+        <>
+        {offer && <p className="subscription-offer">
+          <strong>{offerPercent ? `${offerPercent}% off the regular annual-pass price.` : "Year-end annual-pass price."}</strong>
+          This is the fixed one-time provider price; no code is required{offerEnds ? `, available through ${offerEnds}` : ""}.
+        </p>}
+        <SubscriptionOptions value={selectedProduct?.productKey} onChange={setSelectedProductKey}
+          disabled={!!busy || !!checkout}
+          options={availableProducts.map(product => {
+            const monthly = products.find(p => p.cadence === "monthly" && p.currency === product.currency && p.renewalMode === product.renewalMode);
+            const savings = product.cadence === "yearly" && monthly && monthly.amountMinor > 0
+              ? Math.floor(100 * (1 - product.amountMinor / (12 * monthly.amountMinor))) : 0;
+            return {
+              id: product.productKey,
+              period: product.promotion ? "One-time annual pass" : title(product.cadence || product.productKey),
+              regularPrice: product.promotion ? price({ ...product, amountMinor: product.promotion.regularAmountMinor }) : undefined,
+              price: price(product),
+              terms: annualPassTerms(product),
+              savings: !product.promotion && savings > 0 ? savings : undefined,
+            };
+          })}
+        />
+        </>
       ) : <div
         className={`plan-picker-products grid gap-3 ${compact ? "sm:grid-cols-3" : "md:grid-cols-3"}`}
       >
-        {products.map((product) => (
+        {availableProducts.map((product) => (
           <article
             key={product.productKey}
             className={`flex flex-col rounded-2xl border bg-surface-layer ${compact ? "p-4" : "p-6"} ${product.cadence === "monthly" ? "border-brand shadow-soft" : "border-subtle"}`}
@@ -387,9 +499,7 @@ export default function PlanPicker({
               {price(product)}
             </p>
             <p className="mb-5 text-xs leading-relaxed text-text-muted">
-              {product.renewalMode === "recurring"
-                ? `Renews ${product.cadence || "automatically"}. Manage renewal from your wallet.`
-                : `One payment${product.validityDays ? ` for ${product.validityDays} days of access` : ""}. No automatic renewal.`}
+              {annualPassTerms(product)}
             </p>
             <ul className="mb-6 space-y-2 text-xs text-text-secondary">
               {[
@@ -419,10 +529,10 @@ export default function PlanPicker({
           </article>
         ))}
       </div>}
-      {!products.length && (catalog || !isSignedIn) && (
+      {!availableProducts.length && (catalog || !isSignedIn) && (
         <>
-          <div role="status" className="flex flex-col items-center rounded-2xl border border-subtle bg-surface-layer px-5 py-6 text-center">
-            <PlanAvailabilityIllustration />
+          <div role="status" className={docked ? "subscription-empty" : "flex flex-col items-center rounded-2xl border border-subtle bg-surface-layer px-5 py-6 text-center"}>
+            {!docked && <PlanAvailabilityIllustration />}
             <h3 className="text-sm font-semibold text-text-primary">{!isSignedIn ? "Sign in to view current plan prices" : "No prices available for this plan yet"}</h3>
             <p className="mt-1.5 max-w-sm text-xs leading-5 text-text-muted">
               {!isSignedIn ? "We'll show you the live price and renewal terms before you pay." : "We couldn't find a purchasable option for this tier. Try another plan or check again later."}
@@ -436,7 +546,7 @@ export default function PlanPicker({
                   ? "There are no active products for this tier yet."
                   : "Checkout is not available yet."}
             </p>
-            {!docked && (!isSignedIn ? (
+            {!isSignedIn ? (
               <Link
                 className="mt-3 inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-brand px-4 text-sm font-semibold text-white sm:mt-0"
                 to="/auth?mode=sign-in&screen=full&redirect=%2Fupgrade"
@@ -450,11 +560,11 @@ export default function PlanPicker({
               >
                 Check again
               </button>
-            ))}
+            )}
           </div>}
         </>
       )}
-      <section className="plan-benefits" aria-label={`${tier} plan benefits`}>
+      {!docked && <section className="plan-benefits" aria-label={`${tier} plan benefits`}>
         <div className="plan-benefits-heading">
           <h3 className="capitalize">{tier} daily allowance</h3>
           <span className="plan-benefits-tag">{tier === "lite" ? "Essential" : tier === "pro" ? "Expanded" : "Highest limits"}</span>
@@ -467,7 +577,7 @@ export default function PlanPicker({
           ] : [tierSummary]).map((benefit) => <li key={benefit}><Check size={15} aria-hidden="true" /><span>{benefit}</span></li>)}
         </ul>
         <p className="plan-benefits-shared">All paid tiers include fit insights, AI Coach, Copilot, preparation plans and document tools. AI action credits are daily allowances; tools may use different amounts.</p>
-      </section>
+      </section>}
       {checkout && (
         <div
           className="rounded-2xl border border-brand bg-brand/5 p-5"
@@ -504,9 +614,9 @@ export default function PlanPicker({
           </Link>
         </div>
       )}
-      {docked && !checkout && (
+      {docked && !checkout && (!error || catalog) && (
         <div className="upgrade-docked-action">
-          <p>{enabled && selectedProduct ? `${tier.charAt(0).toUpperCase() + tier.slice(1)} · ${price(selectedProduct)} · ${selectedProduct.renewalMode === "recurring" ? `Renews ${selectedProduct.cadence || "automatically"}` : "One-time payment"}` : "You'll see the confirmed price and payment terms before paying"}</p>
+          {enabled && selectedProduct && <p>{title(tier)} · {price(selectedProduct)} · {annualPassTerms(selectedProduct)}</p>}
           {!isSignedIn ? <Link className="upgrade-docked-button" to="/auth?mode=sign-in&screen=full&redirect=%2Fupgrade">Sign in to continue <ArrowRight size={17} /></Link> : (
             <button className="upgrade-docked-button" disabled={!!busy || loading || (!!catalog && (!enabled || !selectedProduct))} onClick={() => {
               const selected = selectedProduct;
@@ -516,10 +626,10 @@ export default function PlanPicker({
           )}
         </div>
       )}
-      <p className="text-xs leading-relaxed text-text-muted">
+      {!docked && <p className="text-xs leading-relaxed text-text-muted">
         Browsing and searching opportunities, including archived listings, stays
         free. Paid AI usage has plan limits.
-      </p>
+      </p>}
     </div>
   );
 }

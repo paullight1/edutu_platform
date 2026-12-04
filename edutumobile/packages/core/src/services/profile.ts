@@ -1,5 +1,7 @@
 import { GetAuthToken, requestProductApi } from './productApi';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { invalidateProfileRecommendations } from './opportunities';
 
 /**
  * Shape returned by the backend `GET /profile` endpoint. It is the profile row
@@ -28,6 +30,153 @@ export interface BackendProfile {
 }
 
 const profileNameCache = new Map<string, string>();
+const PENDING_PROFILE_PREFIX = '@edutu_pending_profile_update:v1:';
+const pendingProfileMemory = new Map<string, PendingProfileUpdate | null>();
+const profileFlushes = new Map<string, Promise<ProfileSyncResult>>();
+let profileStorageWork: Promise<unknown> = Promise.resolve();
+
+export interface PendingProfileUpdate {
+  userId: string;
+  patch: ProfileUpdateInput;
+  createdAt: string;
+  attempts: number;
+  lastError?: string;
+}
+
+export interface ProfileSyncResult {
+  confirmed: boolean;
+  pending: boolean;
+  error: string | null;
+}
+
+function pendingProfileKey(userId: string): string {
+  return `${PENDING_PROFILE_PREFIX}${encodeURIComponent(userId)}`;
+}
+
+function serializeProfileStorage<T>(work: () => Promise<T>): Promise<T> {
+  const next = profileStorageWork.then(work);
+  profileStorageWork = next.catch(() => undefined);
+  return next;
+}
+
+async function readPendingProfileUpdate(userId: string): Promise<PendingProfileUpdate | null> {
+  if (pendingProfileMemory.has(userId)) return pendingProfileMemory.get(userId) ?? null;
+  try {
+    const raw = await AsyncStorage.getItem(pendingProfileKey(userId));
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (!parsed || parsed.userId !== userId || !parsed.patch || typeof parsed.patch !== 'object') {
+      pendingProfileMemory.set(userId, null);
+      return null;
+    }
+    const pending = parsed as PendingProfileUpdate;
+    pendingProfileMemory.set(userId, pending);
+    return pending;
+  } catch {
+    return null;
+  }
+}
+
+async function writePendingProfileUpdate(
+  userId: string,
+  pending: PendingProfileUpdate | null,
+): Promise<void> {
+  pendingProfileMemory.set(userId, pending);
+  if (pending) {
+    await AsyncStorage.setItem(pendingProfileKey(userId), JSON.stringify(pending));
+  } else {
+    await AsyncStorage.removeItem(pendingProfileKey(userId));
+  }
+}
+
+export async function getPendingProfileUpdate(userId: string): Promise<PendingProfileUpdate | null> {
+  if (!userId) return null;
+  const pending = await readPendingProfileUpdate(userId);
+  return pending ? { ...pending, patch: { ...pending.patch } } : null;
+}
+
+/** Queue the latest profile answers without allowing one account to overwrite another. */
+export async function enqueuePendingProfileUpdate(
+  userId: string,
+  patch: ProfileUpdateInput,
+): Promise<PendingProfileUpdate> {
+  return serializeProfileStorage(async () => {
+    const existing = await readPendingProfileUpdate(userId);
+    const pending: PendingProfileUpdate = {
+      userId,
+      patch: { ...(existing?.patch ?? {}), ...patch },
+      createdAt: existing?.createdAt ?? new Date().toISOString(),
+      attempts: existing?.attempts ?? 0,
+    };
+    await writePendingProfileUpdate(userId, pending);
+    return { ...pending, patch: { ...pending.patch } };
+  });
+}
+
+/**
+ * Try one durable profile write. A failed request stays queued for launch and
+ * reconnect retries; recommendation caches are invalidated only after the API
+ * confirms the patch.
+ */
+async function flushPendingProfileUpdateInternal(
+  userId: string,
+  getAuthToken: GetAuthToken,
+): Promise<ProfileSyncResult> {
+  const pending = await getPendingProfileUpdate(userId);
+  if (!pending || Object.keys(pending.patch).length === 0) {
+    return { confirmed: false, pending: false, error: null };
+  }
+
+  try {
+    const saved = await updateProfile(getAuthToken, pending.patch);
+    if (!saved) throw new Error('Profile update was not confirmed.');
+    // A newer patch may have been queued while this request was in flight.
+    // Clear only the exact snapshot that the API confirmed; leave the newer
+    // patch durable for its own replay.
+    await serializeProfileStorage(async () => {
+      const current = await readPendingProfileUpdate(userId);
+      const unchanged = current && current.createdAt === pending.createdAt &&
+        JSON.stringify(current.patch) === JSON.stringify(pending.patch);
+      if (unchanged) await writePendingProfileUpdate(userId, null);
+    });
+    const newerPatch = await getPendingProfileUpdate(userId);
+    invalidateProfileRecommendations(userId);
+    return { confirmed: true, pending: Boolean(newerPatch), error: null };
+  } catch (error) {
+    await serializeProfileStorage(async () => {
+      const current = await readPendingProfileUpdate(userId);
+      if (!current) return;
+      await writePendingProfileUpdate(userId, {
+        ...current,
+        attempts: current.attempts + 1,
+        lastError: error instanceof Error ? error.message : 'Profile update failed.',
+      });
+    });
+    return {
+      confirmed: false,
+      pending: true,
+      error: error instanceof Error ? error.message : 'Profile update failed.',
+    };
+  }
+}
+
+export function flushPendingProfileUpdate(
+  userId: string,
+  getAuthToken: GetAuthToken,
+): Promise<ProfileSyncResult> {
+  const current = profileFlushes.get(userId);
+  if (current) return current;
+  const promise = flushPendingProfileUpdateInternal(userId, getAuthToken);
+  profileFlushes.set(userId, promise);
+  // Attach cleanup to both fulfillment and rejection without creating an
+  // unobserved promise from `finally`. The internal worker normally resolves
+  // failures into `{ pending: true }`, but storage adapters can still reject.
+  void promise.then(() => {
+    if (profileFlushes.get(userId) === promise) profileFlushes.delete(userId);
+  }, () => {
+    if (profileFlushes.get(userId) === promise) profileFlushes.delete(userId);
+  });
+  return promise;
+}
 
 /** Return the profile name saved during this app session, if available. */
 export function getCachedProfileName(userId: string): string | null {

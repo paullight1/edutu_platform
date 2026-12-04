@@ -30,3 +30,23 @@ it("restores a pending product and blocks a different purchase until it is resol
   fireEvent.click(screen.getByRole("button", { name: "Return to pending checkout" }));
   expect(screen.getByRole("radio", { name: /50 credits/ })).toBeChecked();
 });
+
+it("shows an annual pass as a fixed one-time price with contiguous renewal terms", () => {
+  const annualPass: Product = {
+    productKey: "pro_annual_pass_2026",
+    amountMinor: 7500,
+    currency: "USD",
+    renewalMode: "one_time",
+    cadence: "yearly",
+    fulfillmentKind: "subscription",
+    validityDays: 365,
+    creditQuantity: null,
+    coverageEndsAt: "2027-12-04T00:00:00.000Z",
+    promotion: { regularAmountMinor: 15000 },
+  };
+  render(<WalletCatalog products={[annualPass]} enabled busy={false} buy={vi.fn()} />);
+
+  expect(screen.getByLabelText(/Regular price/)).toBeVisible();
+  expect(screen.getByText(/One payment · 365 days\. Early renewal adds 365 days/)).toBeVisible();
+  expect(screen.queryByText(/coupon/i)).not.toBeInTheDocument();
+});

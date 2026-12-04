@@ -644,7 +644,8 @@
     "interview": "Update interview progress",
     "confirm": "Confirm whether you submitted",
     "closed": "Review the past deadline",
-    "unavailable": "Application updates are unavailable."
+    "unavailable": "Couldn’t load the latest updates.",
+    "refreshing": "Checking for updates…"
   },
   "guidanceHome": {
     "eyebrow": "Your next step",

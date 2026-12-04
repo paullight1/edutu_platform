@@ -162,6 +162,7 @@ export interface RunOutcome {
 
 export interface ScrapeResult {
   success: boolean;
+  skipReason?: string;
   sourcesScraped?: number;
   totalResults?: number;
   itemsSkipped?: number;

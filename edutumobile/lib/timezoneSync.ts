@@ -2,7 +2,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { updateProfile } from '@edutu/core/src/services/profile';
 import type { GetAuthToken } from '@edutu/core/src/services/productApi';
 
-const TIMEZONE_KEY = '@edutu_synced_timezone';
+const TIMEZONE_KEY = '@edutu_synced_timezone:v2:';
+const timezoneSyncs = new Map<string, Promise<void>>();
 
 /**
  * The last IANA zone we successfully wrote to the profile. Persisted so the
@@ -10,9 +11,13 @@ const TIMEZONE_KEY = '@edutu_synced_timezone';
  * profile on every cold start for every user, which is pure write traffic for
  * a value that changes maybe once a year (travel, DST-less relocation).
  */
-async function readLastSynced(): Promise<string | null> {
+function timezoneStorageKey(userId: string): string {
+    return `${TIMEZONE_KEY}${encodeURIComponent(userId)}`;
+}
+
+async function readLastSynced(userId: string): Promise<string | null> {
     try {
-        return await AsyncStorage.getItem(TIMEZONE_KEY);
+        return await AsyncStorage.getItem(timezoneStorageKey(userId));
     } catch {
         return null;
     }
@@ -39,12 +44,26 @@ export function getDeviceTimezone(): string | null {
  * launch is never blocked. Reuses the existing backend `PATCH /profile`
  * endpoint via `updateProfile` — no new endpoint or service.
  */
-export async function syncDeviceTimezone(getAuthToken: GetAuthToken): Promise<void> {
+export async function syncDeviceTimezone(getAuthToken: GetAuthToken, userId?: string): Promise<void> {
+    if (!userId) return;
+    const current = timezoneSyncs.get(userId);
+    if (current) return current;
+
+    const sync = syncDeviceTimezoneOnce(getAuthToken, userId);
+    timezoneSyncs.set(userId, sync);
+    try {
+        await sync;
+    } finally {
+        if (timezoneSyncs.get(userId) === sync) timezoneSyncs.delete(userId);
+    }
+}
+
+async function syncDeviceTimezoneOnce(getAuthToken: GetAuthToken, userId: string): Promise<void> {
     try {
         const timezone = getDeviceTimezone();
         if (!timezone) return;
 
-        const lastSynced = await readLastSynced();
+        const lastSynced = await readLastSynced(userId);
         if (lastSynced === timezone) return;
 
         const updated = await updateProfile(getAuthToken, { timezone });
@@ -53,7 +72,7 @@ export async function syncDeviceTimezone(getAuthToken: GetAuthToken): Promise<vo
         // every future attempt.
         if (!updated) return;
 
-        await AsyncStorage.setItem(TIMEZONE_KEY, timezone).catch(() => undefined);
+        await AsyncStorage.setItem(timezoneStorageKey(userId), timezone).catch(() => undefined);
     } catch {
         // Non-fatal — alerts fall back to UTC quiet hours until the next launch.
     }

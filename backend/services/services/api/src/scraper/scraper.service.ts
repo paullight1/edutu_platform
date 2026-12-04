@@ -673,8 +673,7 @@ export class ScraperService implements OnModuleInit {
     );
 
     if (!this.supabase) {
-      this.logger.warn("No Supabase client — returning mock data");
-      return this.mockScrape();
+      return { success: false, error: "Scraper database is unavailable." };
     }
 
     // Register pause/stop control only once the advisory lock is held, so a
@@ -752,8 +751,12 @@ export class ScraperService implements OnModuleInit {
       const sources = await this.resolveSources({ sourceId, allSources });
 
       if (sources.length === 0) {
-        this.logger.warn("No sources found — creating default sources");
-        return await this.createDefaultSources();
+        const skipReason = "No enabled sources matched this run.";
+        const duration = Math.round((Date.now() - startTime) / 1000);
+        await this.finishJobLog(jobLogId, "completed", {
+          itemsFound: 0, urlsDiscovered: 0, itemsSkipped: 0, sourceResults: [], duration, skipReason,
+        });
+        return { success: true, sourcesScraped: 0, totalResults: 0, sources: [], duration, jobId: jobLogId ?? undefined, skipReason };
       }
 
       // Incremental unless explicitly disabled — pass incremental:false for a
@@ -1197,6 +1200,7 @@ export class ScraperService implements OnModuleInit {
       duration?: number;
       sourceResults?: SourceResult[];
       errorMessage?: string;
+      skipReason?: string;
       outcome?: RunOutcome | null;
     },
   ): Promise<void> {
@@ -1224,6 +1228,7 @@ export class ScraperService implements OnModuleInit {
             ? [...extra.sourceResults, { run_outcome: extra.outcome }]
             : extra.sourceResults,
         }),
+        ...(extra.skipReason && { warnings: [{ message: extra.skipReason }] }),
         ...(extra.duration != null && { duration_seconds: extra.duration }),
         ...(extra.errorMessage && {
           errors: [{ message: extra.errorMessage }],
@@ -1232,7 +1237,7 @@ export class ScraperService implements OnModuleInit {
       .eq("id", jobLogId);
 
     // Auto-enforce retention policy after successful job
-    if (status === "completed") {
+    if (status === "completed" && !extra.skipReason) {
       await this.enforceRetentionPolicy();
     }
   }
@@ -1357,97 +1362,6 @@ export class ScraperService implements OnModuleInit {
   }
 
   // ─── Default Sources ──────────────────────────────────────────────────────
-
-  private async createDefaultSources(): Promise<ScrapeResult> {
-    const defaults = [
-      {
-        url: "https://opportunitiescircle.com/scholarships/",
-        name: "Opportunities Circle",
-        description: "Scholarship aggregator",
-        tier: 1,
-        category: "scholarship",
-        enabled: true,
-        priority: 1,
-        config: {
-          item_selector: ".post-item, .opportunity-card, article",
-          title_selector: "h2, h3, .entry-title",
-          link_selector:
-            "a[href*='/scholarship/'], a[href*='/opportunity/'], a[href*='/fellowship/']",
-        },
-      },
-      {
-        url: "https://scholars4dev.com/",
-        name: "Scholars4Dev",
-        description: "International scholarships",
-        tier: 1,
-        category: "scholarship",
-        enabled: true,
-        priority: 2,
-        config: {
-          item_selector: ".td-module-image-wrap, .wpb_text_column, .post",
-          title_selector: "h3, .entry-title, h2",
-          link_selector: "a[href*='/']",
-        },
-      },
-      {
-        url: "https://oyaopportunities.com/scholarships/",
-        name: "OYA Opportunities",
-        description: "Scholarships and youth opportunities",
-        tier: 1,
-        category: "scholarship",
-        enabled: true,
-        priority: 3,
-        config: {
-          item_selector: ".listing-item, .opportunity, .card, article",
-          title_selector: ".title, h3, h2",
-          link_selector:
-            "a.button, a[href*='/apply'], a[href*='/opp/'], a[href]",
-        },
-      },
-      {
-        url: "https://globalscholardesk.com/scholarships/",
-        name: "Global Scholar Desk",
-        description: "Global scholarship listings",
-        tier: 2,
-        category: "scholarship",
-        enabled: true,
-        priority: 4,
-        config: {
-          item_selector: ".scholarship-card, .post, .card, article",
-          title_selector: "h2, .scholarship-title, .entry-title",
-          link_selector: "a[href*='/scholarship/'], a[href*='/opp/'], a[href]",
-        },
-      },
-      {
-        url: "https://www.scholarshipportal.com/scholarships",
-        name: "Scholarship Portal",
-        description: "European scholarships",
-        tier: 2,
-        category: "scholarship",
-        enabled: true,
-        priority: 5,
-        config: {
-          item_selector: ".scholarship-item, .program-card, .listing, article",
-          title_selector: ".scholarship-title, h3, h2",
-          link_selector: "a[href*='/scholarship/'], a[href]",
-        },
-      },
-    ];
-    const { data, error } = await this.supabase
-      .from("scraping_sources")
-      .upsert(defaults, { onConflict: "url" });
-    if (error) {
-      this.logger.error(`Failed to create default sources: ${error.message}`);
-      return { success: false, error: error.message };
-    }
-    return {
-      success: true,
-      sourcesScraped: 0,
-      totalResults: 0,
-      duration: 1,
-      sources: [],
-    };
-  }
 
   // ─── Crawling ─────────────────────────────────────────────────────────────
 
@@ -4287,65 +4201,5 @@ ${text}`;
     return { total, bySource };
   }
 
-  // ─── Mock Data ────────────────────────────────────────────────────────────
 
-  private async mockScrape(): Promise<ScrapeResult> {
-    const now = new Date().toISOString();
-    const mock = [
-      {
-        title: "International Scholarship for Students",
-        organization: "Global Education Foundation",
-        category: "Education",
-        close_date: "2025-12-31",
-        location: "Worldwide",
-        description:
-          "Fully funded scholarship for international students pursuing undergraduate studies.",
-        metadata: {
-          requirements: [
-            "High school diploma",
-            "English proficiency",
-            "Leadership experience",
-          ],
-          benefits: ["Full tuition", "Living stipend", "Travel allowance"],
-          application_process: [
-            "Online application",
-            "Essay submission",
-            "Interview",
-          ],
-        },
-        application_url: "https://example.com/apply",
-        canonical_url: "https://example.com/apply",
-        content_fingerprint:
-          "international scholarship for students|global education foundation|2025-12-31",
-        quality_score: 100,
-        validation_status: "valid",
-        stipend: 50000,
-        currency: "USD",
-        source: "scraper",
-        created_at: now,
-        updated_at: now,
-        status: "active",
-        tags: ["Scholarship", "International", "Fully Funded"],
-      },
-    ];
-
-    // Mock data is for connectivity smoke tests only — never write it to a DB.
-    return {
-      success: true,
-      sourcesScraped: 1,
-      totalResults: mock.length,
-      duration: 1,
-      sources: ["Mock Source"],
-      sourceResults: [
-        {
-          name: "Mock Source",
-          url: "https://example.com",
-          status: "success",
-          itemsFound: mock.length,
-          itemsSaved: mock.length,
-          duration: 1,
-        },
-      ],
-    };
-  }
 }

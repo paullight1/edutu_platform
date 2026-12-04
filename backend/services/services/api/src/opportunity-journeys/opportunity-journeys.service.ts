@@ -663,7 +663,7 @@ export class OpportunityJourneysService {
           state: nextState,
           nextActionAt: guidance.action.dueAt,
         },
-        metadata: { requestHash },
+        metadata: { requestHash, required: selected.required },
         idempotencyKey: input.idempotencyKey,
         eventType:
           input.status === "completed"

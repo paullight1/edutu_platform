@@ -71,6 +71,7 @@ export interface BachsCustomerInput {
 }
 
 export interface BachsCheckoutInput {
+  promoCodeId?: string;
   productId: string;
   customer: BachsCustomerInput;
   billingCurrency?: string;
@@ -83,6 +84,9 @@ export interface BachsCheckoutInput {
 }
 
 export interface BachsCheckoutSession {
+  amount?: string;
+  currency?: string;
+  promoCodeId?: string;
   checkoutId: string;
   checkoutUrl: string;
   status: "open" | "completed" | "expired" | "cancelled";

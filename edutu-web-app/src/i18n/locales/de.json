@@ -625,7 +625,8 @@
         "interview": "Interviewstatus aktualisieren",
         "confirm": "Bestätigen, ob du die Bewerbung eingereicht hast",
         "closed": "Abgelaufene Frist prüfen",
-        "unavailable": "Bewerbungsaktualisierungen sind derzeit nicht verfügbar."
+        "unavailable": "Die neuesten Updates konnten nicht geladen werden.",
+        "refreshing": "Updates werden abgerufen…"
     },
     "guidanceHome": {
         "eyebrow": "Dein nächster Schritt",

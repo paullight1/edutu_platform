@@ -60,7 +60,6 @@ import { saveOpportunity } from "@edutu/core/src/services/bookmarks";
 import { fetchOpportunityDeadlines } from "@edutu/core/src/services/deadlines";
 import { fetchProfile, fetchSupabaseProfile, getCachedProfileName, isPlaceholderProfileName } from "@edutu/core/src/services/profile";
 import { toSafeUUID } from "@edutu/core/src/utils/auth";
-import { syncDeviceTimezone } from "../../lib/timezoneSync";
 import { supabase } from "../../lib/supabase";
 import { InboxProvider, useInbox } from "../../components/context/InboxContext";
 import { useProStatus } from "@edutu/core/src/hooks/useProStatus";
@@ -1223,10 +1222,6 @@ function SignedInLayout() {
     useEffect(() => {
         setStatusBarStyle(isDark ? "light" : "dark");
     }, [isDark, pathname]);
-
-    useEffect(() => {
-        if (isSignedIn && userId) void syncDeviceTimezone(getToken);
-    }, [getToken, isSignedIn, userId]);
 
     // Route the user when they tap a notification (foreground, background,
     // or cold start via the last-response check).

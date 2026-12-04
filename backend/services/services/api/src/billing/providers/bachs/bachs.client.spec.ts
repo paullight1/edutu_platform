@@ -287,6 +287,21 @@ describe("BachsClient", () => {
     });
   });
 
+  it("pre-applies the Bachs coupon and reads the provider-confirmed amount", async () => {
+    const fetchMock = jest.spyOn(global, "fetch").mockResolvedValueOnce(new Response(JSON.stringify({
+      ...checkoutResponse, amount: "50.00", currency: "USD", discount: { promo_code_id: "promo_year50" },
+    }), { status: 201 }));
+    const session = await createClient().createCheckoutSession({
+      productId: "prod_annual_lite", promoCodeId: "promo_year50", customer: { email: "buyer@example.test" },
+      successUrl: "https://pay.edutu.org/result", cancelUrl: "https://pay.edutu.org/result?state=cancelled",
+      idempotencyKey: "checkout_annual",
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toMatchObject({
+      product_cart: [{ product_id: "prod_annual_lite", quantity: 1 }], promo_code_id: "promo_year50",
+    });
+    expect(session).toMatchObject({ amount: "50.00", currency: "USD", promoCodeId: "promo_year50" });
+  });
+
   it("rejects a malformed checkout response before returning an untrusted URL", async () => {
     jest.spyOn(global, "fetch").mockResolvedValueOnce(
       new Response(

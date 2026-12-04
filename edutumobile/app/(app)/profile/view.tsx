@@ -31,6 +31,7 @@ import { toSafeUUID } from '@edutu/core/src/utils/auth';
 import { fetchProfile, fetchSupabaseProfile, getCachedProfileName, isPlaceholderProfileName, type BackendProfile } from '@edutu/core/src/services/profile';
 import { useOpportunities } from '@edutu/core/src/hooks/useOpportunities';
 import { useProStatus } from '@edutu/core/src/hooks/useProStatus';
+import { fetchSavedOpportunities } from '@edutu/core/src/services/bookmarks';
 import i18n from '../../../lib/i18n';
 
 function getUserLookupIds(userId: string): string[] {
@@ -199,25 +200,14 @@ export default function ProfileViewScreen() {
                     }))
                 );
 
-                const { data: bookmarks } = await supabase
-                    .from('bookmarks')
-                    .select('opportunity_id')
-                    .in('user_id', lookupIds);
-
-                const uniqueBookmarkIds = Array.from(new Set(bookmarks?.map((bookmark: any) => bookmark.opportunity_id) || []));
+                const savedOpportunities = await fetchSavedOpportunities(supabase, user.id, getToken);
                 let nextDeadline = formatProfileDeadline(null);
 
-                if (uniqueBookmarkIds.length > 0) {
-                    const { data: opps } = await supabase
-                        .from('opportunities')
-                        .select('title, deadline, close_date')
-                        .in('id', uniqueBookmarkIds)
-                        .limit(100);
-
-                    const nextSavedDeadline = (opps || [])
-                        .map((opp: any) => ({ ...opp, due: opp.deadline || opp.close_date }))
-                        .filter((opp: any) => opp.due && new Date(opp.due).getTime() >= Date.now())
-                        .sort((a: any, b: any) => new Date(a.due).getTime() - new Date(b.due).getTime())[0];
+                if (savedOpportunities.length > 0) {
+                    const nextSavedDeadline = savedOpportunities
+                        .map((saved) => ({ due: saved.deadline }))
+                        .filter((saved) => saved.due && new Date(saved.due).getTime() >= Date.now())
+                        .sort((a, b) => new Date(a.due as string).getTime() - new Date(b.due as string).getTime())[0];
 
                     nextDeadline = formatProfileDeadline(nextSavedDeadline?.due);
                 }
@@ -234,7 +224,7 @@ export default function ProfileViewScreen() {
         };
 
         fetchProfileStats();
-    }, [user, t]);
+    }, [getToken, user, t]);
 
     return (
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CalendarDays, Check, Circle, ExternalLink, Loader2 } from "lucide-react";
 import { useAuth as useClerkAuth } from "@clerk/clerk-react";
 import { useTranslation } from "react-i18next";
@@ -36,79 +36,162 @@ export default function MyPlanDetailPage() {
   const { id } = useParams<{ id: string }>();
   const { getToken } = useClerkAuth();
   const { user } = useAppAuth();
-  const [item, setItem] = useState<OpportunityJourneyView | null>(null);
+  const activeKey = user?.id && id ? `${user.id}:${id}` : null;
+  const activeKeyRef = useRef<string | null>(activeKey);
+  activeKeyRef.current = activeKey;
+  const [loaded, setLoaded] = useState<{
+    key: string;
+    value: OpportunityJourneyView;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [savingTask, setSavingTask] = useState<string | null>(null);
   const [savingLifecycle, setSavingLifecycle] = useState(false);
   const [mutationMessage, setMutationMessage] = useState<string | null>(null);
+  const loadSequence = useRef(0);
+  const loadController = useRef<AbortController | null>(null);
+  const taskController = useRef<AbortController | null>(null);
+  const lifecycleController = useRef<AbortController | null>(null);
+  const mutationSequence = useRef(0);
   const { trackEvent } = useAnalytics();
+  const item = loaded?.key === activeKey ? loaded.value : null;
 
   const loadJourney = useCallback(async () => {
-    if (!user?.id || !id) return;
+    const key = activeKeyRef.current;
+    if (!key || !user?.id || !id) {
+      setLoaded(null);
+      setLoading(false);
+      return;
+    }
+    loadController.current?.abort();
+    const controller = new AbortController();
+    loadController.current = controller;
+    const sequence = ++loadSequence.current;
+    const isCurrent = () =>
+      !controller.signal.aborted &&
+      loadSequence.current === sequence &&
+      activeKeyRef.current === key;
     setLoading(true);
     setError(null);
     try {
       const token = await getToken();
       if (!token) throw new Error(t("myPlan.signInToView"));
-      setItem(await getOpportunityJourney(id, token));
+      if (!isCurrent()) return;
+      const value = await getOpportunityJourney(id, token, { signal: controller.signal });
+      if (!isCurrent()) return;
+      if (value.journey.id !== id) {
+        throw new Error(t("myPlan.unavailableTitle"));
+      }
+      setLoaded({ key, value });
     } catch (caught) {
-      setError(caught);
+      if (isCurrent()) {
+        setLoaded(null);
+        setError(caught);
+      }
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, [getToken, id, t, user?.id]);
 
   useEffect(() => {
+    loadController.current?.abort();
+    taskController.current?.abort();
+    lifecycleController.current?.abort();
+    loadSequence.current += 1;
+    mutationSequence.current += 1;
+    setLoaded(null);
+    setError(null);
+    setMutationMessage(null);
+    setSavingTask(null);
+    setSavingLifecycle(false);
+    if (!activeKey) {
+      setLoading(false);
+      return;
+    }
     void loadJourney();
-  }, [loadJourney]);
+    return () => {
+      loadController.current?.abort();
+      taskController.current?.abort();
+      lifecycleController.current?.abort();
+      loadSequence.current += 1;
+      mutationSequence.current += 1;
+    };
+  }, [activeKey, loadJourney]);
 
   const screenState = useScreenState({ data: item, loading, error });
 
   const toggleTask = async (taskId: string, completed: boolean) => {
-    if (!item) return;
+    const target = item;
+    const key = activeKeyRef.current;
+    if (!target || !key || target.journey.id !== id) return;
+    taskController.current?.abort();
+    const controller = new AbortController();
+    taskController.current = controller;
+    const sequence = ++mutationSequence.current;
+    const isCurrent = () =>
+      !controller.signal.aborted &&
+      mutationSequence.current === sequence &&
+      activeKeyRef.current === key;
     setSavingTask(taskId);
     try {
       const token = await getToken();
       if (!token) throw new Error(t("myPlan.signInToUpdate"));
-      const task = item.tasks.find((candidate) => candidate.id === taskId);
-      const updated = await updateJourneyTask(item.journey.id, taskId, {
-        expectedVersion: item.journey.version,
+      if (!isCurrent()) return;
+      const task = target.tasks.find((candidate) => candidate.id === taskId);
+      const updated = await updateJourneyTask(target.journey.id, taskId, {
+        expectedVersion: target.journey.version,
         status: completed ? "pending" : "completed",
-      }, token);
-      setItem(updated);
-      if (task?.required && !completed) trackEvent("required_task_completed", { journeyId: item.journey.id, taskId });
+      }, token, { signal: controller.signal });
+      if (!isCurrent() || updated.journey.id !== target.journey.id) return;
+      setLoaded({ key, value: updated });
+      if (task?.required && !completed) trackEvent("required_task_completed", { journeyId: target.journey.id, taskId });
     } catch (caught) {
-      setMutationMessage(caught instanceof Error && /conflict|version|changed/i.test(caught.message)
-        ? t("myPlan.updatedElsewhere")
-        : t("myPlan.updateFailed"));
-      void loadJourney();
+      if (isCurrent()) {
+        setMutationMessage(caught instanceof Error && /conflict|version|changed/i.test(caught.message)
+          ? t("myPlan.updatedElsewhere")
+          : t("myPlan.updateFailed"));
+        void loadJourney();
+      }
     } finally {
-      setSavingTask(null);
+      if (activeKeyRef.current === key) setSavingTask(current => current === taskId ? null : current);
     }
   };
 
   const mutateLifecycle = async (action: "opened" | "confirmed" | OpportunityOutcome) => {
-    if (!item || savingLifecycle) return;
+    const target = item;
+    const key = activeKeyRef.current;
+    if (!target || !key || target.journey.id !== id || savingLifecycle) return;
+    lifecycleController.current?.abort();
+    const controller = new AbortController();
+    lifecycleController.current = controller;
+    const sequence = ++mutationSequence.current;
+    const isCurrent = () =>
+      !controller.signal.aborted &&
+      mutationSequence.current === sequence &&
+      activeKeyRef.current === key;
     setSavingLifecycle(true);
     setMutationMessage(null);
     try {
       const token = await getToken();
       if (!token) throw new Error(t("myPlan.signInToUpdate"));
+      if (!isCurrent()) return;
       const updated = action === "opened"
-        ? await markApplicationOpened(item.journey.id, item.journey.version, token)
+        ? await markApplicationOpened(target.journey.id, target.journey.version, token, { signal: controller.signal })
         : action === "confirmed"
-          ? await confirmApplication(item.journey.id, item.journey.version, token)
-          : await recordJourneyOutcome(item.journey.id, item.journey.version, action, token);
-      setItem(updated);
-      if (action === "opened") trackEvent("application_opened", { journeyId: item.journey.id, opportunityId: item.journey.opportunityId });
-      if (action === "confirmed") trackEvent("application_submitted_self_reported", { journeyId: item.journey.id, opportunityId: item.journey.opportunityId });
-      if (action !== "opened" && action !== "confirmed") trackEvent("outcome_recorded", { journeyId: item.journey.id, outcome: action });
+          ? await confirmApplication(target.journey.id, target.journey.version, token, { signal: controller.signal })
+          : await recordJourneyOutcome(target.journey.id, target.journey.version, action, token, { signal: controller.signal });
+      if (!isCurrent() || updated.journey.id !== target.journey.id) return;
+      setLoaded({ key, value: updated });
+      if (action === "opened") trackEvent("application_opened", { journeyId: target.journey.id, opportunityId: target.journey.opportunityId });
+      if (action === "confirmed") trackEvent("application_submitted_self_reported", { journeyId: target.journey.id, opportunityId: target.journey.opportunityId });
+      if (action !== "opened" && action !== "confirmed") trackEvent("outcome_recorded", { journeyId: target.journey.id, outcome: action });
     } catch (caught) {
-      setMutationMessage(caught instanceof Error && /conflict|version|changed/i.test(caught.message) ? t("myPlan.updatedElsewhere") : t("myPlan.updateFailed"));
-      void loadJourney();
+      if (isCurrent()) {
+        setMutationMessage(caught instanceof Error && /conflict|version|changed/i.test(caught.message) ? t("myPlan.updatedElsewhere") : t("myPlan.updateFailed"));
+        void loadJourney();
+      }
     } finally {
-      setSavingLifecycle(false);
+      if (activeKeyRef.current === key) setSavingLifecycle(false);
     }
   };
 

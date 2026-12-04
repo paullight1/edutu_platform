@@ -32,7 +32,7 @@ import { supabase } from "../../lib/supabase";
 import { useOpportunities } from "@edutu/core/src/hooks/useOpportunities";
 import { useProfileCompleteness } from "@edutu/core/src/hooks/useProfileCompleteness";
 import { Opportunity, type MatchReasonKind } from "@edutu/core/src/types/opportunity";
-import { fetchSavedOpportunities, getCachedSavedOpportunities, saveOpportunity, unsaveOpportunity } from "@edutu/core/src/services/bookmarks";
+import * as bookmarkService from "@edutu/core/src/services/bookmarks";
 import { cleanLocation, cleanOpportunityTitle } from "../../lib/opportunityDisplay";
 import { recordOpportunitySignal, type DismissReason } from "@edutu/core/src/services/opportunitySignals";
 import { dismissOpportunity } from "@edutu/core/src/services/dismissedOpportunities";
@@ -1472,10 +1472,10 @@ export default function Dashboard() {
             }
         };
         void (async () => {
-            const cached = await getCachedSavedOpportunities(userId);
+            const cached = await bookmarkService.getCachedSavedOpportunities(userId);
             if (!active) return;
             if (cached.length) publish(cached);
-            publish(await fetchSavedOpportunities(supabase, userId, tokenGetter.current));
+            publish(await bookmarkService.fetchSavedOpportunities(supabase, userId, tokenGetter.current));
         })().catch(() => undefined);
         return () => { active = false; };
     }, [userId]));
@@ -1617,22 +1617,57 @@ export default function Dashboard() {
         bookmarkWrites.current.add(key);
 
         const isBookmarked = bookmarkedIds.includes(opportunityId);
-        const updateBookmark = isBookmarked ? unsaveOpportunity : saveOpportunity;
+        const operation: bookmarkService.BookmarkOperation = isBookmarked ? 'remove' : 'save';
         try {
-            const saved = await updateBookmark(supabase, userId, opportunityId, getToken);
+            const onboardingVariant = user?.unsafeMetadata?.onboardingExperimentVariant === 'quick'
+                ? 'quick'
+                : user?.unsafeMetadata?.onboardingExperimentVariant === 'control'
+                    ? 'control'
+                    : undefined;
+            const result = bookmarkService.requestBookmarkMutation
+                ? await bookmarkService.requestBookmarkMutation(
+                    supabase,
+                    userId,
+                    opportunityId,
+                    operation,
+                    getToken,
+                    { platform: 'mobile', ...(onboardingVariant ? { onboardingVariant } : {}) },
+                )
+                : {
+                    saved: operation === 'save',
+                    confirmed: operation === 'remove'
+                        ? (await bookmarkService.unsaveOpportunity(supabase, userId, opportunityId, getToken)) === true
+                        : (await bookmarkService.saveOpportunity(supabase, userId, opportunityId, getToken)) === true,
+                    pending: false,
+                };
             if (currentUser.current !== userId) return;
-            if (!saved) throw new Error('Save was not confirmed');
+            if (!result.confirmed) {
+                setBookmarkSnapshot((previous) => {
+                    const ids = previous?.userId === userId ? previous.ids : [];
+                    return {
+                        userId,
+                        ids: operation === 'remove'
+                            ? ids.filter(id => id !== opportunityId)
+                            : [...new Set([...ids, opportunityId])],
+                    };
+                });
+                Alert.alert(
+                    t('opportunityCard.bookmarkPending', { defaultValue: 'Change pending' }),
+                    t('opportunityCard.bookmarkPendingMessage', { defaultValue: 'Your change is saved on this device and will retry when you are back online.' }),
+                );
+                return;
+            }
             bookmarkRevision.current += 1;
             setBookmarkSnapshot((previous) => {
                 const ids = previous?.userId === userId ? previous.ids : [];
-                return { userId, ids: isBookmarked ? ids.filter(id => id !== opportunityId) : [...new Set([...ids, opportunityId])] };
+                return { userId, ids: operation === 'remove' ? ids.filter(id => id !== opportunityId) : [...new Set([...ids, opportunityId])] };
             });
             void recordOpportunitySignal({
                 opportunityId,
                 signalType: 'save',
-                signalValue: isBookmarked ? -1 : 3,
+                signalValue: operation === 'remove' ? -1 : 3,
                 source: 'mobile_home',
-                context: isBookmarked ? 'home_card_unsave' : 'home_card_save',
+                context: operation === 'remove' ? 'home_card_unsave' : 'home_card_save',
             }, getToken);
         } catch {
             if (currentUser.current === userId) {

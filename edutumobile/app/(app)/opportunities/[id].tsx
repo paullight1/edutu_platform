@@ -67,11 +67,7 @@ import {
   getMemoryOpportunitiesSnapshot,
   fetchOpportunityRanking,
 } from "@edutu/core/src/services/opportunities";
-import {
-  isOpportunitySaved,
-  saveOpportunity,
-  unsaveOpportunity,
-} from "../../../packages/core/src/services/bookmarks";
+import * as bookmarkService from "../../../packages/core/src/services/bookmarks";
 import { useApplicationHandoff } from "../../../hooks/useApplicationHandoff";
 import { recordOpportunitySignal } from "@edutu/core/src/services/opportunitySignals";
 import { noteRecentlyOpenedOpportunity } from "../../../lib/recentlyOpenedOpportunity";
@@ -510,6 +506,7 @@ export default function OpportunityDetailScreen() {
   const loadFailed = detail.status === "error";
   const [retryNonce, setRetryNonce] = useState(0);
   const [bookmarked, setBookmarked] = useState(false);
+  const [bookmarkPending, setBookmarkPending] = useState<"save" | "remove" | null>(null);
   const [bookmarkLoading, setBookmarkLoading] = useState(false);
   const [sharingCard, setSharingCard] = useState(false);
   const shareCardRef = React.useRef<React.ComponentRef<typeof ViewShot>>(null);
@@ -664,11 +661,27 @@ export default function OpportunityDetailScreen() {
   useEffect(() => {
     const checkSaved = async () => {
       if (!user || !id) return;
-      const isSaved = await isOpportunitySaved(supabase, user.id, id, getToken);
-      setBookmarked(isSaved);
+      if (bookmarkService.getBookmarkState) {
+        const state = await bookmarkService.getBookmarkState(supabase, user.id, id, getToken);
+        setBookmarked(state.saved);
+        setBookmarkPending(state.pending);
+      } else {
+        const isSaved = await bookmarkService.isOpportunitySaved(supabase, user.id, id, getToken);
+        setBookmarked(isSaved);
+      }
     };
     checkSaved();
   }, [getToken, user, id]);
+
+  useEffect(() => {
+    if (!user?.id || !id || !bookmarkService.subscribeBookmarkChanges) return;
+    return bookmarkService.subscribeBookmarkChanges((change) => {
+      if (change.userId !== user.id || change.opportunityId !== id) return;
+      const accepted = change.confirmed || change.pending;
+      setBookmarked(accepted ? change.operation === "save" : change.operation === "remove");
+      setBookmarkPending(change.pending ? change.operation : null);
+    });
+  }, [id, user?.id]);
 
   useEffect(() => {
     if (!id || !opportunity || viewRecordedRef.current === id) return;
@@ -723,8 +736,38 @@ export default function OpportunityDetailScreen() {
     if (!user || !id) return;
     setBookmarkLoading(true);
     try {
-      if (bookmarked) {
-        await unsaveOpportunity(supabase, user.id, id, getToken);
+      const operation: bookmarkService.BookmarkOperation = bookmarked ? "remove" : "save";
+      const onboardingVariant = user.unsafeMetadata?.onboardingExperimentVariant === "quick"
+        ? "quick"
+        : user.unsafeMetadata?.onboardingExperimentVariant === "control"
+          ? "control"
+          : undefined;
+      const result = await bookmarkService.requestBookmarkMutation(
+        supabase,
+        user.id,
+        id,
+        operation,
+        getToken,
+        { platform: "mobile", ...(onboardingVariant ? { onboardingVariant } : {}) },
+      );
+
+      if (!result.confirmed) {
+        setBookmarked(result.saved);
+        setBookmarkPending(result.pending ? operation : null);
+        if (result.pending) {
+          Alert.alert(
+            t("detail.alerts.savePendingTitle", { defaultValue: "Change pending" }),
+            t("detail.alerts.savePendingMsg", { defaultValue: "Your change is saved on this device and will retry when you are back online." }),
+          );
+        } else {
+          Alert.alert(t("common:states.error"), t("detail.alerts.saveFailed"));
+        }
+        return;
+      }
+
+      setBookmarked(result.saved);
+      setBookmarkPending(null);
+      if (operation === "remove") {
         void recordOpportunitySignal(
           {
             opportunityId: id,
@@ -735,10 +778,8 @@ export default function OpportunityDetailScreen() {
           },
           getToken,
         );
-        setBookmarked(false);
         Alert.alert(t("detail.alerts.removedTitle"), t("detail.alerts.removedMsg"));
       } else {
-        await saveOpportunity(supabase, user.id, id, getToken);
         void recordOpportunitySignal(
           {
             opportunityId: id,
@@ -749,7 +790,6 @@ export default function OpportunityDetailScreen() {
           },
           getToken,
         );
-        setBookmarked(true);
         // A save on a live deadline is the moment push permission is worth
         // asking for — the dialog doubles as the save confirmation, so the
         // user gets one interruption instead of two.
@@ -1591,7 +1631,11 @@ export default function OpportunityDetailScreen() {
               accessibilityRole="button"
               accessibilityState={{ selected: bookmarked, busy: bookmarkLoading }}
               accessibilityLabel={
-                bookmarked
+                bookmarkPending
+                  ? (bookmarkPending === "save"
+                    ? t("detail.savePendingLabel", { defaultValue: "Save pending" })
+                    : t("detail.removePendingLabel", { defaultValue: "Remove pending" }))
+                  : bookmarked
                   ? t("detail.savedLabel")
                   : t("detail.saveAction", { defaultValue: "Save" })
               }

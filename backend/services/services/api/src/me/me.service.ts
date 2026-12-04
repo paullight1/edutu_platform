@@ -58,6 +58,18 @@ export class MeService {
     }
   }
 
+  async recordOnboardingExposure(userId: string, variant: "control" | "quick") {
+    const { error } = await this.client.from("opportunity_journey_events").upsert({
+      user_id: toDatabaseUserId(userId),
+      source: "mobile",
+      event_type: "onboarding_exposed",
+      idempotency_key: "mobile_quick_onboarding_v1",
+      metadata: { variant },
+    }, { onConflict: "user_id,idempotency_key", ignoreDuplicates: true });
+    this.throwIfSupabaseError(error, "Could not record onboarding exposure");
+    return { recorded: true };
+  }
+
   async listBookmarks(userId: string) {
     const dbUserId = toDatabaseUserId(userId);
     const bookmarks = await this.fetchBookmarkRows(dbUserId);
@@ -100,6 +112,8 @@ export class MeService {
       user_id: dbUserId,
       opportunity_id: opportunityId,
       saved_at: now,
+      ...(dto.platform && { source_platform: dto.platform }),
+      ...(dto.platform === "mobile" && dto.onboardingVariant && { onboarding_variant: dto.onboardingVariant }),
     };
 
     if (Object.prototype.hasOwnProperty.call(dto, "priority")) {

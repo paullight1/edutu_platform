@@ -79,6 +79,8 @@ export const BACHS_CHECKOUT_ORIGIN = "https://checkout.bachs.io";
 export const BACHS_PORTAL_ORIGIN = "https://portal.bachs.io";
 
 export interface CheckoutServiceConfig {
+  annualPassSaleEnabled?: boolean;
+  expectedOrganizationId?: string;
   checkoutEnabled: boolean;
   /** Server-side gate requiring configured checkout and signed fulfillment webhooks. */
   hostedCompletionEnabled?: boolean;
@@ -103,6 +105,8 @@ export interface BillingCheckoutProduct {
   validityDays: number | null;
   allowedPaymentMethods: BillingPaymentMethod[];
   catalogVersion: number;
+  regularAmountMinor?: number;
+  coverageEndsAt?: string | null;
   /** The only permitted zero-price catalog row. */
   isFree?: boolean;
 }
@@ -201,6 +205,7 @@ export interface BillingCheckoutIntentRecord {
   currency: string;
   environment?: BillingEnvironment;
   productSnapshot?: Partial<BillingProductSnapshot> | null;
+  priceSource?: string;
   accessUntil?: string | null;
 }
 
@@ -225,7 +230,9 @@ export interface BillingCheckoutRepositoryPort {
   ): Promise<BillingCheckoutProduct | null>;
   listEnabledUserProducts?(
     environment: BillingEnvironment,
+    userId?: string,
   ): Promise<BillingCheckoutProduct[]>;
+  findOpenCampaignIntent?(userId: string, environment: BillingEnvironment, productKey: string, idempotencyKey: string): Promise<BillingCheckoutIntentRecord | null>;
   getOwnedIntent?(
     userId: string,
     intentId: string,
@@ -239,6 +246,7 @@ export interface BillingCheckoutRepositoryPort {
     userId: string;
     environment: BillingEnvironment;
     product: BillingCheckoutProduct;
+    promotion?: { code: string; regularAmountMinor: number };
     idempotencyKey: string;
     returnSurface: BillingReturnSurface;
   }): Promise<{ intent: BillingCheckoutIntentRecord; created: boolean }>;

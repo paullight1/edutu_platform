@@ -335,6 +335,7 @@ function normaliseOpportunity(row: any): Opportunity {
     location: row.location || row.targetRegion || (row.is_remote || row.isRemote ? 'Remote' : 'Worldwide'),
     description: row.description || 'No description provided.',
     deadline: row.close_date || row.deadline || null,
+    openDate: row.open_date || row.openDate || null,
     // No scraped image → fall back to the generated branded share card so
     // feed cards never render imageless. We remember which branch won
     // (`imageIsShareCard`) because the share card bakes the title into the art,

@@ -9,9 +9,8 @@ const mockGetToken = jest.fn().mockResolvedValue('token');
 const mockGetOpportunity = jest.fn();
 const mockGetCachedOpportunity = jest.fn();
 const mockFetchOpportunityRanking = jest.fn().mockResolvedValue(null);
-const mockIsOpportunitySaved = jest.fn();
-const mockSaveOpportunity = jest.fn().mockResolvedValue(undefined);
-const mockUnsaveOpportunity = jest.fn().mockResolvedValue(undefined);
+const mockGetBookmarkState = jest.fn();
+const mockRequestBookmarkMutation = jest.fn();
 const mockRecordOpportunitySignal = jest.fn();
 const mockCreateGoal = jest.fn().mockResolvedValue(undefined);
 const mockUpdateGoal = jest.fn().mockResolvedValue(undefined);
@@ -233,9 +232,9 @@ jest.mock('@edutu/core/src/services/opportunities', () => ({
 }), { virtual: true });
 
 jest.mock('../packages/core/src/services/bookmarks', () => ({
-  isOpportunitySaved: (...args: unknown[]) => mockIsOpportunitySaved(...args),
-  saveOpportunity: (...args: unknown[]) => mockSaveOpportunity(...args),
-  unsaveOpportunity: (...args: unknown[]) => mockUnsaveOpportunity(...args),
+  getBookmarkState: (...args: unknown[]) => mockGetBookmarkState(...args),
+  requestBookmarkMutation: (...args: unknown[]) => mockRequestBookmarkMutation(...args),
+  subscribeBookmarkChanges: jest.fn(() => jest.fn()),
 }), { virtual: true });
 
 jest.mock('@edutu/core/src/services/opportunitySignals', () => ({
@@ -340,9 +339,14 @@ describe('mobile opportunity detail route', () => {
     mockGetToken.mockClear();
     mockGetOpportunity.mockReset();
     mockGetCachedOpportunity.mockReset().mockResolvedValue(null);
-    mockIsOpportunitySaved.mockReset();
-    mockSaveOpportunity.mockClear();
-    mockUnsaveOpportunity.mockClear();
+    mockGetBookmarkState.mockReset().mockResolvedValue({ saved: false, pending: null });
+    mockRequestBookmarkMutation.mockReset().mockResolvedValue({
+      saved: true,
+      confirmed: true,
+      pending: false,
+      operation: 'save',
+      error: null,
+    });
     mockRecordOpportunitySignal.mockClear();
     mockCreateGoal.mockClear();
     mockUpdateGoal.mockClear();
@@ -362,7 +366,6 @@ describe('mobile opportunity detail route', () => {
     mockGetOpportunity.mockResolvedValue(mockOpportunity);
     mockFetchOpportunityRanking.mockReset();
     mockFetchOpportunityRanking.mockResolvedValue(null);
-    mockIsOpportunitySaved.mockResolvedValue(false);
     mockSpendCredits.mockResolvedValue(true);
   });
 
@@ -604,7 +607,7 @@ describe('mobile opportunity detail route', () => {
       expect.any(String),
       'Your opportunity is saved. Notifications could not connect. Try enabling them again in Settings.',
     ));
-    expect(mockSaveOpportunity).toHaveBeenCalledTimes(1);
+    expect(mockRequestBookmarkMutation).toHaveBeenCalledTimes(1);
   });
 
   it.each([20, 3, null])('keeps direct Apply now primary with %s days remaining and AI optional', async (days) => {
@@ -635,11 +638,13 @@ describe('mobile opportunity detail route', () => {
     expect(queryAllByLabelText('Save')).toHaveLength(1);
 
     fireEvent.press(getByLabelText('Save'));
-    await waitFor(() => expect(mockSaveOpportunity).toHaveBeenCalledWith(
+    await waitFor(() => expect(mockRequestBookmarkMutation).toHaveBeenCalledWith(
       expect.any(Object),
       'user-1',
       'opp-1',
+      'save',
       mockGetToken,
+      { platform: 'mobile' },
     ));
     expect(alertSpy).toHaveBeenCalledWith('Saved', 'Opportunity saved to your list');
 

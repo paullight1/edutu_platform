@@ -22,6 +22,9 @@ export interface ReconciliationPayment {
   currency: string;
   organizationId: string | null;
   checkoutIntentId: string | null;
+  providerCheckoutId?: string | null;
+  providerProductId?: string | null;
+  reference?: string | null;
   occurredAt: string;
   metadata: Record<string, unknown>;
   environment?: ReconciliationEnvironment;
@@ -31,6 +34,19 @@ export interface ReconciliationPayment {
 export interface ReconciliationIntent {
   id: string;
   status: string;
+}
+
+export interface ReconciliationQuote {
+  userId: string;
+  productKey: string;
+  providerProductId: string;
+  providerCheckoutId: string;
+  amountMinor: bigint;
+  currency: string;
+  creditQuantity: number;
+  renewalMode: string;
+  status: string;
+  hasSubscriptionGrant: boolean;
 }
 
 export interface ReconciliationEvent {
@@ -86,7 +102,8 @@ export interface BillingReconciliationStore {
     environment: ReconciliationEnvironment;
     resourceId: string;
   }): Promise<boolean>;
-  createReviewCase(input: ReconciliationReviewCase): Promise<void>;
+  findCheckoutQuote(environment: ReconciliationEnvironment, intentId: string): Promise<ReconciliationQuote | null>;
+  createReviewCase(input: ReconciliationReviewCase): Promise<boolean | void>;
   purgeExpiredRawPayloads?(): Promise<number>;
 }
 

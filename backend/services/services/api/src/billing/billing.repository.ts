@@ -27,6 +27,7 @@ export type CheckoutIntent = {
   expectedAmountMinor: number;
   currency: string;
   accessUntil?: string | null;
+  priceSource?: string;
   environment?: BillingEnvironment;
 };
 
@@ -128,7 +129,18 @@ export class BillingRepository {
   ): Promise<BillingProduct | null> {
     this.assertEnvironment(environment);
     const result = await db.execute(sql`
-      select product.product_key, product.fulfillment_kind, product.renewal_mode,
+      ${this.productQuery(environment)}
+      where product.product_key = ${productKey} and product.enabled = true
+      limit 1
+    `);
+    const row = (result as RowResult<Record<string, unknown>>).rows?.[0];
+    return row ? this.mapProduct(row, environment) : null;
+  }
+
+  private productQuery(environment: BillingEnvironment, userId?: string) {
+    const coverage = userId ? sql`case when regular.product_key is not null then
+      public.billing_pass_coverage_end(${userId}, ${environment}, product.feature_key, now()) end` : sql`null`;
+    return sql`select product.product_key, product.fulfillment_kind, product.renewal_mode,
              mapping.provider_product_id, product.expected_amount_minor,
              product.currency, product.cadence, product.credit_quantity,
              extract(epoch from product.entitlement_duration) / 86400 as validity_days,
@@ -136,18 +148,19 @@ export class BillingRepository {
                product.payment_method_policy->'allowed_methods',
                '[]'::jsonb
              ) as allowed_payment_methods,
-             product.catalog_version
+             product.catalog_version,
+             regular.expected_amount_minor as regular_amount_minor, ${coverage} as coverage_ends_at
       from billing_products product
       inner join billing_product_provider_mappings mapping
         on mapping.product_key = product.product_key
-       and mapping.provider = 'bachs'
-       and mapping.environment = ${environment}
-      where product.product_key = ${productKey}
-        and product.enabled = true
-      limit 1
-    `);
-    const row = (result as RowResult<Record<string, unknown>>).rows?.[0];
-    if (!row) return null;
+       and mapping.provider = 'bachs' and mapping.environment = ${environment}
+      left join billing_products regular
+        on product.product_key = product.feature_key || '_annual_pass_2026'
+       and regular.product_key = product.feature_key || '_yearly_pass'
+       and regular.currency = product.currency`;
+  }
+
+  private mapProduct(row: Record<string, unknown>, environment: BillingEnvironment): BillingProduct {
     const product: BillingProduct = {
       productKey: String(row.product_key),
       provider: "bachs",
@@ -168,6 +181,10 @@ export class BillingRepository {
         ? (row.allowed_payment_methods as BillingProduct["allowedPaymentMethods"])
         : ["card"],
       catalogVersion: Number(row.catalog_version),
+      ...(row.regular_amount_minor != null && {
+        regularAmountMinor: Number(row.regular_amount_minor),
+        coverageEndsAt: row.coverage_ends_at ? new Date(row.coverage_ends_at as string | Date).toISOString() : null,
+      }),
     };
     assertBillingCheckoutProductContract(product);
     assertApiCreditProductContract(product);
@@ -175,35 +192,23 @@ export class BillingRepository {
   }
 
   async listEnabledUserProducts(
-    environment: BillingEnvironment,
+    environment: BillingEnvironment, userId?: string,
   ): Promise<BillingProduct[]> {
     this.assertEnvironment(environment);
     const result = await db.execute(sql`
-      select product.product_key from billing_products product
-      inner join billing_product_provider_mappings mapping
-        on mapping.product_key = product.product_key
-       and mapping.provider = 'bachs' and mapping.environment = ${environment}
+      ${this.productQuery(environment, userId)}
       where product.enabled = true
         and product.product_key not in ('api_credits_100', 'api_credits_250', 'api_credits_700')
       order by product.expected_amount_minor asc limit 100
     `);
-    const products = await Promise.all(
-      ((result as RowResult<Record<string, unknown>>).rows ?? []).map(
-        async (row) => {
-          try {
-            return await this.findEnabledProduct(
-              String(row.product_key),
-              environment,
-            );
-          } catch {
-            return null;
-          }
-        },
-      ),
-    );
-    return products.filter(
-      (product): product is BillingProduct => product !== null,
-    );
+    return ((result as RowResult<Record<string, unknown>>).rows ?? []).flatMap(row => {
+      try {
+        return [this.mapProduct(row, environment)];
+      } catch {
+        // One invalid catalog row must not hide other available plans.
+        return [];
+      }
+    });
   }
 
   async hasActiveApiConsumer(userId: string): Promise<boolean> {
@@ -275,11 +280,13 @@ export class BillingRepository {
     userId: string;
     environment: BillingEnvironment;
     product: BillingProduct;
+    promotion?: { code: string; regularAmountMinor: number };
     idempotencyKey: string;
     returnSurface: string;
   }): Promise<{ intent: CheckoutIntent; created: boolean }> {
     this.assertEnvironment(input.environment);
     this.assertReturnSurface(input.returnSurface);
+    const payable = input.product.expectedAmountMinor;
     const publicTokenHash = createHash("sha256")
       .update(randomBytes(32))
       .digest("hex");
@@ -300,7 +307,11 @@ export class BillingRepository {
                                   else product.fulfillment_kind end,
           'renewalMode', product.renewal_mode,
           'providerProductId', mapping.provider_product_id,
-          'amountMinor', product.expected_amount_minor,
+          'amountMinor', ${payable}::bigint,
+          'expectedAmountMinor', ${payable}::bigint,
+          'regularAmountMinor', ${input.promotion?.regularAmountMinor ?? payable}::bigint,
+          'priceSource', ${input.promotion ? 'fixed_campaign' : 'catalog'}::text,
+          'campaign', ${input.promotion?.code ?? null}::text,
           'currency', product.currency,
           'cadence', product.cadence,
           'creditQuantity', product.credit_quantity,
@@ -311,7 +322,7 @@ export class BillingRepository {
           ),
           'catalogVersion', product.catalog_version
         ),
-        product.expected_amount_minor, product.currency,
+        ${payable}::bigint, product.currency,
         'creating', ${input.idempotencyKey}, ${input.returnSurface},
         now() + interval '60 minutes'
       from billing_products product
@@ -332,7 +343,7 @@ export class BillingRepository {
         do nothing
       returning id, user_id, product_key, provider_checkout_id,
                 provider_reference, status, expires_at,
-                product_snapshot->>'renewalMode' as renewal_mode,
+                product_snapshot->>'renewalMode' as renewal_mode, product_snapshot->>'priceSource' as price_source,
                 expected_amount_minor, currency
     `);
     const inserted = (result as RowResult<Record<string, unknown>>).rows?.[0];
@@ -341,7 +352,7 @@ export class BillingRepository {
     const existing = await db.execute(sql`
       select id, user_id, product_key, provider_checkout_id,
              provider_reference, status, expires_at,
-             product_snapshot->>'renewalMode' as renewal_mode,
+             product_snapshot->>'renewalMode' as renewal_mode, product_snapshot->>'priceSource' as price_source,
              expected_amount_minor, currency
       from billing_checkout_intents
       where provider = 'bachs'
@@ -386,6 +397,19 @@ export class BillingRepository {
     `);
   }
 
+  async findOpenCampaignIntent(userId: string, environment: BillingEnvironment, productKey: string, idempotencyKey: string) {
+    const result = await db.execute(sql`
+      select id, user_id, product_key, provider_checkout_id, provider_reference, status, expires_at,
+             expected_amount_minor, currency, product_snapshot->>'renewalMode' as renewal_mode, product_snapshot->>'priceSource' as price_source
+      from billing_checkout_intents
+      where provider = 'bachs' and environment = ${environment} and user_id = ${userId}
+        and product_key = ${productKey} and idempotency_key = ${idempotencyKey}
+        and product_snapshot->>'priceSource' = 'fixed_campaign' and status = 'open'
+    `);
+    const row = (result as RowResult<Record<string, unknown>>).rows?.[0];
+    return row ? this.mapIntent(row) : null;
+  }
+
   async getOwnedIntent(
     userId: string,
     intentId: string,
@@ -393,7 +417,7 @@ export class BillingRepository {
     const result = await db.execute(sql`
       select id, user_id, environment, product_key, provider_checkout_id,
              provider_reference, status, expires_at,
-             product_snapshot->>'renewalMode' as renewal_mode,
+             product_snapshot->>'renewalMode' as renewal_mode, product_snapshot->>'priceSource' as price_source,
              expected_amount_minor, currency,
              coalesce((select max(grant_row.valid_until)
                 from billing_payment_ledger ledger
@@ -405,7 +429,6 @@ export class BillingRepository {
                where ledger.checkout_intent_id = billing_checkout_intents.id
                  and ledger.user_id = ${userId}
                  and grant_row.status = 'active' and grant_row.revoked_at is null
-                 and grant_row.valid_from <= now()
                  and (grant_row.valid_until is null or grant_row.valid_until > now())
                  and billing_checkout_intents.status = 'fulfilled'),
              (select max(grant_row.valid_until)
@@ -467,6 +490,7 @@ export class BillingRepository {
       renewalMode: String(row.renewal_mode) as BillingRenewalMode,
       expectedAmountMinor: Number(row.expected_amount_minor),
       currency: String(row.currency),
+      ...(typeof row.price_source === "string" ? { priceSource: row.price_source } : {}),
       ...(row.access_until !== undefined
         ? {
             accessUntil: row.access_until

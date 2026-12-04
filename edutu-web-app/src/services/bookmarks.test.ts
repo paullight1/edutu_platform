@@ -95,5 +95,14 @@ describe("bookmark storage fallback", () => {
 
     expect(bookmarks).toHaveLength(1);
     expect(bookmarks[0].id).toBe("bookmark-1");
+    expect(mockedProductApiRequest).toHaveBeenNthCalledWith(
+      2,
+      `/me/opportunities/${opportunity.id}/bookmark`,
+      token,
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ platform: "web" }),
+      }),
+    );
   });
 });

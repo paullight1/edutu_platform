@@ -375,7 +375,8 @@ export class BillingService {
             select jsonb_agg(jsonb_build_object('tier', paid.feature_key, 'expiresAt', paid.expires_at))
             from (
               select feature_key,
-                case when bool_or(valid_until is null) then null else max(valid_until) end as expires_at
+                case when bool_or(valid_until is null) then null else
+                  public.billing_pass_coverage_end(${userId}, 'live', feature_key, now()) end as expires_at
               from public.billing_entitlement_grants
               where user_id = ${userId} and environment = 'live'
                 and feature_key in ('lite', 'pro', 'scholar')

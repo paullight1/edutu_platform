@@ -49,6 +49,11 @@ it("upgrade uses its hero screenshot for shared links", () => {
   expectRoutePreview("/upgrade", "upgrade");
 });
 
+it("upgrade metadata describes tier allowances rather than unlimited coaching", () => {
+  expect(PAGE_SEO["/upgrade"]?.description).toContain("tier-specific daily");
+  expect(PAGE_SEO["/upgrade"]?.description.toLowerCase()).not.toContain("unlimited");
+});
+
 it("mentor uses its hero screenshot for shared links", () => {
   expectRoutePreview("/mentor", "mentor");
 });

@@ -61,6 +61,12 @@ describe("AdminService.getFunnel — stages", () => {
       ["-- funnel:activated:weekly", [{ this_week: 5, last_week: 4 }]],
       ["-- funnel:retained:weekly", [{ this_week: 3, last_week: 2 }]],
       ["-- funnel:paying:weekly", [{ this_week: 1, last_week: 1 }]],
+      ["from public.first_save_preparation_cohorts", [
+        { platform: "mobile", variant: "quick", first_savers: 8, completed_in_seven_days: 3 },
+      ]],
+      ["from public.mobile_onboarding_first_save_cohorts", [
+        { variant: "quick", exposed: 19, first_savers_in_seven_days: 8 },
+      ]],
       // referral
       ["-- funnel:referral", [{ total: 8, this_week: 2 }]],
     ]);
@@ -76,6 +82,10 @@ describe("AdminService.getFunnel — stages", () => {
     expect(byKey.activated.newThisWeek).toBe(5);
     expect(byKey.paying.convFromPrev).toBeCloseTo(0.5); // 6/12
     expect(res.referral.invitersTotal).toBe(8);
+    expect(res.firstSavePreparation).toEqual([
+      { platform: "mobile", variant: "quick", firstSavers: 8, completedInSevenDays: 3 },
+    ]);
+    expect(res.onboardingFirstSave).toEqual([{ variant: "quick", exposed: 19, firstSaversInSevenDays: 8 }]);
     expect(res.cohorts).toEqual([]);
   });
 

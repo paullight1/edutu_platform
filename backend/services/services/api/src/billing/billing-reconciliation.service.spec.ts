@@ -18,11 +18,12 @@ function payment(
     eventType: "collection.succeeded",
     status: "succeeded",
     userId: "user_123",
-    productKey: "pro_monthly_pass",
+    productKey: "credits_250",
     amountMinor: 1200n,
     currency: "USD",
     organizationId: "org_123",
     checkoutIntentId: "5cf2c495-f84f-46f1-aef4-f9c2b17cb1aa",
+    providerCheckoutId: "chk_1", providerProductId: "prod_credits",
     occurredAt: "2026-08-11T11:55:00.000Z",
     metadata: { provider_reference: "checkout_1" },
     ...overrides,
@@ -41,6 +42,10 @@ function store(
   overrides: Partial<BillingReconciliationStore> = {},
 ): jest.Mocked<BillingReconciliationStore> {
   const base: BillingReconciliationStore = {
+    findCheckoutQuote: jest.fn().mockResolvedValue({
+      userId: "user_123", productKey: "credits_250", providerProductId: "prod_credits", providerCheckoutId: "chk_1",
+      amountMinor: 1200n, currency: "USD", creditQuantity: 250, renewalMode: "one_time", status: "open", hasSubscriptionGrant: false,
+    }),
     listRecentIntents: jest.fn().mockResolvedValue([]),
     listRecentEvents: jest.fn().mockResolvedValue([]),
     listLocalPayments: jest.fn().mockResolvedValue([]),
@@ -79,6 +84,32 @@ function mockCalls<T extends object, K extends keyof T>(
 }
 
 describe("BillingReconciliationService", () => {
+  it("recognizes historical hosted sale receipts and opens one case across repeated mismatches", async () => {
+    const quote = { userId: "user_123", productKey: "pro_annual_pass_2026", providerProductId: "prod_sale",
+      providerCheckoutId: "chk_1", amountMinor: 7500n, currency: "USD", creditQuantity: 0,
+      renewalMode: "one_time", status: "fulfilled", hasSubscriptionGrant: false };
+    const correct = payment({ productKey: null, providerProductId: null, amountMinor: 7500n, organizationId: null,
+      metadata: { edutu_user_id: quote.userId }, refundClassification: "unknown" });
+    const mismatch = { ...correct, id: "pay_wrong", amountMinor: 15000n };
+    const created = new Set<string>();
+    const local = store({ findCheckoutQuote: jest.fn().mockResolvedValue(quote),
+      hasResource: jest.fn().mockImplementation(async ({ resourceId }) => resourceId === correct.id),
+      createReviewCase: jest.fn().mockImplementation(async ({providerResourceId, category}) => {
+        const key = providerResourceId + category;
+        if (created.has(key)) return false;
+        created.add(key);
+        return true;
+      }) });
+    const repair = jest.fn();
+    const service = new BillingReconciliationService({ store: local, repair, checkoutEnabled: true,
+      expectedProducts: {}, expectedOrganizationId: "org_123",
+      adapters: [adapter({ listPayments: jest.fn().mockResolvedValue(page([correct, mismatch], null)) })] });
+    expect((await service.reconcileRecent({ now: NOW })).reviewCases).toBe(1);
+    expect((await service.reconcileDaily({ now: NOW })).reviewCases).toBe(0);
+    expect([...created]).toEqual(["pay_wrongamount_mismatch"]);
+    expect(repair).not.toHaveBeenCalled();
+  });
+
   it("accepts a matching live payment instead of treating live as a mismatch", async () => {
     const live = adapter({
       environment: "live",
@@ -95,7 +126,7 @@ describe("BillingReconciliationService", () => {
       checkoutEnabled: true,
       expectedOrganizationId: "org_123",
       expectedAmountMinor: 1200n,
-      expectedProductKey: "pro_monthly_pass",
+      expectedProductKey: "credits_250",
     });
 
     await service.reconcileDaily({ now: NOW });
@@ -256,7 +287,7 @@ describe("BillingReconciliationService", () => {
       checkoutEnabled: true,
       expectedAmountMinor: 1200n,
       expectedCurrency: "USD",
-      expectedProductKey: "pro_monthly_pass",
+      expectedProductKey: "credits_250",
     });
 
     const result = await service.reconcileDaily({ now: NOW });
@@ -273,7 +304,11 @@ describe("BillingReconciliationService", () => {
 
   it("accepts an exact API credit catalog payment for reconciliation repair", async () => {
     const repair = jest.fn().mockResolvedValue({ status: "enqueued" });
-    const billingStore = store();
+    const billingStore = store({ findCheckoutQuote: jest.fn().mockResolvedValue({
+      userId: "user_123", productKey: "api_credits_100", providerProductId: "prod_credits",
+      providerCheckoutId: "chk_1", amountMinor: 499n, currency: "USD", creditQuantity: 100,
+      renewalMode: "one_time", status: "open", hasSubscriptionGrant: false,
+    }) });
     const bach = adapter({
       listPayments: jest.fn().mockResolvedValue(
         page(

@@ -62,25 +62,47 @@ async function postJourneyMutation(
   expectedVersion: number,
   token: string,
   extra: Record<string, string> = {},
+  options: Pick<RequestInit, "signal"> = {},
 ): Promise<OpportunityJourneyView> {
   const body = { ...mutationIdentity(expectedVersion), ...extra };
   return productApiRequest<OpportunityJourneyView>(
     `/me/opportunity-journeys/${encodeURIComponent(journeyId)}/${route}`,
     token,
-    { method: "POST", headers: { "Idempotency-Key": body.idempotencyKey }, body: JSON.stringify(body) },
+    {
+      method: "POST",
+      headers: { "Idempotency-Key": body.idempotencyKey },
+      body: JSON.stringify(body),
+      ...options,
+    },
   );
 }
 
-export function markApplicationOpened(journeyId: string, expectedVersion: number, token: string) {
-  return postJourneyMutation(journeyId, "application-opened", expectedVersion, token);
+export function markApplicationOpened(
+  journeyId: string,
+  expectedVersion: number,
+  token: string,
+  options?: Pick<RequestInit, "signal">,
+) {
+  return postJourneyMutation(journeyId, "application-opened", expectedVersion, token, {}, options);
 }
 
-export function confirmApplication(journeyId: string, expectedVersion: number, token: string) {
-  return postJourneyMutation(journeyId, "application-confirmed", expectedVersion, token);
+export function confirmApplication(
+  journeyId: string,
+  expectedVersion: number,
+  token: string,
+  options?: Pick<RequestInit, "signal">,
+) {
+  return postJourneyMutation(journeyId, "application-confirmed", expectedVersion, token, {}, options);
 }
 
-export function recordJourneyOutcome(journeyId: string, expectedVersion: number, outcome: OpportunityOutcome, token: string) {
-  return postJourneyMutation(journeyId, "outcome", expectedVersion, token, { outcome });
+export function recordJourneyOutcome(
+  journeyId: string,
+  expectedVersion: number,
+  outcome: OpportunityOutcome,
+  token: string,
+  options?: Pick<RequestInit, "signal">,
+) {
+  return postJourneyMutation(journeyId, "outcome", expectedVersion, token, { outcome }, options);
 }
 
 export async function listOpportunityJourneys(
@@ -118,10 +140,12 @@ export async function createOpportunityJourney(
 export async function getOpportunityJourney(
   journeyId: string,
   token: string,
+  options: Pick<RequestInit, "signal"> = {},
 ): Promise<OpportunityJourneyView> {
   return productApiRequest<OpportunityJourneyView>(
     `/me/opportunity-journeys/${encodeURIComponent(journeyId)}`,
     token,
+    options,
   );
 }
 
@@ -133,6 +157,7 @@ export async function updateJourneyTask(
     status: "pending" | "in_progress" | "completed" | "skipped";
   },
   token: string,
+  options: Pick<RequestInit, "signal"> = {},
 ): Promise<OpportunityJourneyView> {
   const idempotencyKey = `web-plan-task-${Date.now()}-${taskId}`;
   return productApiRequest<OpportunityJourneyView>(
@@ -145,6 +170,7 @@ export async function updateJourneyTask(
         ...input,
         idempotencyKey,
       }),
+      ...options,
     },
   );
 }

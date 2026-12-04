@@ -13,6 +13,13 @@ import {
 } from "../../services/billing";
 import { usePaywall } from "../../hooks/usePaywall";
 export interface Product {
+  promotion?: {
+    code?: string;
+    percentOff?: number;
+    regularAmountMinor: number;
+    expiresAt?: string | null;
+  };
+  coverageEndsAt?: string | null;
   productKey: string;
   amountMinor: number;
   currency: string;

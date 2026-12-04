@@ -153,6 +153,7 @@ class FakeRepository implements BillingCheckoutRepositoryPort {
       expectedAmountMinor: input.product.expectedAmountMinor,
       currency: input.product.currency,
       productSnapshot: input.product,
+      priceSource: input.promotion ? "fixed_campaign" : "catalog",
     };
     return { intent: this.currentIntent, created: true };
   }
@@ -232,7 +233,7 @@ class FakeProvider implements BillingCheckoutProviderPort {
   }
 }
 
-function createFixture() {
+function createFixture(overrides: Partial<CheckoutServiceConfig> = {}) {
   const repository = new FakeRepository();
   const provider = new FakeProvider();
   const clock = new FakeClock();
@@ -244,12 +245,79 @@ function createFixture() {
     identity,
     clock,
     rateLimiter,
-    config,
+    { ...config, ...overrides },
   );
   return { repository, provider, clock, rateLimiter, identity, service };
 }
 
 describe("BillingCheckoutService", () => {
+  describe("YEAR50 annual passes", () => {
+    const pass = { ...product, productKey: "lite_annual_pass_2026", expectedAmountMinor: 350, regularAmountMinor: 699, validityDays: 365, cadence: "yearly" };
+    function setup() {
+      const f = createFixture({ annualPassSaleEnabled: true });
+      f.clock.nowValue = new Date("2026-12-28T22:59:59Z");
+      f.repository.product = pass;
+      Object.assign(f.repository, { listEnabledUserProducts: async () => [pass, recurringProduct] });
+      f.provider.productOverride = { id: pass.providerProductId!, status: "active", price: { priceType: "fixed", currency: "USD", amount: "3.50" }, billingCycle: null };
+      Object.assign(f.provider.session, { currency: "USD", amount: "3.50" });
+      return f;
+    }
+    const request = { productKey: pass.productKey, returnSurface: "web" } as const;
+
+    it("quotes and persists the same discounted price, uses a fixed-price product, and reuses the intent", async () => {
+      const f = setup();
+      const catalog = await f.service.getUserCatalog();
+      expect(catalog.products[0]).toMatchObject({ amountMinor: 350, promotion: { code: "YEAR50", regularAmountMinor: 699 } });
+      expect(catalog.products[1]).not.toHaveProperty("promotion");
+      const first = await f.service.createCheckout("learner", "year-pass", request);
+      f.repository.nextCreated = false;
+      // The provider's retrieval endpoint supplies the URL on replay.
+      f.repository.currentIntent!.providerCheckoutUrl = first.checkoutUrl;
+      f.repository.currentIntent!.expiresAt = "2026-12-28T23:59:00Z";
+      const replay = await f.service.createCheckout("learner", "year-pass", request);
+      expect(replay.intentId).toBe(first.intentId);
+      expect(first.productSnapshot).toMatchObject({ expectedAmountMinor: 350, renewalMode: "one_time", validityDays: 365 });
+      expect(f.provider.calls).toHaveLength(1);
+      expect(f.provider.calls[0]).not.toHaveProperty("promoCodeId");
+      Object.assign(f.repository, { findOpenCampaignIntent: async () => f.repository.currentIntent });
+      f.clock.nowValue = new Date("2026-12-28T23:01:00Z");
+      expect((await f.service.createCheckout("learner", "year-pass", request)).intentId).toBe(first.intentId);
+      expect(f.provider.calls).toHaveLength(1);
+    });
+    it("does not reopen an existing coupon-based link after switching to fixed pricing", async () => {
+      const f = setup();
+      await f.service.createCheckout("learner", "old-link", request);
+      f.repository.currentIntent!.priceSource = "coupon";
+      f.repository.nextCreated = false;
+      await expect(f.service.createCheckout("learner", "old-link", request)).rejects.toThrow();
+      expect(f.provider.calls).toHaveLength(1);
+    });
+
+    it("stops when product verification crosses the campaign cutoff", async () => {
+      const f = setup();
+      jest.spyOn(f.provider, "getProduct").mockImplementationOnce(async () => {
+        f.clock.nowValue = new Date("2026-12-28T23:00:00Z");
+        return f.provider.productOverride!;
+      });
+      await expect(f.service.createCheckout("learner", "cross-cutoff", request)).rejects.toThrow();
+      expect(f.provider.calls).toHaveLength(0);
+    });
+
+    it("refuses to hand off checkout if the provider returns the full price", async () => {
+      const f = setup();
+      Object.assign(f.provider.session, { amount: "6.99" });
+      await expect(f.service.createCheckout("learner", "wrong-price", request)).rejects.toThrow();
+      expect(f.repository.attached).toHaveLength(0);
+    });
+    it("removes the pass and rejects a stale purchase at midnight in Lagos", async () => {
+      const f = setup();
+      f.clock.nowValue = new Date("2026-12-28T23:00:00Z");
+      expect((await f.service.getUserCatalog()).products.map(p => p.productKey)).toEqual([recurringProduct.productKey]);
+      await expect(f.service.createCheckout("learner", "expired", request)).rejects.toThrow(/offer is unavailable/);
+      expect(f.provider.calls).toHaveLength(0);
+    });
+  });
+
   it("verifies the current Bachs price before opening hosted checkout and returns a server-owned snapshot", async () => {
     const { service, repository, provider } = createFixture();
 
@@ -312,6 +380,7 @@ describe("BillingCheckoutService", () => {
     expect(provider.calls[0].customer.email).toBe("student@example.com");
     expect(provider.calls[0].metadata).toEqual({
       edutu_intent_id: "intent-1",
+      product_key: product.productKey,
       edutu_user_id: "user_123",
     });
     expect(provider.calls[0].metadata.edutu_user_id).toBe("user_123");

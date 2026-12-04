@@ -625,7 +625,8 @@
         "interview": "Mettre à jour l’entretien",
         "confirm": "Confirmer l’envoi de la candidature",
         "closed": "Vérifier l’échéance passée",
-        "unavailable": "Les mises à jour des candidatures sont indisponibles."
+        "unavailable": "Impossible de charger les dernières mises à jour.",
+        "refreshing": "Recherche de mises à jour…"
     },
     "guidanceHome": {
         "eyebrow": "Votre prochaine étape",

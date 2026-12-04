@@ -625,7 +625,8 @@
         "interview": "Actualizar la entrevista",
         "confirm": "Confirmar si enviaste la solicitud",
         "closed": "Revisar el plazo vencido",
-        "unavailable": "Las actualizaciones de las solicitudes no están disponibles."
+        "unavailable": "No se pudieron cargar las últimas novedades.",
+        "refreshing": "Buscando novedades…"
     },
     "guidanceHome": {
         "eyebrow": "Tu siguiente paso",

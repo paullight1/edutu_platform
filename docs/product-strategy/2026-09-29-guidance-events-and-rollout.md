@@ -29,3 +29,14 @@ Event properties use journey, opportunity, task, outcome, and response-state ide
 ## Current measurement limit
 
 The code emits named events through the current aggregator, but this repository does not establish a dashboard, experiment assignment, or historical denominator for the funnel. Review those operational pieces before making a causal product claim.
+
+
+## First save to preparation
+
+The admin funnel endpoint returns `firstSavePreparation` grouped by starting platform and, where assigned, mobile onboarding variant. Divide `completedInSevenDays` by `firstSavers`. The denominator contains confirmed first recorded savers with a full 168-hour observation window. A learner counts once, even after removing a bookmark or completing several tasks. Only a server-confirmed required preparation task enters the numerator. Provider handoffs and learner-confirmed submissions keep their existing separate event definitions.
+
+Apply the first-save cohort migration before deploying clients that send `platform` or `onboardingVariant`. Existing saved records and clients without a platform stay outside the prospective comparison. Learners who removed every save before instrumentation may appear as new savers. Empty results indicate no mature attributed cohort. A null result indicates unavailable measurement.
+
+For the mobile pilot, apply the migration and deploy the API before building a pilot client with `EXPO_PUBLIC_QUICK_ONBOARDING=pilot`. The default is off. New learners are assigned by stable account ID. Returning learners with completed or skipped onboarding can still open the full profile form. The short flow records the desired degree as a study ambition and preserves the country and answers for later completion.
+
+The admin funnel exposes these counts in `onboardingFirstSave`. Compare the exposed learners in `mobile_onboarding_first_save_cohorts` by variant. Divide `first_savers_in_seven_days` by `exposed` once a full 168 hours has elapsed since first exposure. An exposure is a server-acknowledged event; offline exposure requests that never reach the API are absent. The separate first-save preparation view measures required task completion during the 168 hours following the save. Observe people using both flows and check how often search finds an open listing before expanding the pilot.

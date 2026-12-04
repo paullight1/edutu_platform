@@ -137,6 +137,25 @@ describe("BachsWebhookService", () => {
     );
   });
 
+  it("acknowledges a new event ID for an already recorded matching charge", async () => {
+    const execute = jest.fn()
+      .mockResolvedValueOnce({ rows: [{ id: "second-delivery" }] })
+      .mockResolvedValueOnce({ rows: [{
+        id: "11111111-1111-4111-8111-111111111111", status: "fulfilled",
+        user_id: "user_123", product_key: "api_credits_100", expected_amount_minor: "499", currency: "USD",
+        provider_checkout_id: "chk_1234567890abcdef",
+        product_snapshot: { productKey: "api_credits_100", providerProductId: "prod_api_credits_100",
+          fulfillmentKind: "credits", renewalMode: "one_time", creditQuantity: 100 },
+      }] })
+      .mockResolvedValueOnce({ rows: [{ exists: true }] })
+      .mockResolvedValue({ rows: [] });
+    jest.spyOn(db, "transaction").mockImplementation(async callback => callback({ execute } as never));
+    const signed = signedPayload({ id: "evt_anotherdelivery" });
+    const service = new BachsWebhookService(config, { clock: () => Date.parse("2026-08-11T12:00:00Z") });
+    await expect(service.handle(signed.rawBody, signed.timestamp, signed.signature)).resolves.toEqual({ status: "processed" });
+    expect(execute).toHaveBeenCalledTimes(4);
+  });
+
   it.each([
     ["checkout.completed", "processing"],
     ["checkout.expired", "expired"],

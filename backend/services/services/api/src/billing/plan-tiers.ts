@@ -6,12 +6,15 @@ const SUBSCRIPTION_PRODUCT_TIERS: Readonly<Record<string, SubscriptionTier>> = {
   lite_weekly_pass: "lite",
   lite_monthly_pass: "lite",
   lite_yearly_pass: "lite",
+  lite_annual_pass_2026: "lite",
   pro_weekly_pass: "pro",
   pro_monthly_pass: "pro",
   pro_yearly_pass: "pro",
+  pro_annual_pass_2026: "pro",
   scholar_weekly_pass: "scholar",
   scholar_monthly_pass: "scholar",
   scholar_yearly_pass: "scholar",
+  scholar_annual_pass_2026: "scholar",
 };
 
 export function isApiCreditProductKey(productKey: string): boolean {

@@ -81,6 +81,27 @@ describe("NextStepCard", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it("keeps the applications link available and prevents a second retry while refreshing", () => {
+    const onRetry = vi.fn();
+    const props = {
+      applications: [], today: new Date(), home: null, state: "error" as const,
+      applicationsFailed: true, onRetry, onContinuePlan: vi.fn(),
+      onViewOpportunity: vi.fn(), onEditPreferences: vi.fn(),
+    };
+    const card = (loading: boolean) => <I18nextProvider i18n={i18n}><MemoryRouter>
+      <NextStepCard {...props} applicationsLoading={loading} />
+    </MemoryRouter></I18nextProvider>;
+    const view = render(card(false));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    view.rerender(card(true));
+    expect(screen.getByRole("status")).toHaveTextContent("Checking for updates");
+    const retry = screen.getByRole("button", { name: "Try again" });
+    expect(retry).toBeDisabled();
+    fireEvent.click(retry);
+    expect(onRetry).toHaveBeenCalledOnce();
+    expect(screen.getByRole("link", { name: "All applications" })).toHaveAttribute("href", "/app/applications");
+  });
+
   it("sends an active user to the plan for the featured primary pursuit", () => {
     const onContinuePlan = vi.fn();
     renderCard(

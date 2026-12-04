@@ -11,6 +11,7 @@ import {
 } from "@nestjs/common";
 import { createHash } from "crypto";
 import { sql } from "drizzle-orm";
+import { annualPassPromotion, isCampaignPass } from "./annual-pass-promotion";
 import { isSubscriptionProductKey } from "./plan-tiers";
 import { CacheService } from "../common/cache/cache.service";
 import { db } from "../db";
@@ -165,10 +166,10 @@ export class BillingCheckoutService {
     }
   }
 
-  async getUserCatalog() {
+  async getUserCatalog(userId?: string) {
     const products =
       (await this.repository.listEnabledUserProducts?.(
-        this.config.environment,
+        this.config.environment, userId,
       )) ?? [];
     return {
       // The controller additionally probes persistent protocol storage before
@@ -185,16 +186,21 @@ export class BillingCheckoutService {
             !isApiCreditProductKey(product.productKey) &&
             this.isHostedFulfillableProduct(product),
         )
-        .map((product) => ({
-          productKey: product.productKey,
-          amountMinor: product.expectedAmountMinor,
-          currency: product.currency,
-          creditQuantity: product.creditQuantity,
-          renewalMode: product.renewalMode,
-          cadence: product.cadence,
-          validityDays: product.validityDays,
-          fulfillmentKind: product.fulfillmentKind,
-        })),
+        .flatMap((product) => {
+          const promotion = annualPassPromotion(product, this.config.annualPassSaleEnabled, this.clock.now());
+          if (isCampaignPass(product.productKey) && !promotion) return [];
+          return [{
+            productKey: product.productKey,
+            amountMinor: promotion?.amountMinor ?? product.expectedAmountMinor,
+            ...(promotion && { promotion, coverageEndsAt: product.coverageEndsAt ?? null }),
+            currency: product.currency,
+            creditQuantity: product.creditQuantity,
+            renewalMode: product.renewalMode,
+            cadence: product.cadence,
+            validityDays: product.validityDays,
+            fulfillmentKind: product.fulfillmentKind,
+          }];
+        }),
     };
   }
 
@@ -267,6 +273,14 @@ export class BillingCheckoutService {
       this.config.environment,
     );
     this.assertProduct(product, request.productKey);
+    const promotion = annualPassPromotion(product, this.config.annualPassSaleEnabled, this.clock.now());
+    if (isCampaignPass(product.productKey) && !promotion) {
+      const open = await this.repository.findOpenCampaignIntent?.(
+        rawAuthSubject, this.config.environment, product.productKey, idempotencyKey,
+      );
+      if (open) return this.replayOpenIntent(open, product);
+      throw new BadRequestException("This annual pass offer is unavailable. Choose another plan.");
+    }
 
     if (isApiCreditProductKey(product.productKey)) {
       const isDeveloper =
@@ -294,6 +308,7 @@ export class BillingCheckoutService {
         userId: rawAuthSubject,
         environment: this.config.environment,
         product,
+        ...(promotion && { promotion }),
         idempotencyKey,
         returnSurface: request.returnSurface,
       });
@@ -306,7 +321,13 @@ export class BillingCheckoutService {
     const { intent, created } = createdIntent;
     this.assertIntentOwner(intent, rawAuthSubject);
     this.assertNotCooldownBlocked(intent.id);
+    if (promotion && intent.expectedAmountMinor !== promotion.amountMinor) {
+      throw new ConflictException("The annual pass price has changed. Start a new checkout.");
+    }
 
+    if (!created && promotion && intent.priceSource !== "fixed_campaign") {
+      throw new ConflictException("The existing checkout intent cannot be resumed. Start a new fixed-price checkout.");
+    }
     if (!created && intent.status === "open") {
       return this.replayOpenIntent(intent, product);
     }
@@ -339,6 +360,9 @@ export class BillingCheckoutService {
       // Verify against the provider only after idempotency and cooldown checks,
       // so rejected attempts cannot force unbounded provider reads.
       await this.assertProviderProduct(product);
+      if (promotion && this.clock.now().getTime() >= Date.parse(promotion.expiresAt)) {
+        throw new ConflictException("The annual-pass promotion has ended.");
+      }
       const session = await this.provider.createCheckoutSession({
         productId: product.providerProductId!,
         customer: {
@@ -358,6 +382,8 @@ export class BillingCheckoutService {
         reference: intent.id,
         metadata: {
           edutu_intent_id: intent.id,
+          product_key: product.productKey,
+          ...(this.config.expectedOrganizationId && { organization_id: this.config.expectedOrganizationId }),
           ...(this.config.hostedCompletionEnabled
             ? { edutu_user_id: rawAuthSubject }
             : {}),
@@ -367,6 +393,11 @@ export class BillingCheckoutService {
       this.assertHostedUrl(session.checkoutUrl, BACHS_CHECKOUT_ORIGIN);
       if (session.status !== "open") {
         throw new Error("Bachs did not create an open checkout session.");
+      }
+      if (promotion && (session.promoCodeId ||
+          session.currency !== product.currency || !session.amount ||
+          decimalToMinorUnits(session.amount, product.currency) !== BigInt(intent.expectedAmountMinor))) {
+        throw new Error("Bachs did not confirm the quoted annual pass price.");
       }
       await this.repository.attachProviderCheckout({
         intentId: intent.id,
@@ -668,7 +699,7 @@ export class BillingCheckoutService {
       expiresAt,
       status: "open",
       renewalMode: product.renewalMode,
-      productSnapshot: this.snapshot(product),
+      productSnapshot: { ...this.snapshot(product), expectedAmountMinor: intent.expectedAmountMinor },
     };
   }
 

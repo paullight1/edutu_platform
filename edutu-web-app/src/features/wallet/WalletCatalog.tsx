@@ -18,6 +18,19 @@ function groupOf(product: Product) {
   return product.fulfillmentKind === "credits" ? "credits" : "passes";
 }
 
+function isAnnualPass(product: Product) {
+  return product.renewalMode === "one_time" && product.validityDays === 365;
+}
+
+function projectedCoverageEnd(product: Product) {
+  if (!isAnnualPass(product) || !product.coverageEndsAt) return null;
+  const current = Date.parse(product.coverageEndsAt);
+  if (!Number.isFinite(current)) return null;
+  const projected = new Date(current);
+  projected.setUTCDate(projected.getUTCDate() + 365);
+  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" }).format(projected);
+}
+
 interface Props {
   products: Product[];
   enabled: boolean;
@@ -41,7 +54,8 @@ export default function WalletCatalog({ products, enabled, busy, pendingKey, buy
     ? cadenceName(key.slice(10) || "subscriptions")
     : cadenceName(key);
   const otherPending = Boolean(pendingKey && selected.productKey !== pendingKey);
-  const title = (product: Product) => product.productKey.replace(/_pass$/, "").replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+  const title = (product: Product) => (product.promotion ? product.productKey.replace(/_2026$/, "") : product.productKey.replace(/_pass$/, "")).replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+  const projected = projectedCoverageEnd(selected);
   return (
     <div className="wallet-catalog">
       {groups.length > 1 && (
@@ -66,12 +80,19 @@ export default function WalletCatalog({ products, enabled, busy, pendingKey, buy
               {product.creditQuantity ? <small>{t("walletCatalog.creditsAmount", { count: product.creditQuantity })}</small>
                 : product.validityDays ? <small>{t("walletCatalog.duration", { count: product.validityDays })}</small> : null}
             </span>
-            <span className="wallet-price">{displayPrice(product.amountMinor, product.currency)}</span>
+            <span className="wallet-price">
+              {product.promotion && <small className="block text-text-secondary"><s aria-label={`Regular price ${displayPrice(product.promotion.regularAmountMinor, product.currency)}`}>{displayPrice(product.promotion.regularAmountMinor, product.currency)}</s> regular price</small>}
+              {displayPrice(product.amountMinor, product.currency)}
+            </span>
           </label>
         ))}
       </fieldset>
       <p className="wallet-terms" id="wallet-purchase-terms">
-        {recurring && selected.cadence
+        {isAnnualPass(selected)
+          ? projected
+            ? `One payment · 365 days. Early renewal adds 365 days to your access, through ${projected}.`
+            : "One payment · 365 days. Early renewal adds 365 days to your current access."
+          : recurring && selected.cadence
           ? t("walletCatalog.recurs", { cadence: groupLabel(group).toLocaleLowerCase() })
           : t(recurring ? "walletCatalog.automatic" : "walletCatalog.once")}
       </p>

@@ -1,4 +1,4 @@
-import { View, Text, FlatList, StyleSheet, RefreshControl } from "react-native";
+import { View, Text, FlatList, StyleSheet, RefreshControl, Alert } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "expo-router";
@@ -15,13 +15,9 @@ import {
     getCachedFeaturedOpportunities,
 } from "@edutu/core/src/services/opportunities";
 import { Opportunity } from "@edutu/core/src/types/opportunity";
-import { toSafeUUID } from "@edutu/core/src/utils/auth";
 import { recordOpportunitySignal } from "@edutu/core/src/services/opportunitySignals";
+import * as bookmarkService from "@edutu/core/src/services/bookmarks";
 import { shareOpportunity } from "../../../lib/shareOpportunity";
-
-function getUserLookupIds(userId: string): string[] {
-    return Array.from(new Set([userId, toSafeUUID(userId)]));
-}
 
 export default function FeaturedOpportunitiesScreen() {
     const { t } = useTranslation('home');
@@ -67,43 +63,49 @@ export default function FeaturedOpportunitiesScreen() {
         const fetchBookmarks = async () => {
             if (!user) return;
             try {
-                const { data: bookmarks } = await supabase
-                    .from('bookmarks')
-                    .select('opportunity_id')
-                    .in('user_id', getUserLookupIds(user.id));
-                setBookmarkedIds(Array.from(new Set(bookmarks?.map(b => b.opportunity_id) || [])));
+                const bookmarks = await bookmarkService.fetchSavedOpportunities(supabase, user.id, getToken);
+                setBookmarkedIds(Array.from(new Set(bookmarks.map((bookmark) => bookmark.opportunity_id))));
             } catch (err) {
                 console.error('Bookmarks fetch failed', err);
             }
         };
         fetchBookmarks();
-    }, [user]);
+    }, [getToken, user]);
 
     const toggleBookmark = useCallback(async (opportunityId: string) => {
         if (!user) return;
         try {
-            const lookupIds = getUserLookupIds(user.id);
             const isBookmarked = bookmarkedIds.includes(opportunityId);
-            if (isBookmarked) {
-                await supabase
-                    .from('bookmarks')
-                    .delete()
-                    .in('user_id', lookupIds)
-                    .eq('opportunity_id', opportunityId);
-                setBookmarkedIds(prev => prev.filter(id => id !== opportunityId));
+            const operation: bookmarkService.BookmarkOperation = isBookmarked ? 'remove' : 'save';
+            const result = bookmarkService.requestBookmarkMutation
+                ? await bookmarkService.requestBookmarkMutation(supabase, user.id, opportunityId, operation, getToken, { platform: 'mobile' })
+                : {
+                    saved: operation === 'save',
+                    confirmed: operation === 'remove'
+                        ? (await bookmarkService.unsaveOpportunity(supabase, user.id, opportunityId, getToken)) === true
+                        : (await bookmarkService.saveOpportunity(supabase, user.id, opportunityId, getToken)) === true,
+                    pending: false,
+                };
+            if (!result.confirmed) {
+                setBookmarkedIds(prev => operation === 'remove'
+                    ? prev.filter(id => id !== opportunityId)
+                    : [...new Set([...prev, opportunityId])]);
+                Alert.alert(
+                    'Change pending',
+                    'Your change is saved on this device and will retry when you are back online.',
+                );
             } else {
-                await supabase
-                    .from('bookmarks')
-                    .insert({ user_id: lookupIds[0], opportunity_id: opportunityId });
-                setBookmarkedIds(prev => [...prev, opportunityId]);
+                setBookmarkedIds(prev => operation === 'remove'
+                    ? prev.filter(id => id !== opportunityId)
+                    : [...new Set([...prev, opportunityId])]);
+                void recordOpportunitySignal({
+                    opportunityId,
+                    signalType: 'save',
+                    signalValue: isBookmarked ? -1 : 1,
+                    source: 'mobile_featured',
+                    context: isBookmarked ? 'featured_unsave' : 'featured_save',
+                }, getToken);
             }
-            void recordOpportunitySignal({
-                opportunityId,
-                signalType: 'save',
-                signalValue: isBookmarked ? -1 : 1,
-                source: 'mobile_featured',
-                context: isBookmarked ? 'featured_unsave' : 'featured_save',
-            }, getToken);
         } catch (err) {
             console.error('Bookmark toggle failed', err);
         }

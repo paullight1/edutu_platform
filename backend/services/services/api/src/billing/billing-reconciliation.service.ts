@@ -7,6 +7,7 @@ import type {
   ReconciliationEnvironment,
   ReconciliationPage,
   ReconciliationPayment,
+  ReconciliationQuote,
   ReconciliationProvider,
   ReconciliationRepairInput,
   ReconciliationRepairResult,
@@ -159,10 +160,10 @@ export class BillingReconciliationService {
         environment: adapter.environment,
       });
       for (const payment of response.items) {
+        if (!includeAllResources && Date.parse(payment.occurredAt) < now.getTime() - RECENT_WINDOW_MS) continue;
         const outcome = await this.inspectPayment(
           adapter,
           payment,
-          includeAllResources,
           seenResources,
         );
         result.repaired += outcome.repaired;
@@ -207,7 +208,6 @@ export class BillingReconciliationService {
   private async inspectPayment(
     adapter: ProviderReadAdapter,
     payment: ReconciliationPayment,
-    includeAllResources: boolean,
     seenResources: Set<string>,
   ): Promise<{
     repaired: number;
@@ -215,29 +215,30 @@ export class BillingReconciliationService {
     duplicates: number;
     metric?: string;
   }> {
-    const category = this.classify(payment, adapter.environment);
-    if (category) {
-      await this.options.store.createReviewCase({
-        provider: adapter.provider,
-        environment: adapter.environment,
-        category,
-        providerResourceId: payment.id,
-        details: this.redact(payment.metadata),
-      });
-      return { repaired: 0, reviewCases: 1, duplicates: 0, metric: category };
-    }
-
-    const exists = await this.options.store.hasResource({
-      provider: adapter.provider,
-      environment: adapter.environment,
-      resourceId: payment.id,
-    });
-    if (exists && !includeAllResources)
-      return { repaired: 0, reviewCases: 0, duplicates: 0 };
-    if (exists) return { repaired: 0, reviewCases: 0, duplicates: 0 };
     if (seenResources.has(payment.id))
       return { repaired: 0, reviewCases: 0, duplicates: 0 };
     seenResources.add(payment.id);
+    const { store } = this.options;
+    const exists = await store.hasResource({
+      provider: adapter.provider, environment: adapter.environment, resourceId: payment.id,
+    });
+    let quote: ReconciliationQuote | null = null;
+    let category: string | undefined;
+    if (adapter.provider === "bachs") {
+      quote = payment.checkoutIntentId ? await store.findCheckoutQuote(adapter.environment, payment.checkoutIntentId) : null;
+      // Historical recorded charges can predate hosted checkout intents.
+      if (exists && !quote) return { repaired: 0, reviewCases: 0, duplicates: 0 };
+      category = this.classifyQuotedPayment(payment, adapter.environment, quote, exists);
+    } else {
+      category = this.classify(payment, adapter.environment);
+    }
+    if (!category && (exists || (quote?.hasSubscriptionGrant && quote.renewalMode === "recurring"))) {
+      return { repaired: 0, reviewCases: 0, duplicates: 0 };
+    }
+    if (!category && quote && (quote.creditQuantity <= 0 || !["open", "processing", "paid"].includes(quote.status))) {
+      category = "paid_without_grant";
+    }
+    if (category) return this.openReview(adapter, payment, category);
 
     const repair = await this.options.repair({
       provider: adapter.provider,
@@ -245,12 +246,12 @@ export class BillingReconciliationService {
       providerResourceId: payment.id,
       source: "reconciliation",
       provenance: { reason: "deterministic_missing_provider_event" },
-      userId: payment.userId ?? undefined,
-      productKey: payment.productKey ?? undefined,
+      userId: quote?.userId ?? payment.userId ?? undefined,
+      productKey: quote?.productKey ?? payment.productKey ?? undefined,
       amountMinor: payment.amountMinor,
       currency: payment.currency,
       eventId: payment.eventId,
-      creditQuantity: this.creditQuantity(payment),
+      creditQuantity: quote?.creditQuantity ?? this.creditQuantity(payment),
       checkoutIntentId: payment.checkoutIntentId ?? undefined,
       metadata: payment.metadata,
     });
@@ -262,12 +263,46 @@ export class BillingReconciliationService {
         metric: "duplicate_repair",
       };
     }
+    if (repair.status === "skipped") return this.openReview(adapter, payment, "paid_without_grant");
     return {
       repaired: 1,
       reviewCases: 0,
       duplicates: 0,
       metric: "missing_provider_event",
     };
+  }
+
+  private async openReview(adapter: ProviderReadAdapter, payment: ReconciliationPayment, category: string) {
+    const created = await this.options.store.createReviewCase({
+      provider: adapter.provider, environment: adapter.environment, category,
+      providerResourceId: payment.id, details: this.redact(payment.metadata),
+    });
+    return { repaired: 0, reviewCases: created === false ? 0 : 1, duplicates: 0, metric: category };
+  }
+
+  private classifyQuotedPayment(payment: ReconciliationPayment, environment: ReconciliationEnvironment,
+      quote: ReconciliationQuote | null, recorded: boolean): string | undefined {
+    if (!quote) return "checkout_intent_not_found";
+    if (payment.reference && payment.reference !== payment.checkoutIntentId) return "intent_reference_mismatch";
+    if (payment.environment && payment.environment !== environment) return "environment_mismatch";
+    if (!["succeeded", "success", "paid", "completed"].includes(payment.status.toLowerCase())) return "payment_not_successful";
+    if ((payment.userId && payment.userId !== quote.userId) ||
+        [payment.metadata.edutu_user_id, payment.metadata.user_id].some(id => id != null && id !== quote.userId))
+      return "identity_mismatch";
+    if ((payment.productKey && payment.productKey !== quote.productKey) ||
+        (payment.providerProductId && payment.providerProductId !== quote.providerProductId)) return "product_mismatch";
+    if (payment.providerCheckoutId && payment.providerCheckoutId !== quote.providerCheckoutId) return "checkout_mismatch";
+    if (payment.amountMinor !== quote.amountMinor) return "amount_mismatch";
+    if (payment.currency.toUpperCase() !== quote.currency.toUpperCase()) return "currency_mismatch";
+    if (this.options.expectedOrganizationId && payment.organizationId && payment.organizationId !== this.options.expectedOrganizationId)
+      return "organization_mismatch";
+    if (recorded || (quote.hasSubscriptionGrant && quote.renewalMode === "recurring")) return;
+    // Automatic repair requires the complete provider evidence. Incomplete
+    // historical list entries go to a single review case.
+    if (!payment.userId) return "identity_mismatch";
+    if (!payment.providerCheckoutId || !payment.providerProductId) return "checkout_evidence_incomplete";
+    if (this.options.expectedOrganizationId && !payment.organizationId) return "organization_mismatch";
+    if (payment.refundClassification && payment.refundClassification !== "none") return "refund_classification_ambiguous";
   }
 
   private classify(

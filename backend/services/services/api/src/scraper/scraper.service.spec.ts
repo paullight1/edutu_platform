@@ -279,10 +279,24 @@ describe("ScraperService", () => {
   });
 
   describe("runScraper", () => {
-    it("should return mock data when Supabase not configured", async () => {
-      const result = await service.runScraper({ allSources: true });
-      expect(result.success).toBe(true);
-      expect(result.sourcesScraped).toBe(1);
+    it("reports unavailable storage without returning simulated results", async () => {
+      await expect(service.runScraper({ allSources: true })).resolves.toMatchObject({ success: false });
+    });
+
+    it("records an empty run without re-enabling sources or performing retention", async () => {
+      const internal = service as any;
+      jest.spyOn(internal, "startJobLog").mockResolvedValue("job-1");
+      jest.spyOn(internal, "resolveSources").mockResolvedValue([]);
+      const eq = jest.fn().mockResolvedValue({ error: null });
+      const update = jest.fn().mockReturnValue({ eq });
+      internal.supabase = { from: jest.fn().mockReturnValue({ update }) };
+      const retention = jest.spyOn(internal, "enforceRetentionPolicy");
+      await expect(internal.executeScraperRun({ allSources: true })).resolves.toMatchObject({
+        jobId: "job-1", success: true, sourcesScraped: 0, skipReason: expect.any(String),
+      });
+      expect(internal.supabase.from.mock.calls).toEqual([["scrape_logs"]]);
+      expect(update).toHaveBeenCalledWith(expect.objectContaining({ status: "completed", urls_saved: 0, warnings: [expect.anything()] }));
+      expect(retention).not.toHaveBeenCalled();
     });
   });
 

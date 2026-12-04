@@ -4,8 +4,6 @@ import json
 import logging
 import os
 import sys
-from datetime import datetime
-from pathlib import Path
 
 import httpx
 from dotenv import load_dotenv
@@ -21,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 class ScraperCLI:
     def __init__(self):
-        self.base_url = os.getenv("SCRAPER_API_URL", "http://localhost:3001")
+        self.base_url = os.getenv("SCRAPER_API_URL", "http://localhost:3001").rstrip("/")
         self.api_key = os.getenv("API_KEY", "")
 
     def _get_headers(self) -> dict[str, str]:
@@ -37,92 +35,37 @@ class ScraperCLI:
         max_pages: int = 3,
         dry_run: bool = False,
     ):
-        payload = {
-            "source": source,
-            "allSources": all_sources,
-            "maxPages": max_pages,
-            "dryRun": dry_run,
-        }
-
-        logger.info(f"Starting scrape: {json.dumps(payload, indent=2)}")
-
+        if bool(source) == all_sources or max_pages < 1:
+            raise ValueError("Choose one of --source or --all and a positive --max-pages.")
+        payload = {"allSources": all_sources, "maxPages": max_pages}
+        if source and str(source).isdecimal() and int(source) > 0:
+            payload["sourceId"] = int(source)
+        elif source:
+            if dry_run:
+                return {"dry_run": True, "source": source, "payload": payload}
+            def normalized(value):
+                return " ".join(str(value).casefold().replace("_", " ").replace("-", " ").split())
+            matches = [row["id"] for row in await self.list_sources()
+                       if normalized(row.get("name", "")) == normalized(source)]
+            if len(matches) != 1:
+                raise ValueError("Use a unique source name or a numeric ID from list-sources.")
+            payload["sourceId"] = matches[0]
         if dry_run:
-            logger.info("[DRY RUN] No actual scraping will occur")
             return {"dry_run": True, "payload": payload}
+        return await self.request("POST", "run", json=payload)
 
-        try:
-            async with httpx.AsyncClient(timeout=120.0) as client:
-                response = await client.post(
-                    f"{self.base_url}/api/scrape/crawl4ai",
-                    json=payload,
-                    headers=self._get_headers(),
-                )
-                response.raise_for_status()
-                result = response.json()
-                logger.info(f"Scraping complete: {json.dumps(result, indent=2)}")
-                return result
-        except httpx.ConnectError:
-            logger.warning(f"Could not connect to {self.base_url}, running local scrape...")
-            return await self._scrape_local(source, all_sources, max_pages)
-        except Exception as e:
-            logger.error(f"Scraping failed: {e}")
-            return {"error": str(e)}
-
-    async def _scrape_local(self, source, all_sources, max_pages):
-        from crawler import ScholarshipScraper
-        from extractors.scholarship_extractor import ScholarshipExtractor
-        from processors.data_cleaner import DataCleaner
-        from database.supabase_client import MockSupabaseClient
-
-        scraper = ScholarshipScraper(max_concurrent=2, delay_ms=2000)
-        extractor = ScholarshipExtractor()
-        cleaner = DataCleaner()
-        db = MockSupabaseClient()
-
-        async with scraper:
-            if source:
-                results = await scraper.crawl_source(source, max_pages)
-            elif all_sources:
-                results = await scraper.crawl_all_sources(max_pages)
-            else:
-                logger.error("Please specify --source or --all")
-                return {"error": "No source specified"}
-
-        all_items = []
-        for result in results:
-            if result.get("html"):
-                items = extractor.extract_from_html(
-                    result["html"],
-                    result.get("source", "Unknown"),
-                    result.get("url"),
-                )
-                all_items.extend(items)
-
-        cleaned_items = [cleaner.clean(item) for item in all_items]
-        valid_items = cleaner.deduplicate(cleaned_items, db.get_existing_urls())
-
-        saved = db.bulk_upsert(valid_items)
-
-        return {
-            "crawled_pages": len(results),
-            "extracted_items": len(all_items),
-            "cleaned_items": len(cleaned_items),
-            "valid_items": len(valid_items),
-            "saved": saved,
-        }
+    async def request(self, method, path, **kwargs):
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            response = await client.request(method, f"{self.base_url}/api/scraper/{path}",
+                                            headers=self._get_headers(), **kwargs)
+            response.raise_for_status()
+            result = response.json()
+            if isinstance(result, dict) and (result.get("success") is False or result.get("error")):
+                raise RuntimeError(result.get("error") or "The scraper operation failed.")
+            return result
 
     async def status(self):
-        try:
-            async with httpx.AsyncClient() as client:
-                response = await client.get(
-                    f"{self.base_url}/api/scrape/status",
-                    headers=self._get_headers(),
-                )
-                response.raise_for_status()
-                return response.json()
-        except Exception as e:
-            logger.warning(f"Could not fetch status from API: {e}")
-            return {"status": "offline", "error": str(e)}
+        return await self.request("GET", "run/status")
 
     async def add_source(self, url: str, name: str, selectors: str = None):
         payload = {
@@ -131,32 +74,20 @@ class ScraperCLI:
             "config": json.loads(selectors) if selectors else {},
         }
 
-        async with httpx.AsyncClient() as client:
-            response = await client.post(
-                f"{self.base_url}/api/scrape/sources",
-                json=payload,
-                headers=self._get_headers(),
-            )
-            response.raise_for_status()
-            return response.json()
+        return await self.request("POST", "sources", json=payload)
 
     async def list_sources(self):
-        async with httpx.AsyncClient() as client:
-            response = await client.get(
-                f"{self.base_url}/api/scrape/sources",
-                headers=self._get_headers(),
-            )
-            response.raise_for_status()
-            return response.json()
+        return await self.request("GET", "sources")
 
 
 async def main():
     parser = argparse.ArgumentParser(description="Edutu Scholarship Scraper CLI")
-    subparsers = parser.add_subparsers(dest="command", help="Commands")
+    subparsers = parser.add_subparsers(dest="command", required=True, help="Commands")
 
     scrape_parser = subparsers.add_parser("scrape", help="Start scraping")
-    scrape_parser.add_argument("--source", type=str, help="Source to scrape")
-    scrape_parser.add_argument("--all", dest="all_sources", action="store_true", help="Scrape all sources")
+    selection = scrape_parser.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--source", type=str, help="Source to scrape")
+    selection.add_argument("--all", dest="all_sources", action="store_true", help="Scrape all sources")
     scrape_parser.add_argument("--max-pages", type=int, default=3, help="Max pages per source")
     scrape_parser.add_argument("--dry-run", action="store_true", help="Dry run (no actual scrape)")
 
@@ -200,4 +131,8 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except (ValueError, RuntimeError, httpx.HTTPError) as error:
+        logger.error("%s", error)
+        sys.exit(1)

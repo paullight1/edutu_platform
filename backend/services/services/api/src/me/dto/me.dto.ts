@@ -1,9 +1,16 @@
 import { z } from "zod";
 
+export const OnboardingExposureSchema = z.object({
+  variant: z.enum(["control", "quick"]),
+}).strict();
+export type OnboardingExposureDto = z.infer<typeof OnboardingExposureSchema>;
+
 export const BookmarkPrioritySchema = z.enum(["low", "medium", "high"]);
 
 export const SaveBookmarkSchema = z
   .object({
+    platform: z.enum(["web", "mobile"]).optional(),
+    onboardingVariant: z.enum(["control", "quick"]).optional(),
     priority: BookmarkPrioritySchema.nullable().optional(),
     notes: z.string().trim().max(2000).nullable().optional(),
   })

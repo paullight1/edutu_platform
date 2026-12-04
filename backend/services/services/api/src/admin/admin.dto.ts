@@ -222,4 +222,15 @@ export interface AdminFunnelResponse {
   stages: AdminFunnelStage[];
   referral: { invitersTotal: number | null; invitersThisWeek: number | null };
   cohorts: AdminFunnelCohort[];
+  onboardingFirstSave: Array<{
+    variant: string;
+    exposed: number;
+    firstSaversInSevenDays: number;
+  }> | null;
+  firstSavePreparation: Array<{
+    platform: string;
+    variant: string | null;
+    firstSavers: number;
+    completedInSevenDays: number;
+  }> | null;
 }

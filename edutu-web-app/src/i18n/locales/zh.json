@@ -625,7 +625,8 @@
         "interview": "更新面试进度",
         "confirm": "确认是否已提交申请",
         "closed": "查看已过的截止日期",
-        "unavailable": "暂时无法获取申请更新。"
+        "unavailable": "无法加载最新动态。",
+        "refreshing": "正在检查更新…"
     },
     "guidanceHome": {
         "eyebrow": "你的下一步",

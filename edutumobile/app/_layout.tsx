@@ -7,15 +7,18 @@ import { ClerkProvider, ClerkLoaded, ClerkLoading, useAuth } from "@clerk/clerk-
 import { tokenCache } from "../cache";
 import { AuthStartupScreen } from "../components/auth/AuthStartupScreen";
 import { ThemeProvider, useTheme } from "../components/context/ThemeContext";
-import { OfflineProvider } from "../components/context/OfflineContext";
+import { OfflineProvider, useOffline } from "../components/context/OfflineContext";
 import { OfflineBanner } from "../components/ui/OfflineBanner";
 import { ErrorBoundary } from "../components/ui/ErrorBoundary";
 import { useDeepLink } from "../hooks/useDeepLink";
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { AppState, type AppStateStatus, View, Text, InteractionManager } from "react-native";
 import { NavigationBar } from "expo-navigation-bar";
 import { setSupabaseAccessTokenGetter } from "../packages/core/src/services/supabase";
 import { flushSignalQueue, setSignalQueueSession } from "../packages/core/src/services/signalQueue";
+import { flushPendingBookmarkMutations } from "../packages/core/src/services/bookmarks";
+import { flushPendingProfileUpdate } from "../packages/core/src/services/profile";
+import { syncDeviceTimezone } from "../lib/timezoneSync";
 import { useInAppUpdatePrompt } from "../lib/updatePrompt";
 import { hydrateNavBarStyle } from "../lib/navStyleStore";
 import { hydrateHaptics } from "../lib/haptics";
@@ -98,6 +101,53 @@ function ConfigErrorScreen({ message }: { message: string }) {
             </Text>
         </View>
     );
+}
+
+/**
+ * Replays account-owned writes only after the native connectivity provider
+ * reports a connection. The queue keys include the Clerk subject, so a shared
+ * phone cannot replay learner A's bookmark/profile work for learner B.
+ */
+function AccountSyncBridge({
+    userId,
+    getToken,
+}: {
+    userId: string | null | undefined;
+    getToken: (options?: { skipCache?: boolean }) => Promise<string | null | undefined>;
+}) {
+    const { isOffline } = useOffline();
+    const ownerRef = useRef(userId);
+    useEffect(() => {
+        ownerRef.current = userId;
+    }, [userId]);
+    const guardedGetToken = useCallback(async (options?: { skipCache?: boolean }) => {
+        const ownerAtStart = userId;
+        if (!ownerAtStart || ownerRef.current !== ownerAtStart) return null;
+        const token = await getToken(options);
+        // Clerk may finish a refresh after the user switched accounts. Do not
+        // let the old queue replay with the new session's token.
+        return ownerRef.current === ownerAtStart ? token : null;
+    }, [getToken, userId]);
+
+    useEffect(() => {
+        if (!userId || isOffline) return;
+        void flushPendingBookmarkMutations(userId, guardedGetToken).catch(() => undefined);
+        void flushPendingProfileUpdate(userId, guardedGetToken).catch(() => undefined);
+        void syncDeviceTimezone(guardedGetToken, userId).catch(() => undefined);
+    }, [guardedGetToken, isOffline, userId]);
+
+    useEffect(() => {
+        if (!userId || isOffline) return;
+        const subscription = AppState.addEventListener("change", (state) => {
+            if (state !== "active") return;
+            void flushPendingBookmarkMutations(userId, guardedGetToken).catch(() => undefined);
+            void flushPendingProfileUpdate(userId, guardedGetToken).catch(() => undefined);
+            void syncDeviceTimezone(guardedGetToken, userId).catch(() => undefined);
+        });
+        return () => subscription.remove();
+    }, [guardedGetToken, isOffline, userId]);
+
+    return null;
 }
 
 function RootLayoutContent() {
@@ -241,6 +291,7 @@ function RootLayoutContent() {
         <ErrorBoundary message="Something went wrong with the app">
             <SafeAreaProvider>
                 <OfflineProvider>
+                    <AccountSyncBridge userId={userId} getToken={getToken} />
                     <AppControlProvider>
                         <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.background }}>
                             <StatusBar style={isDark ? "light" : "dark"} />

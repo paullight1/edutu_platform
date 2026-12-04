@@ -3,7 +3,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PlanPicker from "../../features/feature-access/PlanPicker";
 import { BillingRequestError } from "../../services/billing";
-import { ProductApiUnavailableError } from "../../services/productApi";
+import { ProductApiError, ProductApiUnavailableError } from "../../services/productApi";
 
 const mocks = vi.hoisted(() => ({
   request: vi.fn(),
@@ -131,6 +131,43 @@ describe("PlanPicker unavailable catalog recovery", () => {
       screen.queryByText("Open wallet and check pending payments"),
     ).not.toBeInTheDocument();
   });
+  it("refreshes a rejected catalog token once without replaying checkout", async () => {
+    mocks.request
+      .mockRejectedValueOnce(new ProductApiError("Invalid or expired token", 401))
+      .mockResolvedValueOnce({ checkoutEnabled: true, products: [] });
+    mocks.getToken
+      .mockResolvedValueOnce("rejected-token")
+      .mockResolvedValueOnce("fresh-token");
+
+    render(<MemoryRouter><PlanPicker /></MemoryRouter>);
+
+    expect(await screen.findByText("No prices available for this plan yet")).toBeVisible();
+    expect(mocks.getToken).toHaveBeenNthCalledWith(1);
+    expect(mocks.getToken).toHaveBeenNthCalledWith(2, { skipCache: true });
+    expect(mocks.request.mock.calls.map(([, token]) => token)).toEqual([
+      "rejected-token",
+      "fresh-token",
+    ]);
+    expect(mocks.checkout).not.toHaveBeenCalled();
+  });
+
+  it("explains the fixed annual-pass price and projected early-renewal date", async () => {
+    mocks.request.mockResolvedValue({ checkoutEnabled: true, products: [
+      { productKey: "pro_yearly_pass", amountMinor: 15000, currency: "USD", cadence: "yearly", renewalMode: "recurring" },
+      { productKey: "pro_annual_pass_2026", amountMinor: 7500, currency: "USD", cadence: "yearly", renewalMode: "one_time", validityDays: 365,
+        coverageEndsAt: "2027-12-04T00:00:00.000Z",
+        promotion: { regularAmountMinor: 15000, expiresAt: new Date(Date.now() + 86400000).toISOString() } },
+    ] });
+    render(<MemoryRouter><PlanPicker compact docked /></MemoryRouter>);
+    expect(await screen.findByText(/fixed one-time provider price; no code is required/)).toBeVisible();
+    expect(screen.queryByText(/coupon/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Early renewal adds 365 days to your access/)).toBeVisible();
+    const pass = screen.getByRole("radio", { name: /One-time annual pass.*75/ });
+    fireEvent.click(pass);
+    fireEvent.click(screen.getByRole("button", { name: /Continue to checkout/ }));
+    await waitFor(() => expect(mocks.checkout).toHaveBeenCalledWith("session-token", expect.objectContaining({ productKey: "pro_annual_pass_2026" }), "consumer"));
+  });
+
   it("starts the selected product from the docked checkout action", async () => {
     vi.stubEnv("VITE_BACHS_CHECKOUT_ENABLED", "false");
     mocks.request.mockResolvedValueOnce({ checkoutEnabled: true, products: [
@@ -139,9 +176,9 @@ describe("PlanPicker unavailable catalog recovery", () => {
     ] });
     mocks.checkout.mockResolvedValueOnce({ intentId: "intent-1", checkoutUrl: "https://checkout.bachs.io/s/session-1", expiresAt: "2026-12-01T00:00:00.000Z", renewalMode: "one_time" });
     render(<MemoryRouter><PlanPicker compact docked /></MemoryRouter>);
-    const yearly = await screen.findByRole("button", { name: /yearly.*150/i });
+    const yearly = await screen.findByRole("radio", { name: /yearly.*150/i });
     fireEvent.click(yearly);
-    expect(yearly).toHaveAttribute("aria-pressed", "true");
+    expect(yearly).toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: /Continue to checkout/i }));
     await waitFor(() => expect(mocks.checkout).toHaveBeenCalledWith("session-token", expect.objectContaining({ productKey: "pro_yearly_pass" }), "consumer"));
     expect(await screen.findByRole("button", { name: /Continue to secure checkout/i })).toBeInTheDocument();

@@ -65,8 +65,9 @@ export class BillingController {
   }
 
   @Get("user-catalog")
-  async getUserCatalog() {
-    const catalog = await this.billingCheckoutService.getUserCatalog();
+  @Header("Cache-Control", "private, no-store")
+  async getUserCatalog(@CurrentUser("authId") userId: string) {
+    const catalog = await this.billingCheckoutService.getUserCatalog(userId);
     const checkoutEnabled = catalog.checkoutEnabled;
     return {
       ...catalog,

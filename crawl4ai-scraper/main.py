@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-from crawler import ScholarshipScraper
 from extractors.scholarship_extractor import ScholarshipExtractor
 from processors.data_cleaner import DataCleaner
 from database.supabase_client import MockSupabaseClient, SupabaseClient
@@ -14,27 +13,27 @@ async def main():
     import argparse
 
     parser = argparse.ArgumentParser(description="Crawl4ai Scholarship Scraper")
-    parser.add_argument("--source", type=str, help="Specific source to scrape")
-    parser.add_argument("--all", action="store_true", help="Scrape all sources")
+    selection = parser.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--source", type=str, help="Specific source to scrape")
+    selection.add_argument("--all", action="store_true", help="Scrape all sources")
     parser.add_argument("--max-pages", type=int, default=3)
     parser.add_argument("--output", type=str, help="Output JSON file")
-    parser.add_argument("--save", action="store_true", help="Save to database")
+    persistence = parser.add_mutually_exclusive_group()
+    persistence.add_argument("--save", action="store_true", help="Save to database")
+    persistence.add_argument("--dry-run", action="store_true", help="Crawl without writing to the database")
     parser.add_argument("--mock-db", action="store_true", help="Use mock database")
 
     args = parser.parse_args()
 
+
+    if args.save and args.mock_db:
+        parser.error("--save requires a persistent database. Omit --save for a dry run.")
+    db = SupabaseClient() if args.save else MockSupabaseClient()
+
+    from crawler import ScholarshipScraper
     scraper = ScholarshipScraper(max_concurrent=2, delay_ms=2000)
     extractor = ScholarshipExtractor()
     cleaner = DataCleaner()
-
-    if args.mock_db or not args.save:
-        db = MockSupabaseClient()
-    else:
-        try:
-            db = SupabaseClient()
-        except ValueError as e:
-            logger.warning(f"Supabase not configured: {e}, using mock db")
-            db = MockSupabaseClient()
 
     async with scraper:
         logger.info("Starting scholarship scrape...")
@@ -74,7 +73,9 @@ async def main():
 
     if args.save:
         result = db.bulk_upsert(valid_items)
-        logger.info(f"Saved to database: {result}")
+        if not result.get("success"):
+            raise RuntimeError(result.get("error") or "Database save failed.")
+        logger.info("Saved %s opportunities to the database.", result.get("inserted", 0))
 
     print(f"\n{'='*50}")
     print(f"Summary:")

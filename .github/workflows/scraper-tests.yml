@@ -33,6 +33,6 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install focused unit-test dependencies
-        run: python -m pip install --disable-pip-version-check pytest beautifulsoup4
+        run: python -m pip install --disable-pip-version-check pytest beautifulsoup4 httpx python-dotenv
       - name: Run scraper unit tests
         run: python -m pytest -q tests

@@ -7,7 +7,7 @@ import {
 } from "@nestjs/common";
 import type { ClerkClient } from "@clerk/backend";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { eq, desc, count, gte, sql } from "drizzle-orm";
+import { eq, desc, sql } from "drizzle-orm";
 import { AuditService } from "../common/audit";
 import { toDatabaseUserId } from "../common/user-id";
 import { db } from "../db";
@@ -44,7 +44,7 @@ type OpportunityApplicationRow = {
   id: string;
   user_id: string | null;
   opportunity_id: string | null;
-  created_at: string | Date | null;
+  submitted_at: string | Date;
 };
 
 type SupabaseProfileRow = {
@@ -295,9 +295,7 @@ export class AdminService {
 
       const [
         userRows,
-        activeOpportunitiesResult,
-        opportunityApplicationsResult,
-        opportunitiesThisWeekResult,
+        counts,
         creatorApplicationRows,
         recentUsers,
         recentOpportunities,
@@ -305,18 +303,14 @@ export class AdminService {
         recentCreatorApplications,
       ] = await Promise.all([
         db.select().from(profiles).orderBy(desc(profiles.createdAt)),
-        db
-          .select({ count: count() })
-          .from(opportunities)
-          .where(eq(opportunities.status, "active")),
-        db
-          .select({ count: count() })
-          .from(opportunities)
-          .where(gte(opportunities.createdAt, weekAgo)),
         db.execute(sql`
-          select count(*)::int as count
-          from opportunity_applications
-        `),
+          select
+            (select count(*)::int from opportunities where status = 'active') as active_opportunities,
+            (select count(*)::int from opportunities where created_at >= ${weekAgo.toISOString()}::timestamptz) as new_opportunities,
+            (select count(*)::int from opportunity_applications) as applications
+        `).then(result => this.extractRows<{
+          active_opportunities: number; new_opportunities: number; applications: number;
+        }>(result)[0]),
         db
           .select()
           .from(creatorApplications)
@@ -345,9 +339,10 @@ export class AdminService {
         db
           .execute(
             sql`
-          select id, user_id, opportunity_id, created_at
+          select id, user_id, opportunity_id, submitted_at
           from opportunity_applications
-          order by created_at desc
+          where submitted_at is not null
+          order by submitted_at desc
           limit 5
         `,
           )
@@ -372,13 +367,6 @@ export class AdminService {
       const users = this.mergeUsersWithAuthDirectory(
         userRows.map((row) => this.toUserRecord(row)),
         await this.fetchAuthDirectoryUsers(),
-      );
-      const opportunityCount = this.extractCount(activeOpportunitiesResult);
-      const opportunitiesThisWeek = this.extractCount(
-        opportunitiesThisWeekResult,
-      );
-      const applicationsCount = this.extractCount(
-        opportunityApplicationsResult,
       );
       const approvedCreators = users.filter(
         (user) => user.creatorStatus === "approved",
@@ -416,7 +404,7 @@ export class AdminService {
           detail:
             opportunityMap.get(String(application.opportunity_id)) ||
             "Opportunity application",
-          timestamp: this.dateToIso(application.created_at),
+          timestamp: this.dateToIso(application.submitted_at),
         })),
         ...recentCreatorApplications.map<AdminDashboardActivity>(
           (application) => ({
@@ -449,14 +437,14 @@ export class AdminService {
         source: "database",
         stats: {
           totalUsers: users.length,
-          activeOpportunities: opportunityCount,
-          applications: applicationsCount,
+          activeOpportunities: Number(counts.active_opportunities),
+          applications: Number(counts.applications),
           approvedCreators,
           pendingCreators,
           newUsersThisWeek: users.filter(
             (user) => new Date(user.createdAt).getTime() >= weekAgo.getTime(),
           ).length,
-          newOpportunitiesThisWeek: opportunitiesThisWeek,
+          newOpportunitiesThisWeek: Number(counts.new_opportunities),
         },
         recentActivity: activity,
         generatedAt,
@@ -571,8 +559,9 @@ export class AdminService {
           .limit(5),
         supabase
           .from("opportunity_applications")
-          .select("id, user_id, opportunity_id, created_at")
-          .order("created_at", { ascending: false })
+          .select("id, user_id, opportunity_id, submitted_at")
+          .not("submitted_at", "is", null)
+          .order("submitted_at", { ascending: false })
           .limit(5),
         supabase
           .from("creator_applications")
@@ -635,7 +624,7 @@ export class AdminService {
           detail:
             opportunityMap.get(String(application.opportunity_id)) ||
             "Opportunity application",
-          timestamp: this.dateToIso(application.created_at),
+          timestamp: this.dateToIso(application.submitted_at),
         })),
         ...recentCreatorApplications.map<AdminDashboardActivity>(
           (application) => ({
@@ -1254,14 +1243,6 @@ export class AdminService {
     return "Anonymous user";
   }
 
-  private extractCount(result: unknown): number {
-    const row = Array.isArray(result)
-      ? (result[0] as Record<string, unknown> | undefined)
-      : (result as { rows?: Array<Record<string, unknown>> })?.rows?.[0];
-    if (!row) return 0;
-    return Number(row.count ?? row.value ?? 0);
-  }
-
   private extractRows<T>(result: unknown): T[] {
     if (Array.isArray(result)) {
       return result as T[];
@@ -1809,7 +1790,26 @@ export class AdminService {
       this.logger.error(`funnel referral failed: ${(error as Error).message}`);
     }
 
-    const cohorts = await this.buildCohorts();
-    return { generatedAt, stages, referral, cohorts };
+    const [cohorts, firstSavePreparation, onboardingFirstSave] = await Promise.all([
+      this.buildCohorts(),
+      db.execute(sql`select platform, variant, first_savers, completed_in_seven_days
+                     from public.first_save_preparation_cohorts order by platform, variant`)
+        .then(result => this.extractRows<{
+          platform: string; variant: string | null; first_savers: number; completed_in_seven_days: number;
+        }>(result).map(row => ({
+          platform: row.platform, variant: row.variant,
+          firstSavers: Number(row.first_savers), completedInSevenDays: Number(row.completed_in_seven_days),
+        }))).catch(() => null),
+      db.execute(sql`select variant, exposed, first_savers_in_seven_days
+                     from public.mobile_onboarding_first_save_cohorts order by variant`)
+        .then(result => this.extractRows<{
+          variant: string; exposed: number; first_savers_in_seven_days: number;
+        }>(result).map(row => ({
+          variant: row.variant,
+          exposed: Number(row.exposed),
+          firstSaversInSevenDays: Number(row.first_savers_in_seven_days),
+        }))).catch(() => null),
+    ]);
+    return { generatedAt, stages, referral, cohorts, firstSavePreparation, onboardingFirstSave };
   }
 }

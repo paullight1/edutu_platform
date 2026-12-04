@@ -21,6 +21,7 @@ import type {
   ReconciliationPage,
   ReconciliationPayment,
   ReconciliationProvider,
+  ReconciliationQuote,
   ReconciliationRepairInput,
   ReconciliationRepairResult,
 } from "./reconciliation/reconciliation.types";
@@ -92,8 +93,8 @@ export class BachsReconciliationAdapter implements ProviderReadAdapter {
       eventType: "collection.succeeded",
       status: payment.status,
       userId:
-        payment.userId ??
-        (typeof metadata.user_id === "string" ? metadata.user_id : null),
+        typeof metadata.edutu_user_id === "string" ? metadata.edutu_user_id :
+          typeof metadata.user_id === "string" ? metadata.user_id : payment.userId ?? null,
       productKey:
         typeof metadata.product_key === "string" ? metadata.product_key : null,
       amountMinor: decimalToMinorUnits(payment.amountPaid ?? "0", currency),
@@ -103,9 +104,10 @@ export class BachsReconciliationAdapter implements ProviderReadAdapter {
           ? metadata.organization_id
           : null,
       checkoutIntentId:
-        typeof metadata.edutu_intent_id === "string"
-          ? metadata.edutu_intent_id
-          : null,
+        typeof metadata.edutu_intent_id === "string" ? metadata.edutu_intent_id : payment.reference,
+      providerCheckoutId: payment.checkoutId,
+      providerProductId: payment.productId,
+      reference: payment.reference,
       occurredAt: payment.createdAt,
       metadata,
       environment: this.environment,
@@ -307,6 +309,28 @@ export class BillingReconciliationStoreService implements BillingReconciliationS
       }));
   }
 
+  async findCheckoutQuote(environment: ReconciliationEnvironment, intentId: string): Promise<ReconciliationQuote | null> {
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(intentId)) return null;
+    const result = await db.execute(sql`
+      select i.user_id, i.product_key, i.provider_checkout_id, i.status, i.expected_amount_minor, i.currency,
+             i.product_snapshot->>'providerProductId' as provider_product_id,
+             i.product_snapshot->>'creditQuantity' as credits, i.product_snapshot->>'renewalMode' as renewal_mode,
+             exists (select 1 from public.billing_provider_subscriptions s
+               join public.billing_entitlement_grants g on g.provider = s.provider and g.environment = s.environment
+                and g.source_kind = 'subscription' and g.source_resource_id = s.provider_subscription_id and g.user_id = s.user_id
+               where s.checkout_intent_id = i.id and s.provider = i.provider and s.environment = i.environment
+                 and s.user_id = i.user_id) as has_subscription_grant
+      from public.billing_checkout_intents i
+      where i.provider = 'bachs' and i.environment = ${environment} and i.id = ${intentId}::uuid
+    `);
+    const row = (result as { rows?: Record<string, unknown>[] }).rows?.[0];
+    if (!row) return null;
+    return { userId: String(row.user_id), productKey: String(row.product_key), amountMinor: BigInt(String(row.expected_amount_minor)),
+      currency: String(row.currency).trim(), providerCheckoutId: String(row.provider_checkout_id ?? ""),
+      providerProductId: String(row.provider_product_id ?? ""), creditQuantity: Number(row.credits ?? 0),
+      renewalMode: String(row.renewal_mode), status: String(row.status), hasSubscriptionGrant: row.has_subscription_grant === true };
+  }
+
   async hasResource(input: {
     provider: ReconciliationProvider;
     environment: ReconciliationEnvironment;
@@ -339,19 +363,20 @@ export class BillingReconciliationStoreService implements BillingReconciliationS
     category: string;
     providerResourceId: string;
     details: Record<string, unknown>;
-  }): Promise<void> {
-    await db.execute(sql`
-      insert into public.billing_review_cases (provider, environment, case_type, details)
+  }): Promise<boolean> {
+    const result = await db.execute(sql`
+      insert into public.billing_review_cases (provider, environment, case_type, reconciliation_resource_id, details)
       values (
-        ${input.provider}, ${input.environment}, ${input.category},
+        ${input.provider}, ${input.environment}, ${input.category}, ${input.providerResourceId},
         ${JSON.stringify(
           redactProviderPayload({
-            providerResourceId: input.providerResourceId,
             ...input.details,
+            providerResourceId: input.providerResourceId,
           }),
         )}::jsonb
-      )
+      ) on conflict do nothing returning id
     `);
+    return Boolean((result as { rows?: unknown[] }).rows?.length);
   }
 
   async purgeExpiredRawPayloads(): Promise<number> {
@@ -607,16 +632,16 @@ export class PostgresRevenueCatReconciliationPersistence implements RevenueCatRe
   }): Promise<void> {
     await this.database.execute(sql`
       insert into public.billing_review_cases (
-        provider, environment, case_type, details
+        provider, environment, case_type, reconciliation_resource_id, details
       ) values (
-        'revenuecat', ${input.environment}, ${input.category},
+        'revenuecat', ${input.environment}, ${input.category}, ${input.providerResourceId},
         ${JSON.stringify(
           redactProviderPayload({
             providerResourceId: input.providerResourceId,
             ...input.details,
           }),
         )}::jsonb
-      )
+      ) on conflict do nothing
     `);
   }
 }

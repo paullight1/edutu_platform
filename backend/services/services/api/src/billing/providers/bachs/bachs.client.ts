@@ -36,6 +36,9 @@ const idempotencyKeySchema = z.string().min(1).max(255);
 const urlSchema = z.string().url();
 
 const checkoutResponseSchema = z.object({
+  amount: z.string().optional(),
+  currency: isoCurrencySchema.optional(),
+  discount: z.object({ promo_code_id: identifierSchema.nullish() }).nullish(),
   checkout_id: identifierSchema,
   checkout_url: urlSchema,
   status: z.string().transform((value, context) => {
@@ -266,6 +269,7 @@ export class BachsClient {
       "create_checkout_session",
       z.object({
         productId: identifierSchema,
+        promoCodeId: identifierSchema.optional(),
         customer: z.object({
           email: z.string().email(),
           name: z.string().max(511).optional(),
@@ -318,6 +322,7 @@ export class BachsClient {
               ? { metadata: value.customer.metadata }
               : {}),
           },
+          ...(value.promoCodeId && { promo_code_id: value.promoCodeId }),
           product_cart: [{ product_id: value.productId, quantity: 1 }],
           ...(value.billingCurrency
             ? { billing_currency: value.billingCurrency }
@@ -343,6 +348,9 @@ export class BachsClient {
       BACHS_CHECKOUT_ORIGIN,
     );
     return {
+      ...(parsed.amount != null && { amount: parsed.amount }),
+      ...(parsed.currency && { currency: parsed.currency }),
+      ...(parsed.discount?.promo_code_id && { promoCodeId: parsed.discount.promo_code_id }),
       checkoutId: parsed.checkout_id,
       checkoutUrl: parsed.checkout_url,
       status: parsed.status,

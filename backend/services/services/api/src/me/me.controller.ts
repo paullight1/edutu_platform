@@ -19,6 +19,8 @@ import {
 import {
   CreateApplicationSchema,
   SaveBookmarkSchema,
+  OnboardingExposureSchema,
+  type OnboardingExposureDto,
   UpdateApplicationSchema,
   type CreateApplicationDto,
   type SaveBookmarkDto,
@@ -40,6 +42,14 @@ export class MeController {
     private readonly applicationHistory: ApplicationHistoryService,
     private readonly applicationList: ApplicationListService,
   ) {}
+
+  @Post("onboarding/exposure")
+  recordOnboardingExposure(
+    @CurrentUser("id") userId: string,
+    @Body(new ZodValidationPipe(OnboardingExposureSchema)) body: OnboardingExposureDto,
+  ) {
+    return this.meService.recordOnboardingExposure(userId, body.variant);
+  }
 
   @Get("opportunities/bookmarks")
   listBookmarks(@CurrentUser("id") userId: string) {

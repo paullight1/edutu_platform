@@ -29,11 +29,15 @@ SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
 
 ## Usage
 
-### CLI
+### Admin API CLI
+
+Set `SCRAPER_API_URL` to the NestJS origin and `API_KEY` to an authorized admin bearer token. Use `python cli.py list-sources` to find a source ID. Dispatch one source with `python cli.py scrape --source 12` or all enabled sources with `python cli.py scrape --all`. Add `--dry-run` to preview the request locally. `python cli.py status` reads the current run control state. API and persistence errors produce a nonzero exit status.
+
+### Standalone crawler
 
 ```bash
 # Scrape a specific source
-python main.py --source opportunities_circle
+python main.py --source opportunities_circle --dry-run
 
 # Scrape all sources
 python main.py --all
