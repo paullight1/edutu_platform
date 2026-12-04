@@ -41,6 +41,15 @@ export class NotificationsController {
     return this.notificationsService.listForUser(userId, limit, cursor);
   }
 
+  @Get("inbox")
+  inbox(
+    @CurrentUser("id") userId: string,
+    @Query("filter") filter = "all",
+    @Query("cursor") cursor?: string,
+  ) {
+    return this.notificationsService.inboxPage(userId, filter, cursor);
+  }
+
   @Get("summary")
   summary(@CurrentUser("id") userId: string, @Query("limit") limit?: number) {
     return this.notificationsService.getSummary(userId, limit);

@@ -1,7 +1,7 @@
 import { WorkspaceText } from "../workspace/shared";
 import { useDraftRecovery, DraftRecovery } from "../workspace/useDraftRecovery";
 import AccessSummary from "../feature-access/AccessSummary";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Eye, PencilLine, Plus, Save, Sparkles, Trash2, ArrowLeft, ArrowRight, Upload, ChevronRight, CheckCircle2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -99,8 +99,30 @@ const TEMPLATE_GALLERY_SAMPLE_CV = {
     },
   ],
 };
-function CvError({ error }: { error: string | null }) {
-  return error ? <div className="feature-error" role="alert"><p>{error}</p></div> : null;
+function CvError({
+  error,
+  onRetry,
+  retrying = false,
+}: {
+  error: string | null;
+  onRetry?: () => void;
+  retrying?: boolean;
+}) {
+  return error ? (
+    <div className="feature-error" role="alert">
+      <p>{error}</p>
+      {onRetry ? (
+        <button
+          type="button"
+          className="feature-button secondary"
+          onClick={onRetry}
+          disabled={retrying}
+        >
+          {retrying ? "Trying again…" : "Try again"}
+        </button>
+      ) : null}
+    </div>
+  ) : null;
 }
 function SkillsEditor({ skills, disabled, onChange }: {skills: string[];disabled: boolean;onChange: (skills: string[]) => void}) {
   const [text, setText] = useState(() => skills.join(", "));
@@ -145,8 +167,10 @@ export default function CvPage() {
   const [proposalOrigin, setProposalOrigin] = useState<"ai" | "import">("ai");
   const [saved, setSaved] = useState("");
   const [loading, setLoading] = useState(true);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setErrorState] = useState<string | null>(null);
+  const [errorScope, setErrorScope] = useState<"load" | "action" | null>(null);
   const [status, setStatus] = useState("");
   const [renameTarget, setRenameTarget] = useState<EditorCv | null>(null);
   const [renameName, setRenameName] = useState("");
@@ -164,6 +188,10 @@ export default function CvPage() {
   const fileInput = useRef<HTMLInputElement>(null);
   const operation = useRef<AbortController | null>(null);
   const createCvHandler = useRef<() => void>(() => {});
+  const setError = useCallback((message: string | null, scope: "load" | "action" = "action") => {
+    setErrorState(message);
+    setErrorScope(message ? scope : null);
+  }, []);
   const current = json({ name, data, template });
   const dirty = !!saved && current !== saved;
   const recovery = useDraftRecovery(
@@ -186,6 +214,22 @@ export default function CvPage() {
       analyzeCv(data as unknown as CVData, resolveTemplateDesignById(template)),
     [data, template],
   );
+  const choose = useCallback((row: EditorCv) => {
+    setRecord(row);
+    setName(row.name);
+    setData(row.data);
+    setTemplate(row.templateId || "minimal-ats");
+    setSaved(
+      json({
+        name: row.name,
+        data: row.data,
+        template: row.templateId || "minimal-ats",
+      }),
+    );
+    setProposal(null); setLetter(""); setAnalysis([]);
+    setError(null);
+    setStatus("Saved");
+  }, [setError]);
   useEffect(() => {
     const abort = new AbortController();
     setBusy(false);
@@ -212,7 +256,7 @@ export default function CvPage() {
           );
       })
       .catch((e) => {
-        if (!abort.signal.aborted) setError(errorMessage(e));
+        if (!abort.signal.aborted) setError(errorMessage(e), "load");
       })
       .finally(() => {
         if (!abort.signal.aborted) setLoading(false);
@@ -222,7 +266,7 @@ export default function CvPage() {
       operation.current?.abort();
       operation.current = null;
     };
-  }, [request, userId, params]);
+  }, [request, userId, params, loadAttempt, setError, choose]);
 
   useEffect(() => {
     if (view !== "edit") return;
@@ -238,22 +282,6 @@ export default function CvPage() {
     }
   }, [showTemplateChoices]);
 
-  function choose(row: EditorCv) {
-    setRecord(row);
-    setName(row.name);
-    setData(row.data);
-    setTemplate(row.templateId || "minimal-ats");
-    setSaved(
-      json({
-        name: row.name,
-        data: row.data,
-        template: row.templateId || "minimal-ats",
-      }),
-    );
-    setProposal(null); setLetter(""); setAnalysis([]);
-    setError(null);
-    setStatus("Saved");
-  }
   function navigateCv(row: EditorCv | null) {
     if (dirty && !window.confirm("Discard unsaved changes?")) return false;
     if (row) choose(row);
@@ -366,6 +394,31 @@ export default function CvPage() {
       const copy = await request<EditorCv>("/cv/editor", { method: "POST", body: json({ name: `${row.name.slice(0,145)} copy`, data: row.data, templateId: row.templateId }) });
       setCvs((rows) => [copy, ...rows]);
     } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
+  }
+  async function reloadSavedVersion() {
+    const currentRecord = record;
+    if (!currentRecord || busy || operation.current) return;
+    if (!window.confirm("Reload saved version and discard edits?")) return;
+    setBusy(true);
+    setError(null);
+    const controller = new AbortController();
+    operation.current = controller;
+    try {
+      const row = await request<EditorCv>(`/cv/editor/${currentRecord.id}`, {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted || operation.current !== controller) return;
+      choose(row);
+    } catch (e) {
+      if (!controller.signal.aborted && operation.current === controller) {
+        setError(errorMessage(e));
+      }
+    } finally {
+      if (operation.current === controller) {
+        operation.current = null;
+        setBusy(false);
+      }
+    }
   }
   useEffect(() => {
     if (view !== "ai" || search.trim().length < 2) { setMatches([]); setSearching(false); setSearchError(""); return; }
@@ -563,7 +616,13 @@ export default function CvPage() {
     return () => window.removeEventListener(CV_CREATE_EVENT, handleCreateCv);
   }, []);
   return <FeaturePage className="cv-page" eyebrow="" title="cvsTitle" description="cvsDescription" actions={<button type="button" className="feature-button" disabled={busy || loading} onClick={() => openEditor(null)}><Plus size={17}/>Create CV</button>}>
-    {!view && <CvError error={error}/>}
+    {!view && (
+      <CvError
+        error={error}
+        onRetry={errorScope === "load" ? () => setLoadAttempt((attempt) => attempt + 1) : undefined}
+        retrying={loading}
+      />
+    )}
     {loading ? <Loading/> : <>
       {dirty && <button className="feature-button secondary mb-4" onClick={() => setView("edit")}>Resume draft · {name}</button>}
       <div className="cv-quick-actions">
@@ -612,7 +671,7 @@ export default function CvPage() {
       <CvError error={error}/>
       {view === "edit" && <>
         {recovery.recovered && <DraftRecovery onDiscard={recovery.discard} onRestore={() => { const draft=recovery.recovered; if(draft){setName(draft.name);setData(draft.data);setTemplate(draft.template);} recovery.discard(); }}/ >}
-        {error && record && <button className="feature-button secondary" disabled={busy} onClick={async () => {if(window.confirm("Reload saved version and discard edits?")) {try {choose(await request<EditorCv>(`/cv/editor/${record.id}`));}catch(e){setError(errorMessage(e));}}}}>Reload saved version</button>}
+        {error && record && <button className="feature-button secondary" disabled={busy} onClick={() => void reloadSavedVersion()}>Reload saved version</button>}
         <nav ref={wizardNav} className="cv-wizard-steps" aria-label="CV sections">{steps.map((key,index) => <button key={key} aria-label={labels[key]} aria-current={section===key ? "step" : undefined} onClick={() => setSection(key)} disabled={busy}><span aria-hidden="true">{index+1}</span>{" "}{labels[key]}</button>)}</nav>
         <div className="cv-editor-form">
           <h3>{labels[section] || section[0].toUpperCase()+section.slice(1)}</h3>

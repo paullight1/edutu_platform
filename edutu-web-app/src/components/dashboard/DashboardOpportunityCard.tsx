@@ -1,5 +1,4 @@
 import React from "react";
-import { ChevronRight } from "lucide-react";
 import { usePersonalization } from "../../hooks/usePersonalization";
 import type { Opportunity } from "../../types/opportunity";
 import {
@@ -61,57 +60,36 @@ const DashboardOpportunityCard = React.memo(function DashboardOpportunityCard({
   const deadlineClass = urgencyTextClasses(deadlineBadge.level);
 
   if (variant === "list") {
+    const showScore = match && match.score >= 40;
     return (
-      <article
-        className={`group relative grid w-full grid-cols-[56px_minmax(0,1fr)_auto] items-center gap-3 border-b border-subtle p-3 text-left transition-colors last:border-b-0 hover:bg-surface-elevated`}
-      >
-        <button
-          type="button"
-          onClick={() => onOpen(opportunity)}
-          className="absolute inset-0 z-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
-          aria-label={openLabel}
-        >
-          <span className="sr-only">{openLabel}</span>
-        </button>
-        <div className="pointer-events-none relative z-10 h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-surface-elevated">
+      <article className="group relative grid h-full min-w-0 grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-3 rounded-xl bg-surface-layer p-3 text-start transition-transform duration-100 active:scale-[0.97] motion-reduce:transform-none">
+        <div aria-hidden="true" className="h-[4.5rem] w-[4.5rem] overflow-hidden bg-surface-elevated">
           <ImageWithFallback
             src={opportunity.image}
             fallbackSrc={opportunity.imageFallback}
-            alt={
-              opportunity.title
-                ? `${opportunity.title} opportunity image`
-                : "Opportunity image"
-            }
-            className="w-full h-full object-cover"
-            fallbackClassName="w-full h-full"
-            category={opportunity.category}
+            alt=""
+            className="h-full w-full object-cover"
+            fallbackClassName="h-full w-full"
           />
         </div>
-        <div className="pointer-events-none relative z-10 flex-1 min-w-0">
-          {opportunity.category ? (
-            <div className="mb-1 flex items-center gap-2">
-              <span className="rounded-md bg-brand-500/10 px-2 py-0.5 text-xs font-semibold text-brand-600">
-                {opportunity.category}
-              </span>
-            </div>
-          ) : null}
-          <h3 className="text-sm font-semibold text-text-primary transition-colors line-clamp-1 group-hover:text-brand">
+        <div className="min-w-0">
+          <h3 className="text-[15px] font-medium leading-5 text-text-primary [overflow-wrap:anywhere] group-hover:text-brand">
             {opportunity.title}
           </h3>
-          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-text-muted">
-            {opportunity.location ? <span>{opportunity.location}</span> : null}
-            <span className={deadlineClass}>{deadlineText}</span>
-            {match && match.score >= 40 ? (
-              <MatchScoreBadge score={match.score} minScore={40} />
-            ) : null}
-          </div>
+          {(opportunity.location || deadlineText || showScore) && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-4 text-text-muted">
+              {opportunity.location && <span>{opportunity.location}</span>}
+              {deadlineText && <span className={deadlineClass}>{deadlineText}</span>}
+              {showScore && <MatchScoreBadge score={match.score} minScore={40} />}
+            </div>
+          )}
         </div>
-        <div className="pointer-events-auto relative z-10 flex shrink-0 items-center gap-1">
-          <ChevronRight
-            className="pointer-events-none text-text-muted group-hover:text-brand transition-colors"
-            size={18}
-          />
-        </div>
+        <button
+          type="button"
+          onClick={() => onOpen(opportunity)}
+          aria-label={openLabel}
+          className="absolute inset-0 cursor-pointer rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500"
+        />
       </article>
     );
   }

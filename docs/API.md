@@ -115,6 +115,7 @@ Run commands from that directory.
 - `POST /cv/ai/draft`
 - `POST /cv/ai/tailor`
 - `GET /notifications`
+- `GET /notifications/inbox` accepts an optional `filter` of `all` or `unread` and an optional `cursor`. It returns up to 20 items, the account-wide unread count, and a cursor for the next page.
 - `PATCH /notifications/:id/read`
 - `PATCH /notifications/read-all`
 - `DELETE /notifications/:id`

@@ -415,6 +415,22 @@
         "deletedRequest": "Demande envoyée. Notre équipe vous contactera par e-mail."
     },
     "notifications": {
+        "filter": "Filtrer les notifications",
+        "unread": "Non lues",
+        "refresh": "Actualiser les notifications",
+        "reminders": "Paramètres des rappels",
+        "settingsError": "Impossible de charger les paramètres des rappels.",
+        "deadlineReminders": "Rappels d’échéances",
+        "goalReminders": "Rappels d’objectifs",
+        "opportunityAlerts": "Alertes d’opportunités",
+        "actionError": "Impossible d’enregistrer la modification. Réessayez.",
+        "loadError": "Impossible d’actualiser les notifications.",
+        "deleteItem": "Supprimer la notification « {{title}} »",
+        "emptyUnread": "Aucune notification non lue",
+        "emptyInbox": "Aucune notification pour le moment",
+        "viewAll": "Voir toutes les notifications",
+        "emptyHint": "Les rappels d’échéances et les alertes d’opportunités apparaîtront ici.",
+        "more": "Afficher plus de notifications",
         "title": "Notifications",
         "empty": "Aucune nouvelle notification",
         "markRead": "Marquer comme lu",
@@ -787,8 +803,12 @@
                     "fail": "Ajoutez au moins un poste, un stage ou une mission bénévole"
                 },
                 "experienceComplete": {
-                    "pass": "Chaque poste comprend un intitulé, un employeur et une date de début",
-                    "fail": "Il manque un intitulé, un employeur ou une date de début pour {{count}} poste(s)"
+                    "pass": "Chaque poste comprend un intitulé, un employeur et une période",
+                    "fail": "Il manque un intitulé, un employeur ou une date pour {{count}} poste(s)"
+                },
+                "experienceEvidence": {
+                    "pass": "Chaque poste explique ce que vous avez réalisé",
+                    "fail": "{{count}} poste(s) doivent préciser une réalisation, un résultat ou une responsabilité"
                 },
                 "quantified": {
                     "pass": "Vos réalisations sont chiffrées",

@@ -415,6 +415,22 @@
         "deletedRequest": "已提交删除请求。我们的团队会通过电子邮件联系你。"
     },
     "notifications": {
+        "filter": "筛选通知",
+        "unread": "未读",
+        "refresh": "刷新通知",
+        "reminders": "提醒设置",
+        "settingsError": "无法加载提醒设置。",
+        "deadlineReminders": "截止日期提醒",
+        "goalReminders": "目标提醒",
+        "opportunityAlerts": "机会提醒",
+        "actionError": "无法保存更改，请重试。",
+        "loadError": "无法更新通知列表。",
+        "deleteItem": "删除通知：{{title}}",
+        "emptyUnread": "没有未读通知",
+        "emptyInbox": "暂无通知",
+        "viewAll": "查看全部通知",
+        "emptyHint": "截止日期提醒和机会提醒会显示在这里。",
+        "more": "加载更多通知",
         "title": "通知",
         "empty": "没有新通知",
         "markRead": "标记为已读",
@@ -787,8 +803,12 @@
                     "fail": "至少添加一项工作、实习或志愿经历"
                 },
                 "experienceComplete": {
-                    "pass": "每段经历均有职位、单位和开始日期",
-                    "fail": "有 {{count}} 段经历缺少职位、单位或开始日期。"
+                    "pass": "每段经历均有职位、单位和时间范围",
+                    "fail": "有 {{count}} 段经历缺少职位、单位或起止日期。"
+                },
+                "experienceEvidence": {
+                    "pass": "每段经历都说明了你的成果",
+                    "fail": "有 {{count}} 段经历缺少成果、结果或职责。"
                 },
                 "quantified": {
                     "pass": "已用数字说明成果",

@@ -1641,7 +1641,7 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
                     </div>
                   ) : (
                     <div
-                      className={`hidden overflow-hidden rounded-[18px] border border-subtle bg-white sm:block`}
+                      className="hidden gap-3 sm:grid"
                     >
                       {opportunitiesLoading ? (
                         Array.from({ length: 3 }).map((_, i) => (

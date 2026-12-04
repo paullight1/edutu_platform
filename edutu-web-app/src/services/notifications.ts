@@ -70,13 +70,8 @@ async function apiRequest<T>(
 
   if (!response.ok) {
     let message = `Notifications API request failed with ${response.status}`;
-    try {
-      const body = await response.json();
-      message = body?.message || body?.error || message;
-    } catch {
-      const text = await response.text();
-      if (text) message = text;
-    }
+    const body = await response.json().catch(() => null);
+    message = body?.message || body?.error || message;
     throw new Error(Array.isArray(message) ? message.join(", ") : message);
   }
 
@@ -98,6 +93,20 @@ export async function fetchNotifications(
     token,
   );
   return (data ?? []).map(mapRowToNotification);
+}
+
+export type InboxFilter = "all" | "unread";
+export interface InboxPage {
+  items: AppNotification[];
+  unreadCount: number;
+  nextCursor: string | null;
+}
+
+export async function fetchInboxPage(filter: InboxFilter, cursor: string | null, token: string | null, signal: AbortSignal): Promise<InboxPage> {
+  if (!token) throw new Error("Sign in again to load notifications.");
+  const query = new URLSearchParams({ filter });
+  if (cursor) query.set("cursor", cursor);
+  return apiRequest<InboxPage>(`/notifications/inbox?${query}`, token, { signal });
 }
 
 export async function markNotificationRead(
@@ -219,7 +228,7 @@ function pickQuietHours(...values: unknown[]): { start: string; end: string } {
 
 export async function saveNotificationPreferences(
   userId: string,
-  preferences: NotificationPreferences,
+  preferences: Partial<NotificationPreferences>,
   token?: string | null,
 ) {
   if (!userId) return;

@@ -16,22 +16,18 @@ function formatDate(input?: string | null) {
     : d.toLocaleDateString(undefined, { year: "numeric", month: "short" });
 }
 export function buildCVText(cv: Partial<UserCV>): string {
-  const render = (value: unknown): string => {
-    if (Array.isArray(value))
-      return value.map(render).filter(Boolean).join("\n");
-    if (value && typeof value === "object")
-      return Object.entries(value)
-        .filter(([key]) => key !== "id" && !key.startsWith("_edutu"))
-        .map(([key, v]) =>
-          typeof v === "object"
-            ? `${key.replace(/_/g, " ")}\n${render(v)}`
-            : render(v),
-        )
-        .filter(Boolean)
-        .join("\n");
-    return typeof value === "string" ? value : "";
-  };
-  return render(cv.data_json || {});
+  const document = new DOMParser().parseFromString(buildCVHtml(cv), "text/html");
+  const blocks = Array.from(document.querySelectorAll("header, section"));
+  return blocks.map(block => {
+    const lines = Array.from(block.querySelectorAll("h1, h2, .contact, .row, .sub, p, li, .skills")).map(node => {
+      if (node.children.length && node.matches(".row, .contact, .skills")) {
+        return Array.from(node.children).map(child => child.textContent?.trim()).filter(Boolean).join(" · ");
+      }
+      const line = node.textContent?.trim() || "";
+      return line && node.tagName === "LI" ? `• ${line}` : line;
+    });
+    return lines.filter(Boolean).join("\n");
+  }).filter(Boolean).join("\n\n");
 }
 export function downloadText(name: string, text: string) {
   const url = URL.createObjectURL(

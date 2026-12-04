@@ -145,6 +145,18 @@ To verify, sign in locally, open an opportunity, and select **Track application*
 Change the status and reload the tracker. Tracking the same opportunity again
 should reopen the saved record with its current status.
 
+### Enable the CV editor on the local development API
+
+From the repository root, provision the CV tables on the same local database.
+
+```bash
+psql -X -h /tmp -d edutu_web_dev -f backend/services/services/api/scripts/setup-dev-cv-storage.sql
+```
+
+The script can be rerun. It grants the private Nest API role access to CV
+storage. Signed-in learners can verify persistence at `/app/cv` by creating a
+CV, reloading, editing its summary, and reopening the saved version.
+
 ## Scholarship Engine Docs Site
 
 Path:

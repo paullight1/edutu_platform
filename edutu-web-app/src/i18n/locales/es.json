@@ -415,6 +415,22 @@
         "deletedRequest": "Solicitud enviada. Te contactaremos por correo."
     },
     "notifications": {
+        "filter": "Filtrar notificaciones",
+        "unread": "Sin leer",
+        "refresh": "Actualizar notificaciones",
+        "reminders": "Ajustes de recordatorios",
+        "settingsError": "No se pudieron cargar los ajustes de recordatorios.",
+        "deadlineReminders": "Recordatorios de plazos",
+        "goalReminders": "Recordatorios de objetivos",
+        "opportunityAlerts": "Alertas de oportunidades",
+        "actionError": "No se pudo guardar el cambio. Inténtalo de nuevo.",
+        "loadError": "No se pudo actualizar la bandeja de entrada.",
+        "deleteItem": "Eliminar notificación: {{title}}",
+        "emptyUnread": "No hay notificaciones sin leer",
+        "emptyInbox": "Aún no hay notificaciones",
+        "viewAll": "Ver todas las notificaciones",
+        "emptyHint": "Aquí aparecerán los recordatorios de plazos y las alertas de oportunidades.",
+        "more": "Cargar más notificaciones",
         "title": "Notificaciones",
         "empty": "No hay notificaciones nuevas",
         "markRead": "Marcar como leída",
@@ -787,8 +803,12 @@
                     "fail": "Añade al menos un puesto, práctica o voluntariado"
                 },
                 "experienceComplete": {
-                    "pass": "Cada puesto tiene cargo, empresa y fecha de inicio",
-                    "fail": "En {{count}} puestos falta el cargo, la empresa o la fecha de inicio."
+                    "pass": "Cada puesto tiene cargo, empresa y periodo",
+                    "fail": "En {{count}} puestos falta el cargo, la empresa o alguna fecha."
+                },
+                "experienceEvidence": {
+                    "pass": "Cada puesto explica lo que lograste",
+                    "fail": "A {{count}} puesto(s) les falta un logro, resultado o responsabilidad."
                 },
                 "quantified": {
                     "pass": "Cuantificas tus logros",

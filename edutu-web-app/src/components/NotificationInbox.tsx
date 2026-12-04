@@ -1,136 +1,55 @@
-import { useMemo, useState } from "react";
+import { useRef, useState } from "react";
 import {
-  AlertTriangle,
-  Award,
   Bell,
-  BellRing,
-  Calendar,
+  BellOff,
   CheckCheck,
-  Loader2,
-  Lock,
-  PhoneCall,
-  PhoneMissed,
   RefreshCcw,
   Settings,
-  Target,
   Trash2,
-  Users,
   X,
 } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { useNotifications } from "../hooks/useNotifications";
 import type { AppNotification } from "../types/notification";
 import { safeInternalAppPath } from "../features/community-calls/deepLinks";
+import { Dialog, DialogContent } from "./ui/Dialog";
 
 interface NotificationInboxProps {
   isOpen?: boolean;
   onClose?: () => void;
-  /**
-   * "modal" (default) renders the slide-over dialog used from the dashboard.
-   * "page" renders the same content as a full route (used by /app/notifications).
-   */
   variant?: "modal" | "page";
 }
 
-type NotificationFilter = "all" | "unread";
+const control =
+  "inline-flex min-h-11 items-center justify-center gap-2 text-sm font-medium text-text-secondary hover:text-brand focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 disabled:opacity-50 motion-safe:active:scale-[0.97] motion-safe:transition-transform motion-safe:duration-100";
+const reminderKeys = [
+  "deadlineReminders",
+  "goalReminders",
+  "opportunityAlerts",
+] as const;
 
-/**
- * Kind → icon + accent color, mirroring the mobile app's notification list
- * (edutumobile/app/(app)/notifications.tsx). Keyed as string because some
- * kinds (e.g. "opportunity-alert") arrive from push payloads beyond the
- * web NotificationKind union.
- */
-const KIND_ICONS: Record<string, { Icon: LucideIcon; color: string }> = {
-  "goal-reminder": { Icon: Target, color: "#6366f1" },
-  "goal-weekly-digest": { Icon: Calendar, color: "#4f46e5" },
-  "goal-progress": { Icon: Award, color: "#10b981" },
-  "opportunity-highlight": { Icon: Users, color: "#3b82f6" },
-  "opportunity-alert": { Icon: BellRing, color: "#10b981" },
-  "community-call-reminder": { Icon: PhoneCall, color: "#2563eb" },
-  "community-call-started": { Icon: PhoneCall, color: "#10b981" },
-  "community-call-missed": { Icon: PhoneMissed, color: "#ef4444" },
-  "admin-broadcast": { Icon: AlertTriangle, color: "#f59e0b" },
-  system: { Icon: Lock, color: "#2563EB" },
-};
-
-function KindIcon({ kind }: { kind: AppNotification["kind"] }) {
-  const mapping = KIND_ICONS[kind];
-  if (!mapping) {
-    return (
-      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-surface-elevated text-text-muted">
-        <Bell size={18} />
-      </span>
-    );
-  }
-  const { Icon, color } = mapping;
-  return (
-    <span
-      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
-      style={{ backgroundColor: `${color}1A`, color }}
-    >
-      <Icon size={18} />
-    </span>
+function notificationTime(value: string, language: string) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "";
+  const minutes = Math.max(
+    0,
+    Math.floor((Date.now() - date.getTime()) / 60000),
   );
-}
-
-/** Compact relative timestamp: "Just now", "5m ago", "2h ago", "3d ago". */
-function formatNotificationTime(value: string) {
-  const timestamp = new Date(value).getTime();
-  if (!Number.isFinite(timestamp)) return "Recently";
-
-  const diffMs = Date.now() - timestamp;
-  const minutes = Math.max(0, Math.floor(diffMs / 60000));
-  if (minutes < 1) return "Just now";
-  if (minutes < 60) return `${minutes}m ago`;
-
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `${days}d ago`;
-
-  return new Date(timestamp).toLocaleDateString(undefined, {
+  const relative = new Intl.RelativeTimeFormat(language, {
+    numeric: "auto",
+    style: "short",
+  });
+  if (minutes === 0) return relative.format(0, "second");
+  if (minutes < 60) return relative.format(-minutes, "minute");
+  if (minutes < 1440) return relative.format(-Math.floor(minutes / 60), "hour");
+  if (minutes < 10080)
+    return relative.format(-Math.floor(minutes / 1440), "day");
+  return date.toLocaleDateString(language, {
     month: "short",
     day: "numeric",
+    year: "numeric",
   });
-}
-
-function ToggleSwitch({
-  checked,
-  disabled,
-  onToggle,
-  label,
-}: {
-  checked: boolean;
-  disabled: boolean;
-  onToggle: () => void;
-  label: string;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      disabled={disabled}
-      onClick={onToggle}
-      className="inline-flex h-11 w-12 shrink-0 items-center justify-center rounded-full bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-elevated disabled:cursor-not-allowed disabled:opacity-60"
-    >
-      <span
-        className={`relative block h-6 w-11 rounded-full border transition-colors ${
-          checked ? "border-brand bg-brand" : "border-subtle bg-surface-layer"
-        }`}
-        aria-hidden="true"
-      >
-        <span
-          className={`absolute left-0.5 top-0.5 block h-[18px] w-[18px] rounded-full bg-white shadow-soft transition-transform ${
-            checked ? "translate-x-5" : "translate-x-0"
-          }`}
-        />
-      </span>
-    </button>
-  );
 }
 
 export default function NotificationInbox({
@@ -138,392 +57,340 @@ export default function NotificationInbox({
   onClose,
   variant = "modal",
 }: NotificationInboxProps) {
-  const {
-    notifications,
-    unreadCount,
-    loading,
-    error,
-    hasMore,
-    refresh,
-    fetchMore,
-    markAsRead,
-    markAllAsRead,
-    deleteNotification,
-    preferences,
-    savePreferences,
-  } = useNotifications();
+  const inbox = useNotifications();
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
-  const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<NotificationFilter>("all");
+  const running = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  const sortedNotifications = useMemo(
-    () =>
-      [...notifications].sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-      ),
-    [notifications],
-  );
-
-  const visibleNotifications = useMemo(
-    () =>
-      filter === "unread"
-        ? sortedNotifications.filter((notification) => !notification.readAt)
-        : sortedNotifications,
-    [filter, sortedNotifications],
-  );
-
-  const runAction = async (key: string, action: () => Promise<void>) => {
-    setBusyAction(key);
-    setActionError(null);
+  async function act(action: () => Promise<void>) {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    setActionError(false);
     try {
       await action();
-    } catch (caughtError) {
-      setActionError(
-        caughtError instanceof Error
-          ? caughtError.message
-          : "Unable to update notifications right now.",
-      );
+    } catch {
+      setActionError(true);
     } finally {
-      setBusyAction(null);
+      running.current = false;
+      setBusy(false);
     }
-  };
-
-  const updatePreference = (
-    key: "deadlineReminders" | "goalReminders" | "opportunityAlerts",
-  ) => {
-    if (!preferences) return;
-    void runAction(`preference-${key}`, () =>
-      savePreferences({
-        [key]: !preferences[key],
-      }),
-    );
-  };
-
-  const openNotification = (notification: AppNotification) => {
-    if (!notification.readAt) {
-      void runAction(`read-${notification.id}`, () =>
-        markAsRead(notification.id),
-      );
-    }
-    // Alert-style notifications deep-link to their target via metadata.url —
-    // same contract as the mobile app and push payloads.
-    const rawUrl = notification.metadata?.url;
-    const url = safeInternalAppPath(rawUrl, "");
-    if (url) {
-      if (variant === "modal") {
-        onClose?.();
-      }
-      navigate(url);
-    }
-  };
-
-  if (variant === "modal" && !isOpen) {
-    return null;
   }
 
-  const body = (
+  function open(notification: AppNotification, path: string) {
+    void act(async () => {
+      if (!notification.readAt) await inbox.markAsRead(notification.id);
+      if (path) {
+        if (variant === "modal") onClose?.();
+        navigate(path);
+      }
+    });
+  }
+
+  if (variant === "modal" && !isOpen) return null;
+  const controlsBusy = busy || inbox.loading;
+  const title = t("notifications.title");
+  const content = (
     <>
-      <div className="border-b border-subtle px-4 pb-4 pt-4">
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand">
-              <BellRing size={17} />
-            </span>
-            <div className="min-w-0">
-              <h2 id="notification-inbox-title" className="sr-only">
-                Notifications
-              </h2>
-              <p className="text-sm font-semibold text-text-secondary">
-                {unreadCount > 0
-                  ? `${unreadCount} unread alert${unreadCount === 1 ? "" : "s"}`
-                  : "You are all caught up"}
-              </p>
-            </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
+      <div className="flex flex-wrap items-center justify-between gap-x-3">
+        <div
+          role="group"
+          aria-label={t("notifications.filter")}
+          className="flex items-center gap-5"
+        >
+          {(["all", "unread"] as const).map((filter) => (
             <button
+              key={filter}
               type="button"
-              onClick={() => setSettingsOpen((open) => !open)}
-              aria-expanded={settingsOpen}
-              aria-controls="notification-reminder-settings"
-              aria-label="Reminder settings"
-              className={`flex h-9 w-9 items-center justify-center rounded-xl transition hover:bg-surface-elevated hover:text-text-primary ${
-                settingsOpen
-                  ? "bg-brand/10 text-brand"
-                  : "text-text-muted"
-              }`}
+              disabled={busy}
+              aria-pressed={inbox.filter === filter}
+              onClick={() => {
+                setActionError(false);
+                inbox.changeFilter(filter);
+              }}
+              className={`${control} ${inbox.filter === filter ? "text-text-primary underline decoration-brand decoration-2 underline-offset-8" : ""}`}
             >
-              <Settings size={17} />
-            </button>
-            {variant === "modal" ? (
-              <button
-                type="button"
-                onClick={onClose}
-                className="flex h-9 w-9 items-center justify-center rounded-xl text-text-muted transition hover:bg-surface-elevated hover:text-text-primary"
-                aria-label="Close notifications"
-              >
-                <X size={17} />
-              </button>
-            ) : null}
-          </div>
-        </div>
-
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => runAction("refresh", refresh)}
-            disabled={busyAction === "refresh"}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-subtle px-2.5 text-xs font-semibold text-text-secondary transition hover:bg-surface-elevated disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {busyAction === "refresh" ? (
-              <Loader2 size={13} className="animate-spin" />
-            ) : (
-              <RefreshCcw size={13} />
-            )}
-            Refresh
-          </button>
-          <button
-            type="button"
-            onClick={() => runAction("mark-all", markAllAsRead)}
-            disabled={unreadCount === 0 || busyAction === "mark-all"}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-subtle px-2.5 text-xs font-semibold text-text-secondary transition hover:bg-surface-elevated disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {busyAction === "mark-all" ? (
-              <Loader2 size={13} className="animate-spin" />
-            ) : (
-              <CheckCheck size={13} />
-            )}
-            Mark all read
-          </button>
-        </div>
-
-        <div className="mt-3 flex rounded-xl bg-surface-elevated p-1">
-          {(
-            [
-              ["all", "All"],
-              ["unread", `Unread (${unreadCount})`],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setFilter(key)}
-              aria-pressed={filter === key}
-              className={`flex-1 rounded-lg px-3 py-2 text-xs font-bold transition ${
-                filter === key
-                  ? "bg-surface-layer text-text-primary shadow-soft"
-                  : "text-text-muted hover:text-text-secondary"
-              }`}
-            >
-              {label}
+              {filter === "all" ? t("common.all") : t("notifications.unread")}
+              {filter === "unread" && inbox.unreadCount > 0 && (
+                <span className="tabular-nums text-brand">
+                  {inbox.unreadCount}
+                </span>
+              )}
             </button>
           ))}
         </div>
-
-        {actionError ? (
-          <p className="mt-3 rounded-xl bg-danger/10 px-3 py-2 text-xs font-semibold text-danger">
-            {actionError}
-          </p>
-        ) : null}
+        <div className="flex items-center">
+          <button
+            type="button"
+            className={`${control} w-11`}
+            disabled={controlsBusy}
+            onClick={() => void act(inbox.refresh)}
+            aria-label={t("notifications.refresh")}
+            title={t("notifications.refresh")}
+          >
+            <RefreshCcw
+              size={18}
+              aria-hidden="true"
+              className={inbox.loading ? "motion-safe:animate-spin" : ""}
+            />
+          </button>
+          <button
+            type="button"
+            className={`${control} w-11 ${settingsOpen ? "text-brand" : ""}`}
+            aria-expanded={settingsOpen}
+            aria-controls="notification-reminders"
+            aria-label={t("notifications.reminders")}
+            title={t("notifications.reminders")}
+            onClick={() => {
+              if (!settingsOpen) void inbox.refreshPreferences();
+              setSettingsOpen(!settingsOpen);
+            }}
+          >
+            <Settings size={18} aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto">
-        {settingsOpen ? (
-          <section
-            id="notification-reminder-settings"
-            className="border-b border-subtle p-4"
+      {settingsOpen && (
+        <section
+          id="notification-reminders"
+          aria-labelledby="reminder-title"
+          className="py-5"
+        >
+          <h3
+            id="reminder-title"
+            className="mb-2 text-base font-medium text-text-primary"
           >
-            <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-text-primary">
-              <Settings size={16} />
-              Reminder settings
-            </div>
-            <div className="grid gap-2">
-              {(
-                [
-                  ["deadlineReminders", "Deadline reminders"],
-                  ["goalReminders", "Goal reminders"],
-                  ["opportunityAlerts", "Opportunity alerts"],
-                ] as const
-              ).map(([key, label]) => (
-                <div
-                  key={key}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-subtle bg-surface-elevated px-3 py-2.5 text-sm font-semibold text-text-secondary"
-                >
-                  <span>{label}</span>
-                  <ToggleSwitch
-                    checked={Boolean(preferences?.[key])}
-                    disabled={!preferences || busyAction === `preference-${key}`}
-                    onToggle={() => updatePreference(key)}
-                    label={label}
-                  />
-                </div>
-              ))}
-            </div>
-          </section>
-        ) : null}
-
-        {loading && sortedNotifications.length === 0 ? (
-          <div className="space-y-3 p-4">
-            {Array.from({ length: 4 }).map((_, index) => (
-              <div
-                key={index}
-                className="animate-pulse rounded-2xl border border-subtle p-4"
-              >
-                <div className="h-3 w-1/3 rounded bg-surface-elevated" />
-                <div className="mt-3 h-3 w-5/6 rounded bg-surface-elevated" />
-                <div className="mt-2 h-3 w-2/3 rounded bg-surface-elevated" />
-              </div>
-            ))}
-          </div>
-        ) : error ? (
-          <div className="p-4">
-            <div className="rounded-2xl border border-danger/30 bg-danger/10 p-4 text-sm text-danger">
-              <p className="font-semibold">Could not load notifications</p>
-              <p className="mt-1 leading-6">{error}</p>
+            {t("notifications.reminders")}
+          </h3>
+          {inbox.preferenceError ? (
+            <div role="alert">
+              <p className="text-sm text-text-secondary">
+                {t("notifications.settingsError")}
+              </p>
               <button
                 type="button"
-                onClick={() => runAction("refresh-error", refresh)}
-                className="mt-3 inline-flex h-9 items-center gap-2 rounded-xl bg-danger px-3 text-xs font-semibold text-white transition hover:bg-danger/90"
+                className={control}
+                onClick={() => void act(inbox.refreshPreferences)}
+                disabled={busy}
               >
-                <RefreshCcw size={14} />
-                Try again
+                {t("common.retry")}
               </button>
             </div>
-          </div>
-        ) : visibleNotifications.length === 0 ? (
-          <div className="flex min-h-[260px] flex-col items-center justify-center p-6 text-center">
-            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-brand/10 text-brand">
-              <Bell size={26} />
-            </div>
-            <h3 className="mt-4 text-base font-bold text-text-primary">
-              {filter === "unread"
-                ? "No unread notifications"
-                : "No notifications yet"}
-            </h3>
-            <p className="mt-2 max-w-xs text-sm leading-6 text-text-muted">
-              {filter === "unread"
-                ? "You are all caught up."
-                : "Deadline reminders and opportunity alerts will appear here."}
+          ) : inbox.preferences ? (
+            reminderKeys.map((key) => (
+              <label
+                key={key}
+                className="flex min-h-11 cursor-pointer items-center justify-between gap-4 text-sm text-text-secondary"
+              >
+                {t(`notifications.${key}`)}
+                <input
+                  type="checkbox"
+                  className="size-4 accent-brand focus-visible:outline-brand-500"
+                  checked={inbox.preferences![key]}
+                  disabled={busy}
+                  onChange={(event) => {
+                    const checked = event.currentTarget.checked;
+                    void act(() => inbox.savePreferences({ [key]: checked }));
+                  }}
+                />
+              </label>
+            ))
+          ) : (
+            <p role="status" className="text-sm text-text-muted">
+              {t("common.loading")}
             </p>
-          </div>
-        ) : (
-          <div className="divide-y divide-border-subtle">
-            {visibleNotifications.map((notification) => {
-              const isUnread = !notification.readAt;
-              return (
-                <article
-                  key={notification.id}
-                  className={`group relative ${isUnread ? "bg-brand/5" : ""}`}
-                >
-                  {isUnread ? (
-                    <span
-                      className="absolute bottom-4 left-0 top-4 w-[3px] rounded-r-full bg-brand"
-                      aria-hidden="true"
-                    />
-                  ) : null}
-                  <button
-                    type="button"
-                    onClick={() => openNotification(notification)}
-                    className="flex w-full gap-3 p-4 pr-12 text-left transition hover:bg-surface-elevated/60"
-                  >
-                    <KindIcon kind={notification.kind} />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-start justify-between gap-3">
-                        <h3
-                          className={`line-clamp-1 min-w-0 flex-1 text-sm font-bold leading-5 ${
-                            isUnread
-                              ? "text-text-primary"
-                              : "text-text-secondary"
-                          }`}
-                        >
-                          {notification.title}
-                        </h3>
-                        <span className="shrink-0 text-2xs font-semibold text-text-muted">
-                          {formatNotificationTime(notification.createdAt)}
-                        </span>
-                      </div>
-                      <p
-                        className={`mt-1 line-clamp-2 text-sm leading-5 ${
-                          isUnread ? "text-text-secondary" : "text-text-muted"
-                        }`}
-                      >
-                        {notification.body}
-                      </p>
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      runAction(`delete-${notification.id}`, () =>
-                        deleteNotification(notification.id),
-                      )
-                    }
-                    disabled={busyAction === `delete-${notification.id}`}
-                    aria-label="Delete notification"
-                    className="absolute right-3 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-danger transition hover:bg-danger/10 disabled:opacity-60 sm:opacity-0 sm:focus-visible:opacity-100 sm:group-hover:opacity-100"
-                  >
-                    {busyAction === `delete-${notification.id}` ? (
-                      <Loader2 size={14} className="animate-spin" />
-                    ) : (
-                      <Trash2 size={14} />
-                    )}
-                  </button>
-                </article>
-              );
-            })}
-          </div>
-        )}
+          )}
+        </section>
+      )}
 
-        {hasMore && !error ? (
-          <div className="p-4">
-            <button
-              type="button"
-              onClick={() => runAction("fetch-more", fetchMore)}
-              disabled={busyAction === "fetch-more"}
-              className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-subtle text-sm font-bold text-text-secondary transition hover:bg-surface-elevated disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {busyAction === "fetch-more" ? (
-                <Loader2 size={15} className="animate-spin" />
-              ) : null}
-              Load more
-            </button>
+      {actionError && (
+        <p role="alert" className="py-2 text-sm text-danger">
+          {t("notifications.actionError")}
+        </p>
+      )}
+      {inbox.unreadCount > 0 && (
+        <button
+          type="button"
+          className={`${control} mt-2 self-start text-brand`}
+          disabled={controlsBusy}
+          onClick={() => void act(inbox.markAllAsRead)}
+        >
+          <CheckCheck size={16} aria-hidden="true" />
+          {t("notifications.markAllRead")}
+        </button>
+      )}
+      {inbox.error && (
+        <div role="alert" className="py-4 text-sm text-text-secondary">
+          <p>{t("notifications.loadError")}</p>
+          <button
+            type="button"
+            className={control}
+            disabled={controlsBusy}
+            onClick={() => void act(inbox.refresh)}
+          >
+            {t("common.retry")}
+          </button>
+        </div>
+      )}
+
+      {inbox.notifications.length > 0 ? (
+        <ul
+          className="mt-3 space-y-2"
+          aria-label={title}
+          aria-busy={inbox.loading}
+        >
+          {inbox.notifications.map((item) => {
+            const path = safeInternalAppPath(item.metadata?.url, "");
+            return (
+              <li key={item.id} className="flex items-start gap-3 py-2">
+                <div className="min-w-0 flex-1">
+                  <h3
+                    className={`text-base font-medium leading-snug [overflow-wrap:anywhere] ${item.readAt ? "text-text-secondary" : "text-text-primary"}`}
+                  >
+                    {path || !item.readAt ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className="block w-full text-start hover:text-brand focus-visible:outline-brand-500"
+                        onClick={() => open(item, path)}
+                      >
+                        {item.title}
+                      </button>
+                    ) : (
+                      item.title
+                    )}
+                  </h3>
+                  {item.body && (
+                    <p className="mt-1 whitespace-pre-line text-sm leading-5 text-text-secondary [overflow-wrap:anywhere]">
+                      {item.body}
+                    </p>
+                  )}
+                  <div className="mt-2 flex items-center gap-2 text-xs text-text-muted">
+                    {!item.readAt && (
+                      <span className="font-medium text-brand">
+                        {t("notifications.unread")}
+                      </span>
+                    )}
+                    <time dateTime={item.createdAt}>
+                      {notificationTime(
+                        item.createdAt,
+                        i18n.resolvedLanguage || "en",
+                      )}
+                    </time>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  className={`${control} w-11 shrink-0 text-text-muted hover:text-danger`}
+                  aria-label={t("notifications.deleteItem", {
+                    title: item.title,
+                  })}
+                  onClick={() =>
+                    void act(() => inbox.deleteNotification(item.id))
+                  }
+                >
+                  <Trash2 size={16} aria-hidden="true" />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : inbox.loading ? (
+        <p role="status" className="py-12 text-center text-sm text-text-muted">
+          {t("common.loading")}
+        </p>
+      ) : (
+        !inbox.error &&
+        !inbox.hasMore && (
+          <div
+            role="status"
+            className="mx-auto flex max-w-sm flex-col items-center px-4 py-16 text-center sm:py-20"
+          >
+            {inbox.filter === "unread" ? (
+              <BellOff
+                size={28}
+                aria-hidden="true"
+                className="text-text-muted"
+              />
+            ) : (
+              <Bell size={28} aria-hidden="true" className="text-text-muted" />
+            )}
+            <h3 className="mt-4 text-lg font-medium text-text-primary">
+              {t(
+                inbox.filter === "unread"
+                  ? "notifications.emptyUnread"
+                  : "notifications.emptyInbox",
+              )}
+            </h3>
+            {inbox.filter === "unread" ? (
+              <button
+                type="button"
+                className={`${control} mt-1 text-brand`}
+                onClick={() => inbox.changeFilter("all")}
+              >
+                {t("notifications.viewAll")}
+              </button>
+            ) : (
+              <p className="mt-2 text-sm leading-6 text-text-muted">
+                {t("notifications.emptyHint")}
+              </p>
+            )}
           </div>
-        ) : null}
-      </div>
+        )
+      )}
+      {inbox.hasMore && (
+        <button
+          type="button"
+          disabled={controlsBusy}
+          className={`${control} mt-2 self-center`}
+          onClick={() => void act(inbox.fetchMore)}
+        >
+          {t("notifications.more")}
+        </button>
+      )}
     </>
   );
 
-  if (variant === "page") {
+  if (variant === "page")
     return (
-      <div className="min-h-[100dvh] bg-surface-body">
-        <div className="mx-auto flex min-h-[calc(100dvh-4rem)] w-full max-w-2xl flex-col px-4 py-5 sm:px-6">
-          <div className="flex flex-1 flex-col overflow-hidden rounded-2xl border border-subtle bg-surface-layer shadow-soft">
-            {body}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="fixed inset-0 z-50 px-4 py-6">
-      <button
-        type="button"
-        className="absolute inset-0 bg-surface-overlay backdrop-blur-sm"
-        onClick={onClose}
-        aria-label="Close notifications"
-      />
-      <aside
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="notification-inbox-title"
-        className="relative ml-auto flex h-full w-full max-w-md flex-col overflow-hidden rounded-2xl border border-subtle bg-surface-layer shadow-elevated"
+      <section
+        aria-label={title}
+        className="mx-auto flex w-full max-w-2xl flex-col px-4 pb-12 pt-2 sm:px-6"
       >
-        {body}
-      </aside>
-    </div>
+        <h1 className="sr-only">{title}</h1>
+        {content}
+      </section>
+    );
+  return (
+    <Dialog
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open) onClose?.();
+      }}
+    >
+      <DialogContent
+        ariaLabel={title}
+        overlayClassName="justify-end p-0"
+        className="flex h-full max-w-md flex-col overflow-y-auto rounded-none border-0 p-5"
+      >
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-medium text-text-primary">{title}</h2>
+          <button
+            type="button"
+            aria-label={t("common.close")}
+            className={`${control} w-11`}
+            onClick={onClose}
+          >
+            <X size={18} />
+          </button>
+        </div>
+        {content}
+      </DialogContent>
+    </Dialog>
   );
 }

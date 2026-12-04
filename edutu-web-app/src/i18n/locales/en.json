@@ -434,6 +434,22 @@
     "deletedRequest": "Deletion requested. Our team will follow up by email."
   },
   "notifications": {
+    "filter": "Filter notifications",
+    "unread": "Unread",
+    "refresh": "Refresh notifications",
+    "reminders": "Reminder settings",
+    "settingsError": "Couldn’t load your reminder settings.",
+    "deadlineReminders": "Deadline reminders",
+    "goalReminders": "Goal reminders",
+    "opportunityAlerts": "Opportunity alerts",
+    "actionError": "Couldn’t save that change. Please try again.",
+    "loadError": "Couldn’t update your inbox.",
+    "deleteItem": "Delete notification: {{title}}",
+    "emptyUnread": "No unread notifications",
+    "emptyInbox": "No notifications yet",
+    "viewAll": "View all notifications",
+    "emptyHint": "Deadline reminders and opportunity alerts will appear here.",
+    "more": "Load more notifications",
     "title": "Notifications",
     "empty": "No new notifications",
     "markRead": "Mark as read",
@@ -743,8 +759,12 @@
           "fail": "Add at least one role, internship or volunteer position"
         },
         "experienceComplete": {
-          "pass": "Every role has a title, employer and start date",
-          "fail": "{{count}} role(s) are missing a title, employer or start date"
+          "pass": "Every role has a title, employer and timeline",
+          "fail": "{{count}} role(s) are missing a title, employer or start/end date"
+        },
+        "experienceEvidence": {
+          "pass": "Every role explains what you delivered",
+          "fail": "{{count}} role(s) need an achievement, outcome or responsibility"
         },
         "quantified": {
           "pass": "Your achievements carry numbers",

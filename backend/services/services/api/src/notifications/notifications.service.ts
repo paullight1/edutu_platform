@@ -4,6 +4,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
   Optional,
 } from "@nestjs/common";
 import axios from "axios";
@@ -29,7 +30,7 @@ import {
   notifications,
   profiles,
 } from "../db/schema";
-import { toDatabaseUserId, matchUserIdRef } from "../common/user-id";
+import { isUuid, toDatabaseUserId, matchUserIdRef } from "../common/user-id";
 import { isMobileCommunityPushEnabled } from "../common/community-push";
 import { deferForQuietHours, type QuietHours } from "../common/quiet-hours";
 import type {
@@ -190,6 +191,68 @@ export class NotificationsService {
     }
   }
 
+  async inboxPage(userId: string, filter: string, cursor?: string) {
+    if (filter !== "all" && filter !== "unread") {
+      throw new BadRequestException("Unknown notification filter.");
+    }
+    const owner = eq(notifications.userId, toDatabaseUserId(userId));
+    const unread = isNull(notifications.readAt);
+    const conditions = filter === "unread" ? [owner, unread] : [owner];
+    const created = sql`coalesce(${notifications.createdAt}, timestamp '1970-01-01')`;
+    if (cursor !== undefined) {
+      if (typeof cursor !== "string" || cursor.length !== 63) {
+        throw new BadRequestException("Invalid notification cursor.");
+      }
+      const parts = cursor.split("~");
+      const [time, id] = parts;
+      const parsed = new Date(time + "Z");
+      if (
+        parts.length !== 2 ||
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}$/.test(time) ||
+        !Number.isFinite(parsed.getTime()) ||
+        parsed.toISOString().slice(0, 23) !== time.slice(0, 23) ||
+        !isUuid(id)
+      ) {
+        throw new BadRequestException("Invalid notification cursor.");
+      }
+      conditions.push(
+        sql`(${created}, ${notifications.id}) < (${time}::timestamp, ${id}::uuid)`,
+      );
+    }
+
+    const limit = 20;
+    const [rows, [totals]] = await Promise.all([
+      db
+        .select({
+          id: notifications.id,
+          kind: notifications.kind,
+          title: notifications.title,
+          body: notifications.body,
+          severity: notifications.severity,
+          metadata: notifications.metadata,
+          createdAt: notifications.createdAt,
+          readAt: notifications.readAt,
+          // Retain PostgreSQL microseconds so a page boundary cannot skip a notification.
+          cursorTime: sql<string>`to_char(${created}, 'YYYY-MM-DD"T"HH24:MI:SS.US')`,
+        })
+        .from(notifications)
+        .where(and(...conditions))
+        .orderBy(desc(created), desc(notifications.id))
+        .limit(limit + 1),
+      db
+        .select({ count: count() })
+        .from(notifications)
+        .where(and(owner, unread)),
+    ]);
+    const page = rows.slice(0, limit);
+    const last = page[page.length - 1];
+    return {
+      items: page.map(({ cursorTime, ...item }) => item),
+      unreadCount: totals.count,
+      nextCursor: rows.length > limit ? `${last.cursorTime}~${last.id}` : null,
+    };
+  }
+
   async getSummary(userId: string, limit = 5) {
     const dbUserId = toDatabaseUserId(userId);
     const cappedLimit = Math.min(Number(limit) || 5, 20);
@@ -305,7 +368,9 @@ export class NotificationsService {
       this.logger.warn(
         `Notification preferences unavailable for ${dbUserId}: ${this.errorMessage(error)}`,
       );
-      return this.defaultPreferences(dbUserId);
+      throw new ServiceUnavailableException(
+        "Could not load reminder settings.",
+      );
     }
   }
 

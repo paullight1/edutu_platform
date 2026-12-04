@@ -7,12 +7,12 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { tailorApplicationCv } from "./application-cv-tailor";
 import { z } from "zod";
 import { AiService } from "../ai";
 import { CvEditorService } from "./cv-editor.service";
-import { toDatabaseUserId } from "../common/user-id";
+import { matchProfileUserId, toDatabaseUserId } from "../common/user-id";
 import { wrapUntrusted } from "../common/untrusted-text";
 import { db } from "../db";
 import { goals as goalsTable, opportunities, profiles } from "../db/schema";
@@ -20,7 +20,6 @@ import {
   AtsChecklistId,
   AtsChecklistItemDto,
   CVDataDto,
-  CVGoalContextDto,
   CVOpportunityContextDto,
   CVProfileContextDto,
   GenerateCVDraftDto,
@@ -446,7 +445,8 @@ export class CvService {
     try {
       const parsed = await this.aiService.generateJson({
         feature: "cv.draft",
-        prompt: this.buildDraftPrompt(userId, enriched, linkedIn),
+        sensitiveContent: true,
+        prompt: this.buildDraftPrompt(enriched, linkedIn),
         responseMimeType: "application/json",
         temperature: 0.2,
         metadata: { userId, linkedInImported: Boolean(linkedIn) },
@@ -458,17 +458,13 @@ export class CvService {
           linkedInImported: Boolean(linkedIn),
         };
       }
-    } catch (error) {
-      this.logger.warn(
-        `CV draft generation fell back to heuristic mode: ${error instanceof Error ? error.message : String(error)}`,
-      );
+    } catch {
+      this.logger.warn("CV draft generation fell back to heuristic mode.");
     }
 
     const fallbackCv = this.buildFallbackDraft(
       enriched.profile,
-      enriched.goals || [],
       enriched.currentCV,
-      enriched.prompt,
       enriched.linkedInUrl,
     );
     return {
@@ -620,7 +616,8 @@ export class CvService {
     try {
       const parsed = await this.aiService.generateJson({
         feature: "cv.tailor",
-        prompt: this.buildTailorPrompt(userId, dto, mode),
+        sensitiveContent: true,
+        prompt: this.buildTailorPrompt(dto, mode),
         responseMimeType: "application/json",
         temperature: 0.2,
         metadata: { userId, opportunityId: dto.opportunity?.id },
@@ -631,10 +628,8 @@ export class CvService {
           TailorResponseSchema.parse(stripNulls(parsed)),
         );
       }
-    } catch (error) {
-      this.logger.warn(
-        `CV tailoring fell back to heuristic mode: ${error instanceof Error ? error.message : String(error)}`,
-      );
+    } catch {
+      this.logger.warn("CV tailoring fell back to heuristic mode.");
     }
 
     return this.buildFallbackTailor(dto, mode);
@@ -651,6 +646,7 @@ export class CvService {
     try {
       const parsed = await this.aiService.generateJson({
         feature: "cv.coverLetter",
+        sensitiveContent: true,
         prompt: this.buildCoverLetterPrompt(cv, opportunity, mode),
         responseMimeType: "application/json",
         temperature: 0.5,
@@ -664,10 +660,8 @@ export class CvService {
         const letter = cover_letter.trim();
         if (letter) return { coverLetter: letter };
       }
-    } catch (error) {
-      this.logger.warn(
-        `Cover letter fell back to template mode: ${error instanceof Error ? error.message : String(error)}`,
-      );
+    } catch {
+      this.logger.warn("Cover letter fell back to template mode.");
     }
 
     return { coverLetter: this.buildFallbackCoverLetter(cv, opportunity) };
@@ -811,9 +805,14 @@ export class CvService {
     try {
       if (needsProfile) {
         const [row] = await db
-          .select()
+          .select({
+            fullName: profiles.fullName, email: profiles.email, country: profiles.country,
+            school: profiles.school, major: profiles.major, degree: profiles.degree,
+            interests: profiles.interests, skills: profiles.skills,
+          })
           .from(profiles)
-          .where(eq(profiles.userId, dbUserId))
+          .where(matchProfileUserId(profiles.userId, dbUserId))
+          .orderBy(sql`(${profiles.userId} = ${dbUserId}) asc`)
           .limit(1)
           .execute();
 
@@ -845,17 +844,14 @@ export class CvService {
           progress: row.progress ?? undefined,
         }));
       }
-    } catch (error) {
-      this.logger.warn(
-        `CV draft context enrichment skipped: ${error instanceof Error ? error.message : String(error)}`,
-      );
+    } catch {
+      this.logger.warn("CV draft context enrichment skipped.");
     }
 
     return enriched;
   }
 
   private buildDraftPrompt(
-    userId: string,
     dto: GenerateCVDraftDto,
     linkedIn?: LinkedInProfile | null,
   ) {
@@ -895,13 +891,11 @@ Return exactly:
 }
 
 Rules:
-- Do not invent fake employers, schools, dates, or achievements.
+- Use only stated qualifications. Interests and goals do not establish skills.
+- Do not invent employers, schools, dates, or achievements.
 - If information is missing, keep fields empty or use concise generic phrasing.
 - Optimize the summary and section emphasis toward scholarships, internships, jobs, and academic opportunities.
 - Keep skills specific and deduplicated.
-
-User id:
-${userId}
 
 Profile:
 ${JSON.stringify(dto.profile || {}, null, 2)}
@@ -920,7 +914,6 @@ ${dto.linkedInUrl || ""}${linkedInSection}`;
   }
 
   private buildTailorPrompt(
-    userId: string,
     dto: TailorCVDto,
     mode: "ats" | "human",
   ) {
@@ -1013,9 +1006,6 @@ Other rules:
   this opportunity near the top.
 - improvements: short, concrete statements of what you changed and why.
 
-User id:
-${userId}
-
 Current CV:
 ${JSON.stringify(dto.currentCV, null, 2)}
 
@@ -1053,8 +1043,8 @@ THE FORMULA — exactly 5 paragraphs, under 400 words total:
    concretely without fake numbers.
 4. Why THIS role/program specifically — what the candidate wants to do and
    learn here, tied to their real background.
-5. A short close with logistics (availability, location/timezone if relevant)
-   and a confident, friendly sign-off.
+5. A short close and a friendly sign-off. Mention availability, location, or
+   timezone only when the candidate explicitly supplied that information.
 
 Tone rules:
 - Human and direct. Use contractions (I'm, I've, that's).
@@ -1078,128 +1068,54 @@ ${JSON.stringify(opportunity, null, 2)}`;
     opportunity: OpportunityPromptContext,
   ) {
     const name = cv.header?.full_name?.trim() || "";
-    const org = opportunity.organization || "your team";
     const title = opportunity.title || "this opportunity";
-    const topRole = (cv.experience || []).find(
-      (item) => item.role || item.company,
-    );
-    const skills = (cv.skills || []).slice(0, 3).join(", ");
-
+    const role = cv.experience?.find((entry) => entry.role && entry.company);
+    const project = cv.projects?.find((entry) => entry.name && entry.description);
+    const skills = this.unique(cv.skills || []).slice(0, 3);
     const paragraphs = [
-      `${title}${opportunity.organization ? ` at ${org}` : ""} stood out to me${
-        opportunity.summary
-          ? ` because of what you're building: ${opportunity.summary.slice(0, 140).trim()}`
-          : " the moment I read the description"
-      }.`,
-      skills
-        ? `My background lines up with what you're asking for — I've worked hands-on with ${skills}, and I'm comfortable picking up whatever else the role needs.`
-        : `My background lines up with what you're asking for, and I'm comfortable picking up whatever else the role needs.`,
-      topRole
-        ? `Most recently${topRole.company ? ` at ${topRole.company}` : ""}, I ${
-            topRole.description?.trim()
-              ? topRole.description.trim().replace(/\.$/, "").toLowerCase()
-              : `worked as ${topRole.role || "part of the team"}`
-          }. That's the kind of work I'd bring here.`
-        : `I've focused on building real, verifiable results — the details are in my CV, and I'd love to walk you through them.`,
-      `This role specifically appeals to me because it's a chance to do that work where it matters most${
-        opportunity.organization ? ` — at ${org}` : ""
-      } — and to keep growing in the direction I've already started.`,
-      `I'm available to start promptly and happy to share anything else you need. Thanks for considering my application.${
-        name ? `\n\n${name}` : ""
-      }`,
+      "Dear selection team,",
+      `I'm applying for ${title}${opportunity.organization ? ` at ${opportunity.organization}` : ""}.`,
+      role && `My experience includes working as ${role.role} at ${role.company}.`,
+      role?.description?.trim() || (project && `${project.name}: ${project.description}`),
+      skills.length ? `My skills include ${skills.join(", ")}.` : "",
+      "Thank you for considering my application.",
+      name,
     ];
-
-    return paragraphs.join("\n\n");
+    return paragraphs.filter(Boolean).join("\n\n");
   }
 
   private buildFallbackDraft(
     profile?: CVProfileContextDto,
-    _goals: CVGoalContextDto[] = [],
     currentCV?: CVDataDto,
-    prompt?: string,
     linkedInUrl?: string,
   ): CVDataDto {
-    const mergedSkills = this.unique([
+    const skills = this.unique([
       ...(currentCV?.skills || []),
       ...(profile?.skills || []),
-      ...(profile?.interests || []),
     ]);
-
-    // One grammatical opening sentence — never "Motivated ... level ... targeting".
-    const role = profile?.field_of_study
-      ? `${profile.field_of_study} student`
-      : profile?.education_level
-        ? `${profile.education_level} student`
-        : "";
-    const who = role
-      ? `A focused ${role}`
-      : "A motivated, results-driven candidate";
-    const at = profile?.institution ? ` at ${profile.institution}` : "";
-    const target = prompt?.trim();
-    const baseSummary = target
-      ? `${who}${at}, currently pursuing ${target}.`
-      : `${who}${at} building a strong academic and professional profile.`;
-    const summary = [
-      currentCV?.summary || baseSummary,
-      mergedSkills.length
-        ? `Core strengths: ${mergedSkills.slice(0, 4).join(", ")}.`
-        : "",
-    ]
-      .filter(Boolean)
-      .join(" ");
+    const hasEducation = profile?.institution || profile?.field_of_study || profile?.education_level;
+    const profileEducation = hasEducation ? [{
+      id: "edu-1",
+      institution: profile?.institution || "",
+      degree: profile?.education_level || "",
+      field: profile?.field_of_study || "",
+    }] : [];
 
     return {
+      ...currentCV,
       header: {
+        ...currentCV?.header,
         full_name: currentCV?.header?.full_name || profile?.full_name || "",
         email: currentCV?.header?.email || profile?.email || "",
-        phone: currentCV?.header?.phone || "",
-        location:
-          currentCV?.header?.location ||
-          profile?.location ||
-          profile?.country ||
-          "",
+        location: currentCV?.header?.location || profile?.location || profile?.country || "",
         linkedin: currentCV?.header?.linkedin || linkedInUrl || "",
-        portfolio: currentCV?.header?.portfolio || "",
-        website: currentCV?.header?.website || "",
       },
-      summary,
-      // Integrity: never fabricate employers/roles. Reuse only what the user has,
-      // otherwise a single clearly-labelled placeholder they must replace.
-      experience: currentCV?.experience?.length
-        ? currentCV.experience
-        : [
-            {
-              id: "exp-1",
-              company: "",
-              role: "",
-              description:
-                "[Add your experience here] — replace this with a real role, internship, or volunteer position, including what you actually did.",
-              highlights: [],
-            },
-          ],
-      education: currentCV?.education?.length
-        ? currentCV.education
-        : [
-            {
-              id: "edu-1",
-              institution: profile?.institution || "",
-              degree: profile?.education_level || "Student",
-              field: profile?.field_of_study || "",
-            },
-          ],
-      skills: mergedSkills,
+      summary: currentCV?.summary || (skills.length ? `Skills include ${skills.slice(0, 4).join(", ")}.` : ""),
+      skills,
+      education: currentCV?.education?.length ? currentCV.education : profileEducation,
+      experience: currentCV?.experience || [],
       projects: currentCV?.projects || [],
-      // Integrity: never invent awards. Keep real ones; otherwise a placeholder.
-      achievements: currentCV?.achievements?.length
-        ? currentCV.achievements
-        : [
-            {
-              id: "ach-1",
-              title: "",
-              description:
-                "[Add an achievement here] — list a real award, certification, or accomplishment you have earned.",
-            },
-          ],
+      achievements: currentCV?.achievements || [],
     };
   }
 
@@ -1318,44 +1234,28 @@ ${JSON.stringify(opportunity, null, 2)}`;
       ...(dto.opportunity.skills || []),
       ...(dto.opportunity.requirements || []),
       ...(dto.opportunity.tags || []),
-      dto.opportunity.category,
-      dto.opportunity.organization,
-      dto.opportunity.title,
     ]);
-
     const currentSkills = this.unique(dto.currentCV.skills || []);
-    const matchedKeywords = currentSkills.filter((skill) =>
-      opportunityKeywords.some((keyword) =>
-        keyword.toLowerCase().includes(skill.toLowerCase()),
-      ),
-    );
-    const missingKeywords = opportunityKeywords.filter(
-      (keyword) =>
-        !currentSkills.some((skill) =>
-          keyword.toLowerCase().includes(skill.toLowerCase()),
-        ),
-    );
-
+    // Keep punctuation inside skill names (C++, C#, .NET) and match complete words.
+    const words = (value: string) => value.toLowerCase().match(/[.\p{L}\p{N}+#]+/gu) || [];
+    const phrase = (value: string) => ` ${words(value).map(word => word.replace(/\.$/, "")).filter(Boolean).join(" ")} `;
+    const mentions = (keyword: string, skill: string) => {
+      const subject = phrase(skill);
+      return subject.trim().length > 0 && phrase(keyword).includes(subject);
+    };
+    const matchedKeywords = currentSkills.filter(skill => opportunityKeywords.some(keyword => mentions(keyword, skill)));
+    const missingKeywords = opportunityKeywords.filter(keyword => !currentSkills.some(skill => mentions(keyword, skill)));
+    const target = `Targeting ${dto.opportunity.title || "this opportunity"}${dto.opportunity.organization ? ` at ${dto.opportunity.organization}` : ""}.`;
+    const strengths = matchedKeywords.length ? `Relevant strengths include ${matchedKeywords.slice(0, 4).join(", ")}.` : "";
+    const original = dto.currentCV.summary?.trim() || "";
     const tailoredSummary = [
-      `Targeting ${dto.opportunity.title || "this opportunity"}${dto.opportunity.organization ? ` at ${dto.opportunity.organization}` : ""}.`,
-      dto.currentCV.summary || "",
-      matchedKeywords.length
-        ? `Relevant strengths include ${matchedKeywords.slice(0, 4).join(", ")}.`
-        : "",
-    ]
-      .filter(Boolean)
-      .join(" ");
-
-    const matchScore = Math.min(
-      100,
-      Math.max(
-        35,
-        Math.round(
-          (matchedKeywords.length / Math.max(opportunityKeywords.length, 1)) *
-            100,
-        ) + 35,
-      ),
-    );
+      original.startsWith(target) ? "" : target,
+      original,
+      strengths && !original.endsWith(strengths) ? strengths : "",
+    ].filter(Boolean).join(" ");
+    const matchScore = opportunityKeywords.length
+      ? Math.round(100 * (opportunityKeywords.length - missingKeywords.length) / opportunityKeywords.length)
+      : 0;
 
     return {
       tailored_cv: {
@@ -1371,10 +1271,12 @@ ${JSON.stringify(opportunity, null, 2)}`;
         `Tailored the summary toward ${dto.opportunity.title || "the target role"}.`,
         matchedKeywords.length
           ? `Emphasized matched skills: ${matchedKeywords.slice(0, 4).join(", ")}.`
-          : "Add more directly relevant skills or project keywords.",
+          : "Review the posting and highlight any relevant skills you have used.",
         missingKeywords.length
           ? `Review missing areas: ${missingKeywords.slice(0, 5).join(", ")}.`
-          : "Good keyword coverage for this opportunity.",
+          : opportunityKeywords.length
+            ? "Your listed skills cover the published keywords."
+            : "This listing supplies no skill keywords to compare. Read its description to assess the fit.",
       ],
       matched_keywords: matchedKeywords,
       missing_keywords: missingKeywords.slice(0, 10),

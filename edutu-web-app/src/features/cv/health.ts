@@ -3,7 +3,8 @@ import type { CVData, CVTemplateDesign } from "./types";
 /**
  * CV Health — a deterministic audit of a CV against the things that actually
  * get applications rejected: missing contact details, unparseable or reversed
- * dates, achievement bullets with no numbers, a document that runs long.
+ * dates, roles without evidence, achievement bullets with no numbers, and a
+ * document that runs long.
  *
  * Deliberately a pure function with no network and no AI: it must be instant,
  * work offline, and produce the same answer twice so the score doesn't jitter
@@ -55,11 +56,41 @@ export function parseCvDate(value?: string | null): number | null {
   const raw = (value || "").trim();
   if (!raw) return null;
 
-  const iso = raw.match(/^(\d{4})-(\d{1,2})/);
-  if (iso) return Number(iso[1]) * 12 + (Number(iso[2]) - 1);
+  const iso = raw.match(/^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?$/);
+  if (iso) {
+    const year = Number(iso[1]);
+    const month = Number(iso[2]);
+    const day = iso[3] ? Number(iso[3]) : null;
+    const daysInMonth = [
+      31,
+      year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28,
+      31,
+      30,
+      31,
+      30,
+      31,
+      31,
+      30,
+      31,
+      30,
+      31,
+    ];
+    if (
+      month < 1 ||
+      month > 12 ||
+      (day !== null && (day < 1 || day > daysInMonth[month - 1]))
+    ) {
+      return null;
+    }
+    return year * 12 + (month - 1);
+  }
 
   const slash = raw.match(/^(\d{1,2})\/(\d{4})$/);
-  if (slash) return Number(slash[2]) * 12 + (Number(slash[1]) - 1);
+  if (slash) {
+    const month = Number(slash[1]);
+    if (month < 1 || month > 12) return null;
+    return Number(slash[2]) * 12 + (month - 1);
+  }
 
   const MONTHS = [
     "jan",
@@ -162,7 +193,11 @@ export function analyzeCv(
   add("experience", experience.length > 0, "critical", "experience", 14);
 
   const incompleteRoles = experience.filter(
-    (item) => !item.role || !item.company || !item.start_date,
+    (item) =>
+      !item.role?.trim() ||
+      !item.company?.trim() ||
+      !item.start_date?.trim() ||
+      (!item.current && !item.end_date?.trim()),
   ).length;
   add("experienceComplete", incompleteRoles === 0, "warning", "experience", 8, {
     count: incompleteRoles,
@@ -175,6 +210,20 @@ export function analyzeCv(
     .map((line) => line.trim())
     .filter(Boolean);
   const unquantified = bulletTexts.filter((line) => !hasMetric(line)).length;
+  const missingEvidence = experience.filter(
+    (item) =>
+      ![item.description || "", ...(item.highlights || [])].some((line) =>
+        line.trim(),
+      ),
+  ).length;
+  add(
+    "experienceEvidence",
+    missingEvidence === 0,
+    "warning",
+    "experience",
+    8,
+    { count: missingEvidence },
+  );
   add(
     "quantified",
     bulletTexts.length === 0 || unquantified === 0,

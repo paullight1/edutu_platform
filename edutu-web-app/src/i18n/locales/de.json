@@ -415,6 +415,22 @@
         "deletedRequest": "Löschung beantragt. Unser Team meldet sich per E-Mail."
     },
     "notifications": {
+        "filter": "Benachrichtigungen filtern",
+        "unread": "Ungelesen",
+        "refresh": "Benachrichtigungen aktualisieren",
+        "reminders": "Erinnerungseinstellungen",
+        "settingsError": "Die Erinnerungseinstellungen konnten nicht geladen werden.",
+        "deadlineReminders": "Fristerinnerungen",
+        "goalReminders": "Zielerinnerungen",
+        "opportunityAlerts": "Hinweise auf Angebote",
+        "actionError": "Die Änderung konnte nicht gespeichert werden. Bitte erneut versuchen.",
+        "loadError": "Der Posteingang konnte nicht aktualisiert werden.",
+        "deleteItem": "Benachrichtigung löschen: {{title}}",
+        "emptyUnread": "Keine ungelesenen Benachrichtigungen",
+        "emptyInbox": "Noch keine Benachrichtigungen",
+        "viewAll": "Alle Benachrichtigungen anzeigen",
+        "emptyHint": "Hier erscheinen Fristerinnerungen und Hinweise auf neue Angebote.",
+        "more": "Weitere Benachrichtigungen laden",
         "title": "Benachrichtigungen",
         "empty": "Keine neuen Benachrichtigungen",
         "markRead": "Als gelesen markieren",
@@ -787,8 +803,12 @@
                     "fail": "Mindestens eine Stelle, ein Praktikum oder Ehrenamt ergänzen"
                 },
                 "experienceComplete": {
-                    "pass": "Jede Stelle enthält Titel, Arbeitgeber und Beginn",
-                    "fail": "Bei {{count}} Stellen fehlen Titel, Arbeitgeber oder Beginn."
+                    "pass": "Jede Stelle enthält Titel, Arbeitgeber und Zeitraum",
+                    "fail": "Bei {{count}} Stelle(n) fehlen Titel, Arbeitgeber oder Beginn/Ende."
+                },
+                "experienceEvidence": {
+                    "pass": "Jede Stelle erklärt, was du geleistet hast",
+                    "fail": "Bei {{count}} Stelle(n) fehlt ein Ergebnis, Erfolg oder Verantwortungsbereich."
                 },
                 "quantified": {
                     "pass": "Erfolge mit Zahlen belegt",

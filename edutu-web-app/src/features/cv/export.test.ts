@@ -26,3 +26,12 @@ it("exports research and publications even when switching to a general template"
     "Malaria study",
   );
 });
+
+it("reads the exported sections in design order with empty sections omitted", () => {
+  const text = buildCVText({ data_json: {
+    skills: [],
+    summary: "I analyze campus surveys.",
+    header: { full_name: "Test Learner", email: "learner@example.test" },
+  } });
+  expect(text).toBe("Test Learner\nlearner@example.test\n\nSummary\nI analyze campus surveys.");
+});

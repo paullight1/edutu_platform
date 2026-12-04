@@ -26,6 +26,7 @@ vi.mock("../../hooks/usePaywall", () => ({
 vi.mock("./CvPreview", () => ({ CvPreview: () => <div aria-label="CV preview pages" /> }));
 vi.mock("./CvExportActions", () => ({ CvPdfDownload: () => <button>Download PDF</button> }));
 import CvPage from "./CvPage";
+import type { EditorCv } from "./api";
 const cv = {
   id: "cv1",
   name: "Research CV",
@@ -37,7 +38,7 @@ const cv = {
   },
   templateId: "academic-research",
   updatedAt: "2026-10-01T00:00:00Z",
-  source: "mobile",
+  source: "mobile" as const,
 };
 beforeEach(() => {
   billing.isPro = false;
@@ -154,6 +155,69 @@ it("does not render a redundant empty-state panel when there are no saved CVs", 
   await screen.findByText("Start with a template");
   expect(screen.queryByText("Your next opportunity starts here")).not.toBeInTheDocument();
   expect(screen.queryByText("Create your first CV. Keep versions for different applications.")).not.toBeInTheDocument();
+});
+
+it("offers a retry when CV storage is temporarily unavailable", async () => {
+  let attempts = 0;
+  request.mockImplementation((path: string) => {
+    if (path !== "/cv/editor") return Promise.reject(new Error("Unavailable"));
+    attempts += 1;
+    return attempts === 1
+      ? Promise.reject(new Error("CV storage is unavailable"))
+      : Promise.resolve([cv]);
+  });
+  render(<MemoryRouter><CvPage /></MemoryRouter>);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("CV storage is unavailable");
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("button", { name: "Preview Research CV" })).toBeInTheDocument();
+  expect(attempts).toBe(2);
+});
+
+it("does not offer a load retry for library action failures", async () => {
+  request.mockImplementation((path: string, options?: RequestInit) => {
+    if (path === "/cv/editor" && !options?.method) return Promise.resolve([cv]);
+    if (path === "/cv/editor" && options?.method === "POST") {
+      return Promise.reject(new Error("Could not duplicate this CV"));
+    }
+    return Promise.reject(new Error("Unavailable"));
+  });
+  render(<MemoryRouter><CvPage /></MemoryRouter>);
+
+  fireEvent.click(await screen.findByText("Duplicate"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not duplicate this CV");
+  expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+});
+
+it("locks the editor while reloading a saved version", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  let resolveReload!: (value: EditorCv) => void;
+  const reload = new Promise<EditorCv>((resolve) => { resolveReload = resolve; });
+  request.mockImplementation((path: string, options?: RequestInit) => {
+    if (path === "/cv/editor" && !options?.method) return Promise.resolve([cv]);
+    if (path === "/cv/editor/cv1" && options?.method === "PATCH") {
+      return Promise.reject(new Error("This CV changed on another device"));
+    }
+    if (path === "/cv/editor/cv1" && !options?.method) return reload;
+    return Promise.reject(new Error("Unavailable"));
+  });
+  render(<MemoryRouter><CvPage /></MemoryRouter>);
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("CV name"), { target: { value: "Keep my edit" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save CV" }));
+    await screen.findByText("This CV changed on another device");
+
+    fireEvent.click(screen.getByRole("button", { name: "Reload saved version" }));
+    expect(screen.getByLabelText("CV name")).toHaveValue("Keep my edit");
+    expect(screen.getByLabelText("CV name")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Close" })).toBeDisabled();
+
+    await act(async () => { resolveReload({ ...cv, name: "Server CV" }); });
+    expect(await screen.findByLabelText("CV name")).toHaveValue("Server CV");
+  } finally {
+    confirm.mockRestore();
+  }
 });
 
 it("submits LinkedIn PDF or ZIP files to the import endpoint and opens the review draft", async () => {
