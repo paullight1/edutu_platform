@@ -320,7 +320,7 @@ describe("AppWorkspaceShell", () => {
     expect(screen.getByRole("status")).toHaveTextContent("/app/documents");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Go back" }));
+    fireEvent.click(within(screen.getByRole("banner")).getByRole("button", { name: "Back" }));
     expect(screen.getByRole("dialog", { name: "More" })).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("/app/opportunities?category=programs");
     fireEvent.click(screen.getByRole("button", { name: "Close menu" }));

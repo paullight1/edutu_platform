@@ -1,7 +1,7 @@
 import { WorkspaceIllustration } from "../workspace/WorkspaceIllustration";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Bell, BellOff, Plus, Search } from "lucide-react";
+import { Bell, BellOff, Plus } from "lucide-react";
 import { FeaturePage, Loading, errorMessage, json, useProductSession } from "../workspace/shared";
 import { WorkspaceDialog, ToolError } from "../workspace/WorkspaceDialog";
 import WebPushSettings from "../../components/WebPushSettings";

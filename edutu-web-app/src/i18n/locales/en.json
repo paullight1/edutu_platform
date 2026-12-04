@@ -617,6 +617,35 @@
       "banner": "Complete your profile to unlock personalized recommendations and better opportunities."
     }
   },
+  "walletCatalog": {
+    "weekly": "Weekly",
+    "monthly": "Monthly",
+    "yearly": "Yearly",
+    "subscriptions": "Subscriptions",
+    "passes": "Passes",
+    "credits": "Credits",
+    "options": "Billing option",
+    "choose": "Choose a product",
+    "creditsAmount": "{{count}} credits",
+    "duration": "{{count}} days of access",
+    "recurs": "Renews {{cadence}}. Manage or cancel through the billing provider.",
+    "automatic": "Renews automatically. Manage or cancel through the billing provider.",
+    "once": "One-time payment. No automatic renewal.",
+    "resume": "Resume checkout",
+    "checkout": "Continue to checkout",
+    "pending": "Return to pending checkout"
+  },
+  "tracker": {
+    "title": "Application tracker",
+    "viewAll": "All applications",
+    "fewer": "Show fewer",
+    "more": "Show {{count}} more",
+    "prepare": "Continue your draft",
+    "interview": "Update interview progress",
+    "confirm": "Confirm whether you submitted",
+    "closed": "Review the past deadline",
+    "unavailable": "Application updates are unavailable."
+  },
   "guidanceHome": {
     "eyebrow": "Your next step",
     "loading": "Loading your next step",

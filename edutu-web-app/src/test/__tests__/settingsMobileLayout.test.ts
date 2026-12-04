@@ -13,10 +13,10 @@ describe("settings mobile presentation", () => {
     const push = source("WebPushSettings.tsx");
     const reminder = source("ReminderSettings.tsx");
 
-    expect(page).toContain("Preferences");
-    expect(page).toContain("Notifications");
+    expect(page).toContain('t("settings.preferences")');
+    expect(page).toContain('t("settings.sections.notifications")');
     expect(page).not.toContain("shadow-soft");
-    expect(member).toContain("Danger zone");
+    expect(member).toContain('t("settings.danger")');
     expect(member).not.toContain("uppercase tracking-[0.18em]");
     expect(push).toContain('role="switch"');
     expect(push).toContain("min-h-11 w-full");

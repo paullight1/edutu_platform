@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { registerReleaseDraftSaver } from "../lib/releaseSafety";
 import { useAuth as useClerkAuth } from "@clerk/clerk-react";
-import { useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import { Link, useSearchParams, useNavigate } from "react-router-dom";
 import {
   ArrowRight,
   Calendar,
@@ -39,6 +40,7 @@ import {
   APPLICATION_PIPELINE,
   addApplicationReflection,
   fetchAnswerBankCount,
+  getApplication,
   getApplicationHistory,
   getApplicationPage,
   getApplicationOpportunityIds,
@@ -205,6 +207,14 @@ function PipelineStepper({ status }: { status: RecordedStatus }) {
 }
 
 export default function ApplicationsPage() {
+  const [params] = useSearchParams();
+  const { user } = useAppAuth();
+  const id = params.get("id");
+  return <ApplicationTracker key={JSON.stringify([user?.id, id])} focusedId={id} />;
+}
+
+function ApplicationTracker({ focusedId }: { focusedId: string | null }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const { getToken } = useClerkAuth();
   const tokenGetter = useRef(getToken);
@@ -328,6 +338,11 @@ export default function ApplicationsPage() {
     setLoadError(null);
     try {
       const token = await resolveToken();
+      if (focusedId) {
+        const record = await getApplication(focusedId, user.id, token);
+        if (!controller.signal.aborted) setApplications([record]);
+        return;
+      }
       const page = await getApplicationPage(user.id, token, {
         signal: controller.signal,
         q: searchQuery,
@@ -347,7 +362,7 @@ export default function ApplicationsPage() {
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
-  }, [resolveToken, user?.id, searchQuery, filter]);
+  }, [resolveToken, user?.id, searchQuery, filter, focusedId]);
 
   const loadMore = async () => {
     if (
@@ -675,6 +690,7 @@ export default function ApplicationsPage() {
       );
       setConfirmingId(null);
       setConfirmingUnconfirmedId(null);
+      if (focusedId) navigate("/app/applications", { replace: true });
     } catch (deleteError) {
       if (deleteError instanceof ProductApiError && deleteError.code === 'auto_apply_unconfirmed') {
         setConfirmingUnconfirmedId(application.id);
@@ -740,7 +756,10 @@ export default function ApplicationsPage() {
             />
           ) : null}
 
-          {applications.length > 0 ? (
+          {focusedId && <Link to="/app/applications" className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-brand focus-visible:outline">
+            <ChevronLeft size={16} aria-hidden="true" className="rtl:rotate-180" />{t("tracker.viewAll")}
+          </Link>}
+          {!focusedId && applications.length > 0 ? (
             <section className={`${error ? "mt-5" : ""} mb-5`}>
               <h1 className="mb-1 font-display text-xl font-semibold tracking-tight text-text-primary">
                 Application pipeline
@@ -787,7 +806,7 @@ export default function ApplicationsPage() {
           {/* Contextual opt-in: only asked once there is a live pipeline worth
             being nudged about. Renders nothing when push is unavailable,
             blocked, already on, or previously dismissed. */}
-          {!loading && applications.length > 0 ? (
+          {!focusedId && !loading && applications.length > 0 ? (
             <WebPushPrompt
               promptId="applications"
               title="Get told when it's time to follow up"
@@ -801,7 +820,7 @@ export default function ApplicationsPage() {
               error && (loading || applications.length === 0) ? "mt-5" : ""
             }
           >
-            <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+            {!focusedId && <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
               <div className="relative max-w-xl flex-1">
                 <Search
                   className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-muted"
@@ -856,7 +875,7 @@ export default function ApplicationsPage() {
                   </div>
                 ) : null}
               </div>
-            </div>
+            </div>}
 
             {loading && applications.length === 0 ? (
               <div

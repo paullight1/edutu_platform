@@ -14,7 +14,7 @@ vi.mock("@clerk/clerk-react", () => ({
   useAuth: () => ({ userId: "learner-1" }),
 }));
 vi.mock("./CoachPage", () => ({
-  default: ({ onReady }: { onReady: (ready: boolean) => void }) => {
+  default: function MockCoachPage({ onReady }: { onReady: (ready: boolean) => void }) {
     useEffect(() => {
       onReady(true);
     }, [onReady]);

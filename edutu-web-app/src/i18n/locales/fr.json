@@ -598,6 +598,35 @@
             "banner": "Complétez votre profil pour débloquer des recommandations personnalisées et de meilleures opportunités."
         }
     },
+    "walletCatalog": {
+        "weekly": "Hebdomadaire",
+        "monthly": "Mensuel",
+        "yearly": "Annuel",
+        "subscriptions": "Abonnements",
+        "passes": "Pass",
+        "credits": "Crédits",
+        "options": "Facturation",
+        "choose": "Choisir une offre",
+        "creditsAmount": "{{count}} crédits",
+        "duration": "Accès de {{count}} jours",
+        "recurs": "Renouvellement {{cadence}}. Gérez ou annulez auprès du prestataire de paiement.",
+        "automatic": "Renouvellement automatique. Gérez ou annulez auprès du prestataire de paiement.",
+        "once": "Paiement unique sans renouvellement automatique.",
+        "resume": "Reprendre le paiement",
+        "checkout": "Continuer vers le paiement",
+        "pending": "Revenir au paiement en attente"
+    },
+    "tracker": {
+        "title": "Suivi des candidatures",
+        "viewAll": "Toutes les candidatures",
+        "fewer": "Afficher moins",
+        "more": "Afficher la suite ({{count}})",
+        "prepare": "Continuer le brouillon",
+        "interview": "Mettre à jour l’entretien",
+        "confirm": "Confirmer l’envoi de la candidature",
+        "closed": "Vérifier l’échéance passée",
+        "unavailable": "Les mises à jour des candidatures sont indisponibles."
+    },
     "guidanceHome": {
         "eyebrow": "Votre prochaine étape",
         "loading": "Chargement de votre prochaine étape",

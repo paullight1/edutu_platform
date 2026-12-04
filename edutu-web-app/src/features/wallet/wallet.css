@@ -1,8 +1,8 @@
 .wallet-page > section + section {
-  @apply mt-6 border-t border-subtle pt-5;
+  @apply mt-3 border-t border-border-subtle pt-3;
 }
 .wallet-page h2 {
-  @apply text-lg font-medium tracking-tight;
+  @apply text-base font-medium tracking-tight;
 }
 .wallet-heading,
 .wallet-line {
@@ -12,13 +12,13 @@
   @apply items-center;
 }
 .wallet-balances {
-  @apply mt-1 grid grid-cols-2 border-y border-subtle bg-surface-layer py-4;
+  @apply mt-1 grid grid-cols-2 border-y border-border-subtle bg-surface py-2;
 }
 .wallet-balances > div + div {
-  @apply border-l border-subtle;
+  @apply border-l border-border-subtle;
 }
 .wallet-list li + li {
-  @apply border-t border-subtle;
+  @apply border-t border-border-subtle;
 }
 .wallet-balances > div {
   @apply min-w-0 px-4;
@@ -30,7 +30,7 @@
   @apply text-sm leading-5 text-text-secondary;
 }
 .wallet-balances dd {
-  @apply mt-1 text-2xl font-medium tracking-tight tabular-nums;
+  @apply mt-0.5 text-xl font-medium tracking-tight tabular-nums;
 }
 .wallet-links,
 .wallet-meta {
@@ -43,10 +43,10 @@
   @apply inline-flex min-h-11 items-center gap-2 text-sm font-medium text-brand hover:underline disabled:text-text-muted;
 }
 .wallet-details {
-  @apply border-t border-subtle text-sm;
+  @apply border-t border-border-subtle text-sm;
 }
 .wallet-details summary {
-  @apply min-h-11 cursor-pointer content-center py-3 font-medium;
+  @apply min-h-11 cursor-pointer content-center py-2 font-medium;
 }
 .wallet-details p {
   @apply mb-2;
@@ -55,7 +55,7 @@
   @apply text-brand underline underline-offset-2;
 }
 .wallet-message {
-  @apply my-2 border-l-2 border-subtle bg-surface-layer px-3 py-2 text-sm;
+  @apply my-2 border-l-2 border-border-subtle bg-surface px-3 py-2 text-sm;
 }
 .wallet-page h2 + .wallet-muted,
 .wallet-page h2 + p {
@@ -77,7 +77,7 @@
 .wallet-purchase {
   @apply mt-3 min-h-11 rounded-[6px] bg-brand px-4 text-sm font-medium text-white disabled:bg-surface-elevated disabled:text-text-muted;
 }
-.wallet-page :is(a, button, summary):focus-visible {
+.wallet-page :is(a, button, summary, input, select):focus-visible {
   @apply outline outline-2 outline-offset-2 outline-brand;
 }
 .wallet-page button:enabled:active {
@@ -87,4 +87,41 @@
   .wallet-page button {
     transition: transform 100ms;
   }
+}
+.wallet-catalog-filter {
+  @apply flex min-h-11 items-center justify-between gap-3 text-sm text-text-secondary;
+}
+.wallet-catalog-filter select {
+  @apply min-h-11 max-w-[65%] bg-transparent px-2 font-medium text-text-primary;
+}
+.wallet-catalog-filter option {
+  @apply bg-surface text-text-primary;
+}
+.wallet-options {
+  @apply mt-1 min-w-0 border-y border-border-subtle;
+}
+.wallet-option {
+  @apply grid min-h-12 cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 px-2 py-2 text-sm;
+  overflow-wrap: anywhere;
+}
+.wallet-option + .wallet-option {
+  @apply border-t border-border-subtle;
+}
+.wallet-option:has(:checked) {
+  @apply bg-surface-brand;
+}
+.wallet-option input {
+  @apply size-4 accent-brand;
+}
+.wallet-option small, .wallet-terms {
+  @apply text-xs leading-5 text-text-secondary;
+}
+.wallet-terms {
+  @apply mt-2;
+}
+.wallet-price {
+  @apply font-medium tabular-nums;
+}
+.wallet-catalog .wallet-purchase {
+  @apply mt-2 w-full sm:w-auto;
 }

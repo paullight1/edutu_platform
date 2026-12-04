@@ -598,6 +598,35 @@
             "banner": "Vervollständige dein Profil, um personalisierte Empfehlungen und bessere Möglichkeiten freizuschalten."
         }
     },
+    "walletCatalog": {
+        "weekly": "Wöchentlich",
+        "monthly": "Monatlich",
+        "yearly": "Jährlich",
+        "subscriptions": "Abonnements",
+        "passes": "Pässe",
+        "credits": "Guthaben",
+        "options": "Abrechnung",
+        "choose": "Angebot auswählen",
+        "creditsAmount": "{{count}} Credits",
+        "duration": "{{count}} Tage Zugang",
+        "recurs": "Verlängerung: {{cadence}}. Verwaltung und Kündigung beim Zahlungsanbieter.",
+        "automatic": "Automatische Verlängerung. Verwaltung und Kündigung beim Zahlungsanbieter.",
+        "once": "Einmalzahlung ohne automatische Verlängerung.",
+        "resume": "Zahlung fortsetzen",
+        "checkout": "Weiter zur Kasse",
+        "pending": "Zur ausstehenden Zahlung"
+    },
+    "tracker": {
+        "title": "Bewerbungsübersicht",
+        "viewAll": "Alle Bewerbungen",
+        "fewer": "Weniger anzeigen",
+        "more": "Weitere anzeigen ({{count}})",
+        "prepare": "Entwurf fortsetzen",
+        "interview": "Interviewstatus aktualisieren",
+        "confirm": "Bestätigen, ob du die Bewerbung eingereicht hast",
+        "closed": "Abgelaufene Frist prüfen",
+        "unavailable": "Bewerbungsaktualisierungen sind derzeit nicht verfügbar."
+    },
     "guidanceHome": {
         "eyebrow": "Dein nächster Schritt",
         "loading": "Dein nächster Schritt wird geladen",

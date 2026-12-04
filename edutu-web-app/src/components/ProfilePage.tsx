@@ -253,7 +253,7 @@ export default function ProfilePage() {
   const statusRef = useRef<HTMLDivElement | null>(null);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [baseline, setBaseline] = useState<string | null>(null);
-  const baselinePendingRef = useRef(false);
+  const [baselinePending, setBaselinePending] = useState(false);
 
   const formSnapshot = useMemo(
     () =>
@@ -292,10 +292,10 @@ export default function ProfilePage() {
   // reading it from an effect keeps the comparison in sync with what the
   // member actually sees in the inputs.
   useEffect(() => {
-    if (!baselinePendingRef.current) return;
-    baselinePendingRef.current = false;
+    if (!baselinePending) return;
+    setBaselinePending(false);
     setBaseline(formSnapshot);
-  });
+  }, [baselinePending, formSnapshot]);
 
   useEffect(
     () => () => {
@@ -368,7 +368,7 @@ export default function ProfilePage() {
       setSkillsText(
         Array.isArray(nextProfile.skills) ? nextProfile.skills.join(", ") : "",
       );
-      baselinePendingRef.current = true;
+      setBaselinePending(true);
     },
     [clerkUser?.fullName, clerkUser?.primaryEmailAddress?.emailAddress, user?.email, user?.name],
   );
@@ -386,7 +386,7 @@ export default function ProfilePage() {
         user?.email ||
         "",
     );
-    baselinePendingRef.current = true;
+    setBaselinePending(true);
   }, [clerkUser, user?.email, user?.name]);
 
   const loadProfile = useCallback(async () => {

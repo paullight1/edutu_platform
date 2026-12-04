@@ -238,7 +238,6 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
       user,
       onOpportunityClick,
       onViewAllOpportunities,
-      onNavigate,
       onboardingProfile,
       embeddedDesktopShell = false,
       releaseUpdateNotice,
@@ -293,6 +292,8 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
     const [opportunityHomeState, setOpportunityHomeState] = useState<
       "loading" | "ready" | "error"
     >("loading");
+    const [applicationsFailed, setApplicationsFailed] = useState(false);
+    const [applicationsAttempt, setApplicationsAttempt] = useState(0);
     const guidanceHomeEnabled =
       import.meta.env.VITE_GUIDANCE_HOME_ENABLED !== "false";
 
@@ -498,7 +499,7 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
     }, []);
 
     const [profileResult, setProfileResult] = useState<{ owner: string; profile: BackendProfile | null } | null>(null);
-    const profileRequest = useRef(0);
+    const profileRequest = useRef({ version: 0 }).current;
     const backendProfile = profileResult?.owner === user?.id ? profileResult?.profile : null;
     const completeness = backendProfile?.completeness;
     const profileScore = completeness && {
@@ -579,17 +580,17 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
     }, [googleSignupWelcome, location.hash, location.pathname, location.search, profilePromptSessionId, routerNavigate]);
 
     const refreshProfileCompleteness = useCallback(async () => {
-      const version = ++profileRequest.current;
+      const version = ++profileRequest.version;
       const owner = user?.id;
       if (!owner) return;
       try {
         const token = await getProductApiToken(getToken);
         const profile = token ? await fetchBackendProfile(token) : null;
-        if (version === profileRequest.current) setProfileResult({ owner, profile });
+        if (version === profileRequest.version) setProfileResult({ owner, profile });
       } catch {
-        if (version === profileRequest.current) setProfileResult({ owner, profile: null });
+        if (version === profileRequest.version) setProfileResult({ owner, profile: null });
       }
-    }, [getToken, user?.id]);
+    }, [getToken, user?.id, profileRequest]);
 
     const completeProfileOnboarding = useCallback(() => {
       dismissProfileCompletionPrompt();
@@ -646,8 +647,8 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
 
     useEffect(() => {
       void refreshProfileCompleteness();
-      return () => { profileRequest.current++; };
-    }, [refreshProfileCompleteness]);
+      return () => { profileRequest.version++; };
+    }, [profileRequest, refreshProfileCompleteness]);
 
     const personalizedUserId = user?.id;
     const userCourseOfStudy = user?.courseOfStudy;
@@ -758,17 +759,45 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
       let current = true;
       const userId = user?.id;
       setBookmarks([]);
-      setApplications([]);
       if (!userId) return;
       const token = getProductApiToken(getToken);
       void token.then(value => getBookmarks(userId, value))
         .then(rows => { if (current) setBookmarks(rows); })
         .catch(error => console.error("Failed to load bookmarks:", error));
-      void token.then(value => getApplications(userId, value))
-        .then(rows => { if (current) setApplications(rows); })
-        .catch(error => console.error("Failed to load applications:", error));
       return () => { current = false; };
     }, [getToken, user?.id]);
+
+    useEffect(() => {
+      const userId = user?.id;
+      if (!userId) return;
+      let controller: AbortController | undefined;
+      const load = async () => {
+        controller?.abort();
+        controller = new AbortController();
+        const { signal } = controller;
+        try {
+          const token = await getProductApiToken(getToken);
+          if (signal.aborted) return;
+          const rows = await getApplications(userId, token, { signal });
+          if (signal.aborted) return;
+          setApplications(rows);
+          setApplicationsFailed(false);
+        } catch {
+          if (!signal.aborted) setApplicationsFailed(true);
+        }
+      };
+      const changed = (event: Event) => {
+        if ((event as CustomEvent).detail?.userId === userId) void load();
+      };
+      void load();
+      window.addEventListener("edutu:applications-changed", changed);
+      window.addEventListener("online", load);
+      return () => {
+        controller?.abort();
+        window.removeEventListener("edutu:applications-changed", changed);
+        window.removeEventListener("online", load);
+      };
+    }, [getToken, user?.id, applicationsAttempt]);
 
     useEffect(() => {
       const userId = user?.id;
@@ -1234,6 +1263,10 @@ const Dashboard = React.forwardRef<DashboardRef, DashboardProps>(
               {guidanceHomeEnabled && user?.id ? (
                 <NextStepCard
                 id="guidance-next-step"
+                applications={applications}
+                applicationsFailed={applicationsFailed}
+                onRetry={() => setApplicationsAttempt(value => value + 1)}
+                today={today}
                 home={opportunityHome}
                 state={opportunityHomeState}
                 onContinuePlan={(journeyId) => {

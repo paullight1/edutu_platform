@@ -598,6 +598,35 @@
             "banner": "Completa tu perfil para desbloquear recomendaciones personalizadas y mejores oportunidades."
         }
     },
+    "walletCatalog": {
+        "weekly": "Semanal",
+        "monthly": "Mensual",
+        "yearly": "Anual",
+        "subscriptions": "Suscripciones",
+        "passes": "Pases",
+        "credits": "Créditos",
+        "options": "Facturación",
+        "choose": "Elegir un producto",
+        "creditsAmount": "{{count}} créditos",
+        "duration": "{{count}} días de acceso",
+        "recurs": "Renovación {{cadence}}. Gestiona o cancela con el proveedor de pagos.",
+        "automatic": "Renovación automática. Gestiona o cancela con el proveedor de pagos.",
+        "once": "Pago único sin renovación automática.",
+        "resume": "Retomar el pago",
+        "checkout": "Continuar al pago",
+        "pending": "Volver al pago pendiente"
+    },
+    "tracker": {
+        "title": "Seguimiento de solicitudes",
+        "viewAll": "Todas las solicitudes",
+        "fewer": "Mostrar menos",
+        "more": "Mostrar {{count}} más",
+        "prepare": "Continuar el borrador",
+        "interview": "Actualizar la entrevista",
+        "confirm": "Confirmar si enviaste la solicitud",
+        "closed": "Revisar el plazo vencido",
+        "unavailable": "Las actualizaciones de las solicitudes no están disponibles."
+    },
     "guidanceHome": {
         "eyebrow": "Tu siguiente paso",
         "loading": "Cargando tu siguiente paso",

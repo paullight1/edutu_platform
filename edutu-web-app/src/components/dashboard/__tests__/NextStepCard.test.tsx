@@ -2,11 +2,12 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { I18nextProvider } from "react-i18next";
 import i18n from "../../../i18n";
+import { MemoryRouter } from "react-router-dom";
 import NextStepCard from "../NextStepCard";
 import type { OpportunityHomeView } from "../../../services/opportunityHome";
 
 const renderCard = (ui: React.ReactElement) =>
-  render(<I18nextProvider i18n={i18n}>{ui}</I18nextProvider>);
+  render(<I18nextProvider i18n={i18n}><MemoryRouter>{ui}</MemoryRouter></I18nextProvider>);
 
 const home = {
   intent: { source: "explicit", goalKey: "study_funding" },
@@ -68,6 +69,7 @@ describe("NextStepCard", () => {
   it("hides the section while the next step is loading", () => {
     const { container } = renderCard(
       <NextStepCard
+        applications={[]} today={new Date("2026-12-04T12:00:00")}
         home={null}
         state="loading"
         onContinuePlan={vi.fn()}
@@ -83,6 +85,7 @@ describe("NextStepCard", () => {
     const onContinuePlan = vi.fn();
     renderCard(
       <NextStepCard
+        applications={[]} today={new Date("2026-12-04T12:00:00")}
         home={home}
         state="ready"
         onContinuePlan={onContinuePlan}
@@ -92,20 +95,29 @@ describe("NextStepCard", () => {
     );
 
     expect(screen.getByText("Request your transcript")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Continue plan" }));
+    fireEvent.click(screen.getByRole("button", { name: /North Star Scholarship.*Request your transcript/ }));
     expect(onContinuePlan).toHaveBeenCalledWith("journey-primary");
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Continue plan: North Star Scholarship",
-      }),
-    );
-    expect(onContinuePlan).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps tracking available during a guidance outage and expands every active record", () => {
+    const applications = ["a", "b", "c", "d"].map(id => ({
+      id, opportunity_id: id, user_id: "learner", opportunity_title: `Fellowship ${id}`,
+      opportunity_category: "", notes: null, status: "submitted" as const, applied_at: null,
+    }));
+    renderCard(<NextStepCard applications={applications} today={new Date()} home={null} state="error"
+      onContinuePlan={vi.fn()} onViewOpportunity={vi.fn()} onEditPreferences={vi.fn()} />);
+    expect(screen.queryByText("Fellowship d")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show 1 more" }));
+    expect(screen.getByRole("link", { name: /Fellowship d/ })).toHaveAttribute("href", "/app/applications?id=d");
+    fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+    expect(screen.queryByText("Fellowship d")).toBeNull();
   });
 
   it("promotes a live recommendation and opens its existing opportunity detail", () => {
     const onViewOpportunity = vi.fn();
     renderCard(
       <NextStepCard
+        applications={[]} today={new Date("2026-12-04T12:00:00")}
         home={{
           ...home,
           featuredPursuitId: null,
@@ -121,14 +133,8 @@ describe("NextStepCard", () => {
 
     expect(screen.getByText("Future Leaders Award")).toBeInTheDocument();
     expect(screen.queryByText("Expired Award")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "View opportunity" }));
+    fireEvent.click(screen.getByRole("button", { name: /Future Leaders Award.*View opportunity/ }));
     expect(onViewOpportunity).toHaveBeenCalledWith("opportunity-valid");
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "View opportunity: Future Leaders Award",
-      }),
-    );
-    expect(onViewOpportunity).toHaveBeenCalledTimes(2);
   });
 
   it("keeps an opportunity with a same-day deadline available", () => {
@@ -142,6 +148,7 @@ describe("NextStepCard", () => {
     };
     renderCard(
       <NextStepCard
+        applications={[]} today={new Date("2026-12-04T12:00:00")}
         home={{
           ...home,
           featuredPursuitId: null,
@@ -162,6 +169,7 @@ describe("NextStepCard", () => {
   it("hides the section when there is no active pursuit or safe recommendation", () => {
     const { container } = renderCard(
       <NextStepCard
+        applications={[]} today={new Date("2026-12-04T12:00:00")}
         home={{
           ...home,
           featuredPursuitId: null,
@@ -182,6 +190,7 @@ describe("NextStepCard", () => {
   it("hides the section when guidance is unavailable", () => {
     const { container } = renderCard(
       <NextStepCard
+        applications={[]} today={new Date("2026-12-04T12:00:00")}
         home={null}
         state="error"
         onContinuePlan={vi.fn()}
@@ -193,10 +202,11 @@ describe("NextStepCard", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("labels inferred intent and offers a preference correction", () => {
+  it("offers a preference correction for inferred recommendations", () => {
     const onEditPreferences = vi.fn();
     const { container } = renderCard(
       <NextStepCard
+        applications={[]} today={new Date("2026-12-04T12:00:00")}
         home={{
           ...home,
           intent: { source: "inferred" },
@@ -211,12 +221,7 @@ describe("NextStepCard", () => {
       />,
     );
 
-    expect(screen.getByText("Based on your profile")).toBeInTheDocument();
-    expect(screen.queryByText("Fits your study goal")).not.toBeInTheDocument();
-    expect(container.querySelector('img[aria-hidden="true"]')).toHaveAttribute(
-      "src",
-      "https://cdn.example.test/future-leaders.jpg",
-    );
+    expect(container.querySelector("img")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Edit preferences" }));
     expect(onEditPreferences).toHaveBeenCalledOnce();
   });

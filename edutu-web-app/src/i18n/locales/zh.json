@@ -598,6 +598,35 @@
             "banner": "完善你的个人资料以解锁个性化推荐和更多机会。"
         }
     },
+    "walletCatalog": {
+        "weekly": "每周",
+        "monthly": "每月",
+        "yearly": "每年",
+        "subscriptions": "订阅",
+        "passes": "通行证",
+        "credits": "点数",
+        "options": "计费方式",
+        "choose": "选择产品",
+        "creditsAmount": "{{count}} 点数",
+        "duration": "{{count}} 天使用权",
+        "recurs": "{{cadence}}自动续订。可通过支付服务商管理或取消。",
+        "automatic": "自动续订。可通过支付服务商管理或取消。",
+        "once": "一次性付款，不会自动续订。",
+        "resume": "继续未完成的结账",
+        "checkout": "前往结账",
+        "pending": "返回待结账订单"
+    },
+    "tracker": {
+        "title": "申请跟踪",
+        "viewAll": "全部申请",
+        "fewer": "收起",
+        "more": "再显示 {{count}} 项",
+        "prepare": "继续填写草稿",
+        "interview": "更新面试进度",
+        "confirm": "确认是否已提交申请",
+        "closed": "查看已过的截止日期",
+        "unavailable": "暂时无法获取申请更新。"
+    },
     "guidanceHome": {
         "eyebrow": "你的下一步",
         "loading": "正在加载你的下一步",

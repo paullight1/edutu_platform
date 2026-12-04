@@ -9,6 +9,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import ApplicationsPage from "../ApplicationsPage";
 import {
+  getApplication,
   getApplicationPage,
   getApplicationHistory,
   removeApplication,
@@ -38,6 +39,7 @@ vi.mock("../../services/bookmarks", () => ({
 }));
 vi.mock("../../services/applications", async (original) => ({
   ...(await original<typeof import("../../services/applications")>()),
+  getApplication: vi.fn(),
   getApplicationPage: vi.fn(),
   getApplicationHistory: vi.fn(),
   removeApplication: vi.fn(),
@@ -74,6 +76,15 @@ describe("ApplicationsPage recovery and loading", () => {
     vi.clearAllMocks();
     getToken.mockResolvedValue("token");
     vi.mocked(getApplicationHistory).mockResolvedValue([]);
+  });
+
+  it("opens the exact dashboard record even when it would be on a later page", async () => {
+    vi.mocked(getApplication).mockResolvedValue(row);
+    render(<MemoryRouter initialEntries={["/app/applications?id=app-1"]}><ApplicationsPage /></MemoryRouter>);
+    expect(await screen.findByText(row.opportunity_title)).toBeInTheDocument();
+    expect(getApplication).toHaveBeenCalledWith("app-1", "user-1", "token");
+    expect(getApplicationPage).not.toHaveBeenCalled();
+    expect(screen.queryByPlaceholderText("Search applications")).not.toBeInTheDocument();
   });
 
   it("shows applications without waiting for optional reflection history", async () => {

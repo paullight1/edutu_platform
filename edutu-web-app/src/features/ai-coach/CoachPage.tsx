@@ -307,13 +307,13 @@ export default function CoachPage({ onReady }: { onReady?: (ready: boolean) => v
   const [error, setError] = useState<string | null>(null);
   const [pendingResend, setPendingResend] = useState<PendingTurn | null>(null);
   const pendingKey = `edutu.coach.pending:${userId}:${params.get("threadId") ?? ""}:${params.get("opportunityId") ?? ""}`;
-  function rememberPending(turn: PendingTurn | null) {
+  const rememberPending = useCallback((turn: PendingTurn | null) => {
     setPendingResend(turn);
     try {
       if (turn) sessionStorage.setItem(pendingKey, JSON.stringify({ ...turn, timestamp: Date.now() }));
       else sessionStorage.removeItem(pendingKey);
     } catch { /* In-memory retries still work when storage is unavailable. */ }
-  }
+  }, [pendingKey]);
   const [reportingMessage, setReportingMessage] =
     useState<CoachMessageView | null>(null);
   const [reportBusy, setReportBusy] = useState(false);
@@ -499,7 +499,7 @@ export default function CoachPage({ onReady }: { onReady?: (ready: boolean) => v
     }
   }
 
-  function startNewConversation() {
+  const startNewConversation = useCallback(() => {
     loadVersion.current++;
     abort.current?.abort();
     abort.current = null;
@@ -515,7 +515,7 @@ export default function CoachPage({ onReady }: { onReady?: (ready: boolean) => v
     setError(null);
     setDraft("");
     setHistoryOpen(false);
-  }
+  }, [rememberPending]);
 
   async function send(value = draft, retry?: PendingTurn) {
     const input = value.trim();
@@ -745,7 +745,7 @@ export default function CoachPage({ onReady }: { onReady?: (ready: boolean) => v
       window.removeEventListener(COACH_NEW_CONVERSATION_EVENT, startConversation);
       window.removeEventListener(COACH_OPEN_HISTORY_EVENT, openHistory);
     };
-  }, [refreshThreads]);
+  }, [refreshThreads, startNewConversation]);
 
   return (
     <main className="feature-workspace coach-page">

@@ -31,6 +31,7 @@ export interface ApplicationRecord {
   opportunity_id: string;
   opportunity_title: string;
   opportunity_category: string;
+  opportunity_deadline?: string | null;
   status: RecordedStatus;
   applied_at: string | null;
   created_at?: string | null;
@@ -149,6 +150,7 @@ function mapApiApplication(
       row.metadata?.opportunityCategory ??
       opportunity?.category ??
       'General',
+    opportunity_deadline: row.opportunity_deadline,
     status: toAppStatus(row.status),
     applied_at:
       row.applied_at ??

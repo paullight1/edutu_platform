@@ -1,5 +1,8 @@
-import { ArrowRight, Sparkles } from "lucide-react";
-import type { ReactNode } from "react";
+import { ArrowRight, ChevronRight } from "lucide-react";
+import { Link } from "react-router-dom";
+import { useState } from "react";
+import type { ApplicationRecord } from "../../services/applications";
+import { buildApplicationQueue } from "./applicationQueue";
 import { useTranslation } from "react-i18next";
 import type { OpportunityHomeView } from "../../services/opportunityHome";
 
@@ -7,29 +10,13 @@ export interface NextStepCardProps {
   id?: string;
   home: OpportunityHomeView | null;
   state: "loading" | "ready" | "error";
+  applications: ApplicationRecord[];
+  today: Date;
+  applicationsFailed?: boolean;
+  onRetry?: () => void;
   onContinuePlan: (journeyId: string) => void;
   onViewOpportunity: (opportunityId: string) => void;
   onEditPreferences: () => void;
-}
-
-function ActionButton({
-  children,
-  onClick,
-  secondary = false,
-}: {
-  children: ReactNode;
-  onClick: () => void;
-  secondary?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${secondary ? "text-text-secondary hover:bg-surface-elevated hover:text-text-primary" : "bg-brand text-white shadow-sm hover:bg-brand-700 focus-visible:ring-offset-2"}`}
-    >
-      {children}
-    </button>
-  );
 }
 
 function isCurrent(
@@ -53,150 +40,69 @@ function isCurrent(
   );
 }
 
-function displayDate(value: string | null | undefined): string | null {
-  if (!value) return null;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? null
-    : date.toLocaleDateString(undefined, {
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-      });
-}
+const control = "min-h-11 rounded px-1 text-start text-sm font-medium text-brand focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand motion-safe:transition-transform motion-safe:duration-100 active:scale-[0.97]";
+const rowStyle = "flex min-h-14 w-full items-center justify-between gap-3 rounded px-1 py-3 text-start hover:bg-surface-elevated focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand motion-safe:transition-transform motion-safe:duration-100 active:scale-[0.97]";
 
-export default function NextStepCard(props: NextStepCardProps) {
-  const { t } = useTranslation();
-  const {
-    home,
-    state,
-    onContinuePlan,
-    onViewOpportunity,
-    onEditPreferences,
-    id,
-  } = props;
-
-  if (state !== "ready" || !home) return null;
-
-  const featured = home.activePursuits.find(
-    (p) => p.journey.id === home.featuredPursuitId,
-  );
-  const recommendation = home.recommendations.find(isCurrent);
-  if (!featured && !recommendation) return null;
-
-  const recommendationArtwork =
-    recommendation?.imageUrl ??
-    recommendation?.image_url ??
-    recommendation?.image;
-  const inferred = home.intent?.source === "inferred";
-  const dueAt = displayDate(home.nextAction?.dueAt ?? featured?.nextAction.dueAt);
-  const opportunityTitle =
-    typeof featured?.opportunity.title === "string"
-      ? featured.opportunity.title
-      : t("guidanceHome.yourOpportunity");
-  const intentLink = inferred ? (
-    <ActionButton onClick={onEditPreferences} secondary>
-      {t("guidanceHome.editPreferences")}
-    </ActionButton>
-  ) : null;
+export default function NextStepCard({
+  id, home, state, applications, today, applicationsFailed, onRetry,
+  onContinuePlan, onViewOpportunity, onEditPreferences,
+}: NextStepCardProps) {
+  const { t, i18n } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
+  const rows = buildApplicationQueue(applications, home?.activePursuits ?? [], today);
+  const tracked = new Set(applications.map(app => app.opportunity_id));
+  const recommendation = home?.recommendations.find(item => !tracked.has(item.id) && isCurrent(item));
+  const visibleRows = expanded ? rows : rows.slice(0, 3);
+  if (!rows.length && !recommendation && !applicationsFailed) return null;
 
   return (
-    <section id={id} tabIndex={-1} className="space-y-1.5">
-      <div className="flex min-h-4 flex-wrap items-center gap-x-2 px-1">
-        <p className="text-[10px] font-semibold uppercase leading-4 tracking-[0.12em] text-brand">
-          {t("guidanceHome.eyebrow")}
-        </p>
-        {inferred ? (
-          <p className="inline-flex items-center gap-1 text-[10px] leading-4 text-text-muted">
-            <Sparkles size={10} aria-hidden="true" />
-            {t("guidanceHome.basedOnProfile")}
-          </p>
-        ) : null}
-      </div>
-      <div className="relative flex min-h-[124px] items-center gap-3 overflow-hidden rounded-[18px] border border-brand/15 bg-surface-brand p-4 dark:border-subtle dark:bg-surface-layer sm:gap-5 sm:p-5">
-        {recommendationArtwork ? (
-          <>
-            <img
-              src={recommendationArtwork}
-              alt=""
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 h-full w-full scale-105 object-cover object-[70%_center] opacity-[0.18] blur-[2px] dark:scale-100 dark:opacity-[0.16] dark:blur-none"
-            />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 bg-gradient-to-r from-surface-brand via-surface-brand/95 to-surface-brand/82 dark:from-surface-layer dark:via-surface-layer/90 dark:to-surface-layer/75"
-            />
-          </>
-        ) : null}
-        <div className="relative z-10 min-w-0 flex-1 pr-10 sm:pr-0">
-          {featured ? (
-            <>
-              <h2 className="mt-1 break-words text-base font-semibold leading-6 text-text-primary sm:text-lg">
-                {home.nextAction?.label ?? featured.nextAction.label}
-              </h2>
-              <p className="mt-1 break-words text-sm text-text-secondary">
-                {t("guidanceHome.forOpportunity", { title: opportunityTitle })}
-                {dueAt
-                  ? ` · ${t("guidanceHome.dueDate", { date: dueAt })}`
-                  : ""}
-              </p>
-              <div className="mt-3 hidden flex-wrap gap-2 sm:flex">
-                <ActionButton
-                  onClick={() => onContinuePlan(featured.journey.id)}
-                >
-                  {t("guidanceHome.continuePlan")}
-                  <ArrowRight size={15} aria-hidden="true" />
-                </ActionButton>
-                {intentLink}
-              </div>
-            </>
-          ) : recommendation ? (
-            <>
-              <h2 className="mt-1 line-clamp-2 text-base font-semibold leading-5 text-text-primary sm:text-lg sm:leading-6">
-                {recommendation.title}
-              </h2>
-              <div className="mt-3 hidden flex-wrap gap-2 sm:flex">
-                <ActionButton
-                  onClick={() => onViewOpportunity(recommendation.id)}
-                >
-                  {t("guidanceHome.viewOpportunity")}
-                  <ArrowRight size={15} aria-hidden="true" />
-                </ActionButton>
-                {intentLink}
-              </div>
-            </>
-          ) : null}
-        </div>
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute right-3 top-1/2 z-10 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-brand/15 bg-surface-layer/80 text-brand sm:hidden"
-        >
-          <ArrowRight size={17} />
-        </span>
-        <button
-          type="button"
-          onClick={() => {
-            if (featured) onContinuePlan(featured.journey.id);
-            else if (recommendation) onViewOpportunity(recommendation.id);
-          }}
-          className="absolute inset-0 z-20 block rounded-[18px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand sm:hidden"
-          aria-label={
-            featured
-              ? `${t("guidanceHome.continuePlan")}: ${opportunityTitle}`
-              : `${t("guidanceHome.viewOpportunity")}: ${recommendation?.title}`
-          }
-        />
-        <div className="hidden shrink-0 items-center gap-2 sm:flex">
-          <img
-            src="/illustrations/guidance-next-step.svg"
-            alt=""
-            aria-hidden="true"
-            className="h-16 w-16 object-contain"
-            width="64"
-            height="64"
-          />
-        </div>
-      </div>
+    <section id={id} tabIndex={-1} aria-label={t(rows.length || applicationsFailed ? "tracker.title" : "guidanceHome.eyebrow")}
+      className="min-w-0 rounded-xl border border-subtle bg-surface-layer px-4 py-2 text-text-primary">
+      {rows.length || applicationsFailed ? (
+        <>
+          <header className="flex min-h-11 items-center justify-between gap-3 border-b border-subtle">
+            <h2 className="text-base font-medium">{t("tracker.title")}</h2>
+            <Link to="/app/applications" className={control + " inline-flex shrink-0 items-center"}>{t("tracker.viewAll")}</Link>
+          </header>
+          {applicationsFailed && (
+            <div className="flex flex-wrap items-center justify-between gap-x-3 text-sm text-text-secondary">
+              <span role="status">{t("tracker.unavailable")}</span>
+              <button type="button" onClick={onRetry} className={control}>{t("guidanceHome.retry")}</button>
+            </div>
+          )}
+          <ul className="divide-y divide-border-subtle">
+            {visibleRows.map(row => {
+              const content = <>
+                <span className="min-w-0">
+                  <span className="block break-words text-sm font-medium">{row.title || t("myPlan.opportunity")}</span>
+                  <span className="block break-words text-sm text-text-secondary">{row.task || t(row.actionKey)}</span>
+                  {row.date && <span className="block text-xs leading-5 text-text-muted">{t(row.dateKey, { date: row.date.toLocaleDateString(i18n.language, { month: "short", day: "numeric", year: "numeric" }) })}</span>}
+                  {Boolean(row.progress?.totalRequired) && <span className="block text-xs leading-5 text-text-muted">{t("myPlan.stepsComplete", { completed: row.progress?.completedRequired, total: row.progress?.totalRequired })}</span>}
+                </span>
+                <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-text-muted rtl:rotate-180" />
+              </>;
+              return <li key={row.destination + row.id}>
+                {row.destination === "plan"
+                  ? <button type="button" className={rowStyle} onClick={() => onContinuePlan(row.id)}>{content}</button>
+                  : <Link to={`/app/applications?id=${encodeURIComponent(row.id)}`} className={rowStyle}>{content}</Link>}
+              </li>;
+            })}
+          </ul>
+          {rows.length > 3 && <button type="button" className={control} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            {expanded ? t("tracker.fewer") : t("tracker.more", { count: rows.length - 3 })}
+          </button>}
+        </>
+      ) : recommendation && state === "ready" ? (
+        <>
+          <h2 className="pt-2 text-base font-medium">{t("guidanceHome.eyebrow")}</h2>
+          <button type="button" className={rowStyle} onClick={() => onViewOpportunity(recommendation.id)}>
+            <span className="min-w-0"><span className="block break-words text-sm font-medium">{recommendation.title}</span>
+              <span className="text-sm text-text-secondary">{t("guidanceHome.viewOpportunity")}</span></span>
+            <ArrowRight size={16} aria-hidden="true" className="shrink-0 rtl:rotate-180" />
+          </button>
+          {home?.intent?.source === "inferred" && <button type="button" className={control} onClick={onEditPreferences}>{t("guidanceHome.editPreferences")}</button>}
+        </>
+      ) : null}
     </section>
   );
 }

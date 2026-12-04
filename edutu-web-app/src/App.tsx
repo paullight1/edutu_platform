@@ -529,6 +529,7 @@ function UserDashboardPage() {
   return (
     <>
       <Dashboard
+        key={user?.id ?? "guest"}
         user={user}
         releaseUpdateNotice={user?.id ? <ReleaseUpdateNotice userId={user.id} /> : null}
         onOpportunityClick={openOpportunity}

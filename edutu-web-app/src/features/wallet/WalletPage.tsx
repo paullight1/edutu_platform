@@ -1,4 +1,6 @@
 import "./wallet.css";
+import WalletCatalog from "./WalletCatalog";
+export { displayPrice } from "./WalletCatalog";
 import { useSearchParams, Link } from "react-router-dom";
 import AccessSummary from "../feature-access/AccessSummary";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -10,7 +12,7 @@ import {
   type BillingStatus,
 } from "../../services/billing";
 import { usePaywall } from "../../hooks/usePaywall";
-interface Product {
+export interface Product {
   productKey: string;
   amountMinor: number;
   currency: string;
@@ -39,27 +41,8 @@ const INTENT_ID =
 const label = (key: string) =>
   key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 const planLabel = (key: string) => label(key).replace(/ Pass$/, "");
-const cadenceLabel = (cadence: string | null) =>
-  cadence === "weekly"
-    ? "week"
-    : cadence === "monthly"
-      ? "month"
-      : cadence === "yearly"
-        ? "year"
-        : null;
 const friendlyStatus = (value: string) =>
   value.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-export function displayPrice(amountMinor: number, currency: string) {
-  const digits =
-    new Intl.NumberFormat("en", {
-      style: "currency",
-      currency,
-    }).resolvedOptions().maximumFractionDigits ?? 2;
-  return new Intl.NumberFormat(undefined, {
-    style: "currency",
-    currency,
-  }).format(amountMinor / 10 ** digits);
-}
 export default function WalletPage() {
   const { request, token, userId } = useProductSession();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -70,7 +53,7 @@ export default function WalletPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [catalogFailed, setCatalogFailed] = useState(false);
-  const refreshVersion = useRef(0);
+  const refreshRequest = useRef({ version: 0 }).current;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -100,7 +83,7 @@ export default function WalletPage() {
     [storageKey],
   );
   const refresh = useCallback(async () => {
-    const version = ++refreshVersion.current;
+    const version = ++refreshRequest.version;
     setRefreshing(true);
     setError(null);
     try {
@@ -111,7 +94,7 @@ export default function WalletPage() {
           checkoutEnabled: boolean;
         }>("/billing/user-catalog"),
       ]);
-      if (version !== refreshVersion.current) return;
+      if (version !== refreshRequest.version) return;
       setCatalogFailed(catalogResult.status === "rejected");
       if (statusResult.status === "fulfilled") {
         setStatus(statusResult.value);
@@ -128,14 +111,14 @@ export default function WalletPage() {
       window.dispatchEvent(new Event("edutu:ai-complete"));
       void refreshBilling();
     } catch (e) {
-      if (version === refreshVersion.current) setError(errorMessage(e));
+      if (version === refreshRequest.version) setError(errorMessage(e));
     } finally {
-      if (version === refreshVersion.current) {
+      if (version === refreshRequest.version) {
         setLoading(false);
         setRefreshing(false);
       }
     }
-  }, [request, refreshBilling]);
+  }, [request, refreshBilling, refreshRequest]);
   const verify = useCallback(
     async (intentId: string) => {
       if (!INTENT_ID.test(intentId)) return;
@@ -202,9 +185,9 @@ export default function WalletPage() {
     }
     void refresh();
     return () => {
-      ++refreshVersion.current;
+      ++refreshRequest.version;
     };
-  }, [userId, storageKey, verify, refresh]);
+  }, [userId, storageKey, verify, refresh, refreshRequest]);
   useEffect(() => {
     if (!pending?.intentId) return;
     let checks = 0;
@@ -320,7 +303,7 @@ export default function WalletPage() {
     }
   };
   return (
-    <main className="wallet-page mx-auto w-full max-w-3xl px-4 pb-8 pt-5 text-text-primary sm:px-6 lg:px-8">
+    <main className="wallet-page mx-auto w-full max-w-3xl px-4 pb-8 pt-2 text-text-primary sm:px-6 lg:px-8">
       <h1 className="mb-6 hidden text-2xl font-medium lg:block">
         Wallet &amp; payments
       </h1>
@@ -480,6 +463,33 @@ export default function WalletPage() {
       )}
       {!loading && (
         <>
+          <section aria-labelledby="wallet-plans">
+            <h2 id="wallet-plans">Plans and passes</h2>
+            {catalogFailed ? (
+              <p className="wallet-muted" role="status">
+                Purchase options couldn’t load. Refresh to try again.
+              </p>
+            ) : (
+              <>
+                {!enabled && (
+                  <p className="wallet-message" role="status">
+                    Online purchases are currently unavailable.
+                  </p>
+                )}
+                {enabled && !products.length && <p className="wallet-muted">No purchase options available.</p>}
+                {products.length > 0 && (
+                  <WalletCatalog
+                    key={userId}
+                    products={products}
+                    enabled={enabled}
+                    busy={busy}
+                    pendingKey={pending?.productKey}
+                    buy={buy}
+                  />
+                )}
+              </>
+            )}
+          </section>
           <section aria-labelledby="wallet-history">
             <h2 id="wallet-history">Recent payments</h2>
             {!status ? (
@@ -512,69 +522,6 @@ export default function WalletPage() {
                   </li>
                 ))}
               </ul>
-            )}
-          </section>
-          <section aria-labelledby="wallet-plans">
-            <h2 id="wallet-plans">Plans and passes</h2>
-            {catalogFailed ? (
-              <p className="wallet-muted" role="status">
-                Purchase options couldn’t load. Refresh to try again.
-              </p>
-            ) : (
-              <>
-                {!enabled && (
-                  <p className="wallet-message" role="status">
-                    Online purchases are currently unavailable.
-                  </p>
-                )}
-                {enabled && !products.length && <p className="wallet-muted">No purchase options available.</p>}
-                {products.length > 0 && (
-                  <ul className="wallet-list">
-                    {products.map((product) => (
-                      <li key={product.productKey}>
-                        <div className="wallet-line">
-                          <h3>{planLabel(product.productKey)}</h3>
-                          <span className="tabular-nums">
-                            {displayPrice(
-                              product.amountMinor,
-                              product.currency,
-                            )}
-                            {product.renewalMode === "recurring" &&
-                              cadenceLabel(product.cadence) &&
-                              ` / ${cadenceLabel(product.cadence)}`}
-                          </span>
-                        </div>
-                        <p className="wallet-muted">
-                          {product.creditQuantity
-                            ? `${product.creditQuantity.toLocaleString()} credits after payment confirmation`
-                            : product.validityDays
-                              ? `${product.validityDays} days of access`
-                              : product.cadence
-                                ? `${friendlyStatus(product.cadence)} access`
-                                : "See checkout for access details."}
-                        </p>
-                        <p className="wallet-muted">
-                          {product.renewalMode === "recurring"
-                            ? `Renews ${product.cadence || "automatically"}. Manage or cancel through the billing provider.`
-                            : "One-time payment. No automatic renewal."}
-                        </p>
-                        <button
-                          className="wallet-purchase"
-                          type="button"
-                          disabled={busy || !enabled}
-                          onClick={() => void buy(product)}
-                        >
-                          {pending?.productKey === product.productKey
-                            ? "Resume checkout"
-                            : product.fulfillmentKind === "credits"
-                              ? "Buy credits"
-                              : "Choose plan"}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </>
             )}
           </section>
         </>
