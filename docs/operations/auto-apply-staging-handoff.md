@@ -18,6 +18,8 @@ The batched run recorded 4,598 status reads, 112 start retries, 33 transient ver
 
 The temporary HTTPS gateway accepted the Mac’s single IPv4 address for the simulator rehearsal. A new fictional attempt, `a5ce543d-bf6d-4247-96ac-5ee76c4dc6dc`, selected **Practice Materials CV**, reached the protective-coating question at version 3 and queued one action notification. The earlier completed attempt below is separate.
 
+Dokploy subsequently rebuilt the staging API from the staging release and reported a successful image build. The restricted gateway returned HTTP 200 with `status=ready` and 23 seconds of uptime after rollout. The mobile route helper resolved the fresh simulator payload to `/auto-apply/a5ce543d-bf6d-4247-96ac-5ee76c4dc6dc?notice=3`. The staging simulator launched, but its controls timed out and the Mac restarted with very little free disk space. An actual tap, on-device answer, and browser handoff for this attempt still need verification. Resume with the existing question. The dedicated simulator bundle contains the staging API and data URLs.
+
 ### Deployment
 
 Dokploy deployed `d45897a3` to the staging API and sandboxed Chromium adapter. API container `c1fb6dcee46a` returned HTTP 200 for readiness. The adapter passed its health check. Its retired submission endpoint returned HTTP 409 to an authenticated empty request. The separately tested mobile source is `dde3a6f9`.
