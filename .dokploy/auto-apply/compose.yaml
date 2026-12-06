@@ -16,7 +16,10 @@ services:
       AUTO_APPLY_TEST_CHROMIUM_SANDBOX: "1"
       AUTO_APPLY_TEST_LOAD_LEARNERS: "${AUTO_APPLY_TEST_LOAD_LEARNERS:-0}"
       AUTO_APPLY_TEST_LOAD_POLL_MS: "${AUTO_APPLY_TEST_LOAD_POLL_MS:-8000}"
-      AUTO_APPLY_TEST_LOAD_WORKER_TICK_MS: "${AUTO_APPLY_TEST_LOAD_WORKER_TICK_MS:-1000}"
+      # The acceptance cohort measures queue throughput. Keep its synthetic
+      # worker tick at one second even when a stale Dokploy environment value
+      # from a prior 15-second run is still present.
+      AUTO_APPLY_TEST_LOAD_WORKER_TICK_MS: "1000"
       AUTO_APPLY_TEST_LOAD_TIMEOUT_SECONDS: "${AUTO_APPLY_TEST_LOAD_TIMEOUT_SECONDS:-720}"
     depends_on:
       worker:
