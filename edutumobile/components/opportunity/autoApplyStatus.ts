@@ -11,6 +11,8 @@ const activityActionLabels = {
   cv: 'Choose a CV',
   statement: 'Write your statement',
   answer_format: 'Check your answer format',
+  choice: 'Choose a provider answer',
+  answer: 'Answer a provider question',
   correction: 'Correct your draft',
 };
 
@@ -26,7 +28,7 @@ export type AutoApplyProgress = {
 export function getAutoApplyActivityAction(state: AutoApplyProgress['state'], value: unknown) {
   if (state === 'needs_review' && value === 'correction') return value;
   if (state === 'needs_input' && (value === 'provider_step' || value === 'pdf' ||
-      value === 'cv' || value === 'statement' || value === 'answer_format')) return value;
+      value === 'cv' || value === 'statement' || value === 'answer_format' || value === 'choice' || value === 'answer')) return value;
 }
 
 export function getAutoApplyActivityStatus(state: AutoApplyProgress['state'], value: unknown) {

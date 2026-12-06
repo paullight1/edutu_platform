@@ -76,6 +76,23 @@ test('previews imported statement text and preserves an existing statement until
   }
 });
 
+test('reads only the chosen saved statement and keeps the old text until replacement is confirmed', async () => {
+  const request = jest.mocked(requestProductApi);
+  request.mockResolvedValueOnce({ background: '', statement: 'Current reference', version: 2 })
+    .mockResolvedValueOnce([{ id: 'ready', fileName: 'Leadership.docx', parseStatus: 'done' },
+      { id: 'pending', fileName: 'Unprocessed.pdf', parseStatus: 'pending' }])
+    .mockResolvedValueOnce({ statement: 'I led a mentoring group.' });
+  const screen = render(<ApplicantBackground initiallyOpen />);
+  fireEvent.press(await screen.findByRole('button', { name: 'Choose from My Documents' }));
+  fireEvent.press(await screen.findByRole('button', { name: 'Leadership.docx' }));
+  expect(request.mock.calls[2]?.[0]).toBe('/me/auto-apply/profile/statement-import/ready');
+  expect(await screen.findByText('Replace statement')).toBeTruthy();
+  expect(screen.getByDisplayValue('Current reference')).toBeTruthy();
+  fireEvent.press(screen.getByRole('button', { name: 'Replace statement' }));
+  expect(screen.getByDisplayValue('I led a mentoring group.')).toBeTruthy();
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
 test('shares only the generic prompt and adds a reviewed summary locally before saving', async () => {
   const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: Share.sharedAction });
   const request = jest.mocked(requestProductApi);

@@ -522,6 +522,57 @@ test('lets the learner pick one of several saved CVs from the paused attempt', a
   });
 });
 
+test('uses an original archived CV PDF for the current question after the learner selects it', async () => {
+  const request = jest.mocked(requestProductApi);
+  request.mockResolvedValueOnce({ id: 'attempt', state: 'needs_input', version: 2, cvRequested: true, question: 'Choose CV' })
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([{ id: 'original', fileName: 'Paul-CV.pdf', mimeType: 'application/pdf', matchReason: 'document text' }])
+    .mockResolvedValueOnce({ id: 'attempt' })
+    .mockResolvedValueOnce({ id: 'attempt', state: 'queued', version: 3 });
+  const screen = render(<AutoApplyAttempt />);
+  fireEvent.press(await screen.findByRole('button', { name: 'Use an original PDF CV' }));
+  expect(await screen.findByText('Matched by document text')).toBeTruthy();
+  expect(request.mock.calls[2][0]).toBe('/uploads?purpose=cv&format=pdf');
+  fireEvent.press(screen.getByRole('button', { name: 'Paul-CV.pdf' }));
+  expect(await screen.findByText('Waiting to start')).toBeTruthy();
+  expect(request.mock.calls[3][1]?.body).toBe(JSON.stringify({ uploadId: 'original', version: 2 }));
+});
+
+test('shows only compatible archived files for a provider photo request', async () => {
+  const request = jest.mocked(requestProductApi);
+  request.mockResolvedValueOnce({ id: 'attempt', state: 'needs_input', version: 2, handoffRequired: true,
+    question: 'Choose a file on the provider’s website for Portrait. Accepted file types: .jpg, .png.',
+    handoffUrl: 'https://provider.example/apply', canRetry: true })
+    .mockResolvedValueOnce([{ id: 'portrait', fileName: 'portrait.jpg', mimeType: 'image/jpeg', matchReason: 'filename' },
+      { id: 'cv', fileName: 'cv.pdf', mimeType: 'application/pdf' }]);
+  const screen = render(<AutoApplyAttempt />);
+  expect(await screen.findByRole('button', { name: 'Download portrait.jpg' })).toBeTruthy();
+  expect(screen.queryByText('Download cv.pdf')).toBeNull();
+  expect(screen.queryByText('Recheck provider form')).toBeNull();
+  expect(screen.getByRole('link', { name: 'Open provider site' })).toBeTruthy();
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+test('saves a device photo in the archive and leaves the provider upload to the learner', async () => {
+  const request = jest.mocked(requestProductApi);
+  const append = jest.spyOn(FormData.prototype, 'append').mockImplementation(() => {});
+  jest.mocked(getDocumentAsync).mockResolvedValueOnce({ canceled: false,
+    assets: [{ name: 'headshot.jpg', uri: 'file:///fixture/headshot.jpg', size: 100 }] });
+  request.mockResolvedValueOnce({ id: 'attempt', state: 'needs_input', version: 2, handoffRequired: true,
+    question: 'Choose a file on the provider’s website for Photo. Accepted file types: image/jpeg.',
+    handoffUrl: 'https://provider.example/apply' })
+    .mockResolvedValueOnce([]).mockResolvedValueOnce({ uploadId: 'portrait' })
+    .mockResolvedValueOnce([{ id: 'portrait', fileName: 'headshot.jpg', mimeType: 'image/jpeg' }]);
+  try {
+    const screen = render(<AutoApplyAttempt />);
+    fireEvent.press(await screen.findByRole('button', { name: 'Save a file from this device to My Documents' }));
+    expect(await screen.findByRole('button', { name: 'Download headshot.jpg' })).toBeTruthy();
+    expect(getDocumentAsync).toHaveBeenCalledWith({ type: ['image/jpeg'], copyToCacheDirectory: true });
+    expect(request.mock.calls[2][0]).toBe('/uploads/file');
+    expect(request.mock.calls.some(([url]) => url.endsWith('/attachment'))).toBe(false);
+  } finally { append.mockRestore(); }
+});
+
 test('uploads a device PDF before attaching it to the current question', async () => {
   const request = jest.mocked(requestProductApi);
   const append = jest.spyOn(FormData.prototype, 'append').mockImplementation(() => {});
@@ -748,15 +799,19 @@ test('groups multi-page review fields without changing where edits are saved', a
   });
 });
 
-test('shows AI provenance only on a generated statement', async () => {
+test('shows where review answers came from', async () => {
   const request = jest.mocked(requestProductApi);
   request.mockResolvedValueOnce({ id: 'attempt', state: 'needs_review', version: 5, canSubmit: true, review: [
+    { label: 'School', value: 'Example University', filledFrom: 'profile' },
+    { label: 'Name', value: 'Example Learner', filledFrom: 'cv' },
     { label: 'Statement of purpose', value: 'Written by the learner' },
     { label: 'Board contribution', value: 'Started from learner facts', generatedByAi: true },
   ] });
   const screen = render(<AutoApplyAttempt />);
   expect(await screen.findByText('Started with Edutu AI')).toBeTruthy();
   expect(screen.getAllByText('Started with Edutu AI')).toHaveLength(1);
+  expect(screen.getByText('Filled from your selected CV')).toBeTruthy();
+  expect(screen.getByText('Filled from your application profile')).toBeTruthy();
   expect(screen.getByText('Written by the learner')).toBeTruthy();
   expect(screen.getByText('Started from learner facts')).toBeTruthy();
 });

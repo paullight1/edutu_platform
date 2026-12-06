@@ -1,4 +1,5 @@
 import React from 'react';
+import { Linking } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { openTrackedApplication } from '@edutu/core/src/services/applications';
@@ -30,6 +31,61 @@ beforeEach(() => {
   track.mockReset();
   mockPush.mockReset();
   jest.mocked(syncAutoApplyActivity).mockClear();
+});
+
+test('previews published questions on demand, keeps writing instructions, and opens documents without starting an attempt', async () => {
+  request.mockResolvedValueOnce({ available: false, attempt: null, learnerWritingRequired: true, externalForm: { name: 'Google Forms', kind: 'preview' } })
+    .mockResolvedValueOnce({ state: 'questions', questions: [
+      { label: 'Name', required: true }, { label: 'Email', required: true }, { label: 'Transcript', required: false, fileUpload: true, acceptedTypes: ['.pdf'] },
+      { label: 'Research', hint: 'Use your own words.', required: true, maxLength: 700 },
+    ] });
+  const screen = render(<AutoApplyAction opportunityId="form" userId="learner" getToken={getToken} />);
+  const open = await screen.findByText('Preview form questions');
+  expect(screen.getByText(/This provider requires you to write your own entry/)).toBeTruthy();
+  expect(request).toHaveBeenCalledTimes(1);
+  fireEvent.press(open);
+  fireEvent.press(await screen.findByText('Show all 4 preview questions'));
+  expect(screen.getByText('File upload · .pdf')).toBeTruthy();
+  expect(screen.getByText('700 characters maximum')).toBeTruthy();
+  expect(screen.getByText('Use your own words.')).toBeTruthy();
+  expect(screen.getByText('Research (required)')).toBeTruthy();
+  fireEvent.press(screen.getByText('Open my documents'));
+  expect(mockPush).toHaveBeenCalledWith('/profile/documents');
+  expect(track).not.toHaveBeenCalled();
+  expect(request.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(0);
+});
+
+test('recovers from a preview failure and directs sign-in to the provider browser', async () => {
+  request.mockResolvedValueOnce({ available: false, attempt: null, externalForm: { name: 'Google Forms', kind: 'preview' } })
+    .mockResolvedValueOnce(null).mockResolvedValueOnce({ state: 'account' });
+  const screen = render(<AutoApplyAction opportunityId="form" userId="learner" getToken={getToken} />);
+  fireEvent.press(await screen.findByText('Preview form questions'));
+  fireEvent.press(await screen.findByText('Retry question preview'));
+  expect(await screen.findByText('Provider sign-in required')).toBeTruthy();
+  expect(screen.queryByText('Auto Apply with Edutu')).toBeNull();
+  expect(track).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['edinburgh', 'Open Edinburgh’s instructions', 'https://edinburgh-global.ed.ac.uk/mastercard-foundation-scholars-program/apply-for-a-scholarship/how-to-apply'],
+  ['partners', 'Open the official partner directory', 'https://mastercardfdn.org/en/what-we-do/our-programs/mastercard-foundation-scholars-program/where-to-apply/'],
+])('opens official %s guidance and preparation without starting an application', async (scholarshipGuide, link, url) => {
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+  try {
+    request.mockResolvedValueOnce({ available: false, scholarshipGuide, listingClosed: true, attempt: null });
+    const screen = render(<AutoApplyAction opportunityId="msc" userId="learner" getToken={getToken} />);
+    fireEvent.press(await screen.findByText(link));
+    expect(open).toHaveBeenCalledWith(url);
+    expect(screen.getByText('This listing is closed.')).toBeTruthy();
+    fireEvent.press(screen.getByText('Review my documents'));
+    expect(mockPush).toHaveBeenCalledWith('/profile/documents');
+    fireEvent.press(screen.getByText('Edit my application background'));
+    expect(mockPush).toHaveBeenCalledWith('/profile/application');
+    expect(screen.queryByText('Auto Apply with Edutu')).toBeNull();
+    expect(track).not.toHaveBeenCalled();
+  } finally {
+    open.mockRestore();
+  }
 });
 
 test('starts from the tracked draft and opens the new attempt', async () => {

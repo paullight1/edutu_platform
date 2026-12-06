@@ -76,6 +76,7 @@ import { dismissOpportunity } from "@edutu/core/src/services/dismissedOpportunit
 import type { DismissReason } from "@edutu/core/src/services/opportunitySignals";
 import { DismissReasonSheet } from "../../../components/opportunity/DismissReasonSheet";
 import { AutoApplyAction } from "../../../components/opportunity/AutoApplyAction";
+import { ApplicationPacket } from "../../../components/opportunity/ApplicationPacket";
 import { OpportunityHero } from "../../../components/opportunity/OpportunityHero";
 import { DecisionStrip } from "../../../components/opportunity/DecisionStrip";
 import { OpportunityApplicationSupportActions } from "../../../components/opportunity/OpportunityApplicationSupportActions";
@@ -1727,6 +1728,8 @@ export default function OpportunityDetailScreen() {
           {hasApplyUrl && userId && (
             <AutoApplyAction key={`auto-apply:${userId}:${opportunity.id}`} opportunityId={opportunity.id} opportunityTitle={opportunity.title} userId={userId} getToken={getToken} />
           )}
+
+          {hasApplyUrl && userId ? <ApplicationPacket key={opportunity.id} opportunityId={opportunity.id} /> : null}
 
           <PlanOpportunityActions opportunityId={opportunity.id} onSignIn={() => authWall?.promptAuth('apply')} />
 

@@ -3,6 +3,7 @@ import { ActivityIndicator, Alert, Platform, Pressable, Share, Text, TextInput, 
 import { getDocumentAsync } from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
 import { ProductApiRequestError, requestProductApi } from '@edutu/core/src/services/productApi';
+import { inferDocumentMimeType, type UploadRecord } from '@edutu/core/src/services/uploads';
 import { useTheme } from '../context/ThemeContext';
 import { AnimatedPressable } from '../ui/AnimatedPressable';
 import { appendPickedDocument } from '../../lib/appendPickedDocument';
@@ -58,6 +59,7 @@ export function ApplicantBackground({ onReady, initiallyOpen = false, allowDelet
   const [showEducation, setShowEducation] = useState(Boolean(onReady));
   const [summaryDraft, setSummaryDraft] = useState('');
   const [summaryFeedback, setSummaryFeedback] = useState('');
+  const [savedDocuments, setSavedDocuments] = useState<UploadRecord[] | null>(null);
   const [imported, setImported] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   useEffect(() => {
@@ -77,12 +79,44 @@ export function ApplicantBackground({ onReady, initiallyOpen = false, allowDelet
     }).catch(() => { if (!abort.signal.aborted) setMessage('Could not load your application profile.'); });
     return () => abort.abort();
   }, [open, reload]);
-  async function importStatement() {
+  async function showSavedDocuments() {
+    if (savedDocuments) {
+      setSavedDocuments(null);
+      return;
+    }
+    setMessage('');
+    setImporting(true);
+    try {
+      const documents = await requestProductApi<UploadRecord[]>('/uploads');
+      if (!Array.isArray(documents)) throw new Error();
+      setSavedDocuments(documents.filter(document => document.parseStatus === 'done'));
+    } catch {
+      setMessage('Could not load My Documents. Try again or import a file from your device.');
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  function previewStatement(statement: string) {
+    if (!statement.trim()) throw new Error();
+    setSavedDocuments(null);
+    if (profile?.statement.trim()) setImported(statement);
+    else setProfile(current => current && ({ ...current, statement }));
+    setMessage('Statement text imported. Review it before saving.');
+  }
+
+  async function importStatement(uploadId?: string) {
     if (!profile || busy) return;
     let cachedUri: string | undefined;
     setImporting(true);
     setMessage('');
     try {
+      if (uploadId) {
+        const result = await requestProductApi<{ statement: string }>(
+          path + '/statement-import/' + encodeURIComponent(uploadId), {}, undefined, 20_000, { throwOnError: true });
+        previewStatement(result?.statement ?? '');
+        return;
+      }
       const picked = await getDocumentAsync({ type: statementTypes, copyToCacheDirectory: true });
       if (picked.canceled) return;
       const file = picked.assets[0];
@@ -92,20 +126,19 @@ export function ApplicantBackground({ onReady, initiallyOpen = false, allowDelet
         return;
       }
       const form = new FormData();
-      const extension = file.name.split('.').at(-1)?.toLowerCase();
-      const fallback = extension === 'pdf' ? statementTypes[0]
-        : extension === 'docx' ? statementTypes[1] : statementTypes[2];
-      appendPickedDocument(form, file, file.mimeType && statementTypes.includes(file.mimeType) ? file.mimeType : fallback);
+      const mimeType = inferDocumentMimeType(file.name, file.mimeType);
+      if (!statementTypes.includes(mimeType)) {
+        setMessage('Choose a PDF, DOCX or plain text file.');
+        return;
+      }
+      appendPickedDocument(form, file, mimeType);
       const result = await requestProductApi<{ statement: string }>(path + '/statement-import', {
         method: 'POST', body: form,
       }, undefined, 20_000, { throwOnError: true });
-      if (!result?.statement) throw new Error();
-      if (profile.statement.trim()) setImported(result.statement);
-      else setProfile(current => current && ({ ...current, statement: result.statement }));
-      setMessage('Statement text imported. Review it before saving.');
+      previewStatement(result?.statement ?? '');
     } catch (error) {
       setMessage(error instanceof ProductApiRequestError && error.status === 422
-        ? 'Choose a readable document with up to 16,000 characters.'
+        ? 'Use a document with selectable text, up to 16,000 characters, or paste an excerpt below.'
         : 'Could not import this file. You can paste the statement text instead.');
     } finally {
       if (cachedUri) {
@@ -260,10 +293,21 @@ export function ApplicantBackground({ onReady, initiallyOpen = false, allowDelet
       </View>;
     })}
     {profile && <>
-      <Pressable accessibilityRole="button" disabled={busy || !!imported} onPress={importStatement}>
+      <Pressable accessibilityRole="button" disabled={busy || !!imported} onPress={() => void importStatement()}>
         <Text style={link}>{importing ? 'Reading statement…' : 'Import statement file'}</Text>
       </Pressable>
-      <Text style={{ color: colors.textSecondary }}>PDF, DOCX or text, up to 2 MB. Edutu reads the file and saves the text only when you tap Save.</Text>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: savedDocuments !== null }}
+        disabled={busy || !!imported} onPress={showSavedDocuments}>
+        <Text style={link}>Choose from My Documents</Text>
+      </Pressable>
+      {savedDocuments?.map(document => <Pressable key={document.id} accessibilityRole="button"
+        disabled={busy} onPress={() => void importStatement(document.id)}>
+        <Text style={link}>{document.fileName}</Text>
+      </Pressable>)}
+      {savedDocuments?.length === 0 && <Text style={{ color: colors.textSecondary }}>
+        No readable documents yet. Import a statement file or paste its text.
+      </Text>}
+      <Text style={{ color: colors.textSecondary }}>Choose a PDF, DOCX or text file up to 2 MB from your device, or use a saved document. Edutu uses the statement you save as a reference when drafting answers for each opportunity.</Text>
       <Pressable accessibilityRole="button" accessibilityState={{ expanded: showSummaryPrompt }}
         onPress={() => setShowSummaryPrompt(current => !current)}>
         <Text style={link}>Use a summary from ChatGPT or another AI</Text>

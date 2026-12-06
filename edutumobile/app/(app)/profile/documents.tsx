@@ -148,6 +148,7 @@ export default function MyDocumentsScreen() {
     const isEmpty = !loading && !failed && cvs.length === 0 && uploads.length === 0;
 
     const uploadStatusLabel = (status: string) => {
+        if (status === 'stored') return t('documents.status.stored', { defaultValue: 'Saved' });
         if (status === 'done') return t('documents.status.done');
         if (status === 'failed') return t('documents.status.failed');
         return t('documents.status.pending');
@@ -203,7 +204,7 @@ export default function MyDocumentsScreen() {
 
     return (
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-            <ScreenHeader title={t('documents.title')} showBack />
+            <ScreenHeader flat title={t('documents.title')} showBack />
             <ScrollView
                 style={styles.scroll}
                 showsVerticalScrollIndicator={false}
@@ -332,7 +333,7 @@ const styles = StyleSheet.create({
     },
     emptyTitle: {
         fontSize: 16,
-        fontWeight: '700',
+        fontWeight: '500',
         textAlign: 'center',
         marginTop: 8,
     },
@@ -353,15 +354,14 @@ const styles = StyleSheet.create({
     ctaText: {
         color: '#fff',
         fontSize: 14,
-        fontWeight: '700',
+        fontWeight: '500',
     },
     section: {
         marginBottom: 24,
     },
     sectionTitle: {
         fontSize: 11,
-        fontWeight: '700',
-        textTransform: 'uppercase',
+        fontWeight: '500',
         letterSpacing: 1,
         marginBottom: 12,
     },
@@ -389,7 +389,7 @@ const styles = StyleSheet.create({
     },
     rowTitle: {
         fontSize: 14,
-        fontWeight: '600',
+        fontWeight: '500',
         marginBottom: 2,
     },
     rowMeta: {

@@ -56,6 +56,17 @@ test('adds a known action to existing progress without displaying unknown payloa
   }));
 });
 
+test.each([
+  ['choice', 'Choose a provider answer'],
+  ['answer', 'Answer a provider question'],
+])('shows the %s action and links to the waiting attempt', async (activityAction, body) => {
+  await showAutoApplyAndroidProgress({ id, state: 'running', version: 1 }, true);
+  await receiveAutoApplyAndroidProgress({ source, attemptId: id, state: 'needs_input', version: 2, activityAction });
+  expect(Notifications.scheduleNotificationAsync).toHaveBeenLastCalledWith(expect.objectContaining({
+    content: expect.objectContaining({ body, data: { source, attemptId: id, version: 2, url: '/auto-apply/' + id } }),
+  }));
+});
+
 test('shows the opportunity name when it arrives at the current progress version', async () => {
   const progress = { id, state: 'needs_input' as const, version: 3 };
   await showAutoApplyAndroidProgress(progress, true);

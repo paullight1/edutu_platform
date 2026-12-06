@@ -53,6 +53,9 @@ export function inferDocumentMimeType(name: string, mimeType?: string | null): s
 
   const extension = String(name || '').toLowerCase().split('.').pop();
   switch (extension) {
+    case 'jpg':
+    case 'jpeg': return 'image/jpeg';
+    case 'png': return 'image/png';
     case 'pdf':
       return 'application/pdf';
     case 'doc':

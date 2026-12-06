@@ -8,6 +8,8 @@ import { openTrackedApplication } from '@edutu/core/src/services/applications';
 import { ProductApiRequestError, requestProductApi } from '@edutu/core/src/services/productApi';
 import { ApplicantBackground } from './ApplicantBackground';
 import { AutoApplyCvPicker } from './AutoApplyCvPicker';
+import { ScholarsProgramGuide } from './ScholarsProgramGuide';
+import { ExternalFormPreparation, type ExternalForm } from './ExternalFormPreparation';
 import { useTheme } from '../context/ThemeContext';
 import { AnimatedPressable } from '../ui/AnimatedPressable';
 import { syncAutoApplyActivity } from '../../lib/autoApplyActivity';
@@ -19,7 +21,12 @@ type AttemptLaunch = { id: string; state?: keyof typeof labels; version?: number
 type Availability = {
   available: boolean;
   applicantOnly?: boolean;
+  scholarshipGuide?: 'partners' | 'edinburgh';
+  listingClosed?: boolean;
   providerUnavailable?: boolean;
+  providerAccountRequired?: boolean;
+  learnerWritingRequired?: boolean;
+  externalForm?: ExternalForm;
   manualApplication?: 'workday_sign_in' | 'itu_provider_form';
   profileRequired?: boolean;
   allowance?: AutoApplyAllowance | null;
@@ -175,7 +182,7 @@ export function AutoApplyAction({ opportunityId, opportunityTitle, userId, getTo
       throw new Error('Attempt was not returned');
     } catch (error) {
       const result = await refresh();
-      if (result?.providerUnavailable) {
+      if (result?.providerUnavailable || result?.providerAccountRequired) {
         setOnboarding(false);
         return;
       }
@@ -203,6 +210,13 @@ export function AutoApplyAction({ opportunityId, opportunityTitle, userId, getTo
     }
   }
 
+  const scholarshipGuide = data?.scholarshipGuide && !data.available && !data.attempt
+    ? <ScholarsProgramGuide guide={data.scholarshipGuide} closed={data.listingClosed} applicantOnly={data.applicantOnly} />
+    : null;
+  if (scholarshipGuide && !data?.providerUnavailable) return scholarshipGuide;
+  if (data?.listingClosed && !data.attempt) return <Text style={{ color: colors.textSecondary }}>
+    This listing is closed for Auto Apply.
+  </Text>;
   if (data?.applicantOnly && !data.attempt) return <Text style={{ color: colors.textSecondary }}>
     This provider asks you to complete and submit your own application. Use Apply Now to open its website.
   </Text>;
@@ -212,16 +226,21 @@ export function AutoApplyAction({ opportunityId, opportunityTitle, userId, getTo
       : 'Use Apply Now to complete the ITU form and answer its AI disclosure and consent questions.'}
   </Text>;
   const providerUnavailable = data?.providerUnavailable && !data.attempt;
+  const externalHelp = !data?.attempt && !data?.available && (data?.externalForm || data?.providerAccountRequired)
+    ? <ExternalFormPreparation opportunityId={opportunityId} form={data.externalForm}
+        accountRequired={data.providerAccountRequired} learnerWritingRequired={data.learnerWritingRequired} getToken={getToken} />
+    : null;
   if (providerUnavailable || (!data && availabilityError)) return <View style={{ gap: 4 }}>
     <Text accessibilityLiveRegion="polite" style={{ color: colors.foreground }}>
       {providerUnavailable ? 'Auto Apply can’t reach the provider right now.' : 'Auto Apply status could not be loaded.'}
     </Text>
-    <Text style={{ color: colors.textSecondary }}>Use Apply Now to continue on the provider’s site.</Text>
+    {scholarshipGuide ?? externalHelp ?? <Text style={{ color: colors.textSecondary }}>Use Apply Now to continue on the provider’s site.</Text>}
     <AnimatedPressable accessibilityRole="button" accessibilityState={{ busy: retryingAvailability, disabled: retryingAvailability }}
       disabled={retryingAvailability} onPress={() => void retryAvailability()} style={{ minHeight: 44, justifyContent: 'center' }}>
       <Text style={{ color: colors.accent, fontWeight: '500' }}>{retryingAvailability ? 'Checking…' : 'Retry Auto Apply check'}</Text>
     </AnimatedPressable>
   </View>;
+  if (externalHelp) return externalHelp;
   if (data && !data.available && !data.attempt) return <Text style={{ color: colors.textSecondary }}>
     Auto Apply is not available for this opportunity. Use Apply Now to continue.
   </Text>;
@@ -229,7 +248,9 @@ export function AutoApplyAction({ opportunityId, opportunityTitle, userId, getTo
   const startDisabled = pending || (choosingCv && !data.attempt);
   return <View style={{ borderRadius: 12, padding: 14, gap: 6, backgroundColor: colors.card }}>
     {!data.attempt && <Text style={{ color: colors.textSecondary }}>
-      Edutu drafts your answers and CV from your saved details, then opens the provider in a separate browser page. Review the draft, copy answers, attach your CV and submit there yourself.
+      {data.learnerWritingRequired
+        ? 'Edutu prepares your application details and CV. This provider requires you to write your own responses. Review everything and submit on its website.'
+        : 'Edutu drafts your answers and CV from your saved details, then opens the provider in a separate browser page. Review the draft, copy answers, attach your CV and submit there yourself.'}
     </Text>}
     {(!exhausted || data.attempt) && <Pressable accessibilityRole="button" disabled={startDisabled}
       accessibilityState={{ busy: pending, disabled: startDisabled }}
