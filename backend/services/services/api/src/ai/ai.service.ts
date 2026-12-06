@@ -438,7 +438,8 @@ export class AiService {
     } catch (error) {
       void this.logUsage(options, route, null, Date.now() - startedAt, error);
 
-      if (currentFreeBudget() || isCallerCancellation(error, options.signal)) throw error;
+      if (currentFreeBudget() || isCallerCancellation(error, options.signal))
+        throw error;
 
       // Keep trying configured providers in order. A stale key on the first
       // fallback must not hide another adapter with a healthy credential.
@@ -643,7 +644,8 @@ export class AiService {
         { prompt: conversation },
       );
 
-      if (currentFreeBudget() || isCallerCancellation(error, options.signal)) throw error;
+      if (currentFreeBudget() || isCallerCancellation(error, options.signal))
+        throw error;
 
       const fallbackRoute = await this.resolveFallbackRoute(route);
       const fallbackAdapter = fallbackRoute
@@ -774,7 +776,8 @@ export class AiService {
         { prompt: () => serializeChatPrompt(options.messages) },
       );
 
-      if (currentFreeBudget() || isCallerCancellation(error, options.signal)) throw error;
+      if (currentFreeBudget() || isCallerCancellation(error, options.signal))
+        throw error;
 
       if (delivered) {
         // Tokens are already on the wire — re-running the round would show the
@@ -892,7 +895,8 @@ export class AiService {
           Date.now() - startedAt,
           error,
         );
-        if (currentFreeBudget() || isCallerCancellation(error, options.signal)) throw error;
+        if (currentFreeBudget() || isCallerCancellation(error, options.signal))
+          throw error;
         this.logger.warn(
           `Embedding request failed for ${options.feature} on ${candidateRoute.provider}: ${
             error instanceof Error ? error.message : String(error)
@@ -1130,9 +1134,13 @@ export class AiService {
       provider,
       model,
       apiKey,
-      systemPrompt: options.systemInstructionMode === "replace"
-        ? options.systemInstruction || null
-        : storedRoute?.systemPrompt || fallback.systemPrompt || options.systemInstruction || null,
+      systemPrompt:
+        options.systemInstructionMode === "replace"
+          ? options.systemInstruction || null
+          : storedRoute?.systemPrompt ||
+            fallback.systemPrompt ||
+            options.systemInstruction ||
+            null,
       temperature:
         typeof options.temperature === "number"
           ? options.temperature
@@ -1141,8 +1149,15 @@ export class AiService {
             null),
       maxOutputTokens:
         featureOutputTokenLimit === null
-          ? Math.min(configuredMaxOutputTokens, currentFreeBudget() ? 384 : Infinity)
-          : Math.min(configuredMaxOutputTokens, featureOutputTokenLimit, currentFreeBudget() ? 384 : Infinity),
+          ? Math.min(
+              configuredMaxOutputTokens,
+              currentFreeBudget() ? 384 : Infinity,
+            )
+          : Math.min(
+              configuredMaxOutputTokens,
+              featureOutputTokenLimit,
+              currentFreeBudget() ? 384 : Infinity,
+            ),
       responseMimeType:
         options.responseMimeType ||
         storedRoute?.responseMimeType ||
@@ -1391,9 +1406,12 @@ export class AiService {
      */
     content?: { prompt?: string | (() => string); response?: string | null },
   ) {
-    const errorMessage = error instanceof Error
-      ? options.sensitiveContent ? "Provider request failed" : error.message.slice(0, 1000)
-      : null;
+    const errorMessage =
+      error instanceof Error
+        ? options.sensitiveContent
+          ? "Provider request failed"
+          : error.message.slice(0, 1000)
+        : null;
     const sample =
       !options.sensitiveContent && this.shouldSampleContent()
         ? this.sampledContent(

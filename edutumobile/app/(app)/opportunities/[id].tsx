@@ -479,7 +479,6 @@ export default function OpportunityDetailScreen() {
   const handleScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       const y = event.nativeEvent.contentOffset.y;
-      // eslint-disable-next-line react-hooks/immutability -- Reanimated SharedValue write; the library's documented imperative API
       actionLayout.current.scrollOffset = y;
       updateStickyVisibility();
     },

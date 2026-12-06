@@ -60,6 +60,8 @@ create table notification_preferences(user_id uuid primary key, push_notificatio
 create table notification_push_tokens(user_id uuid not null, token text not null, provider text not null,
   device jsonb, primary key (user_id, token));
 SQL
+sed -n '/^create or replace function public.billing_pass_coverage_end(/,/^\$\$;/p' \
+  supabase/migrations/20261204090000_year_end_annual_passes.sql | psql -v ON_ERROR_STOP=1
 sed -n '/^create or replace function public.clerk_id_to_uuid/,/^end \$\$;/p' \
   supabase/migrations/20260707150000_clerk_uuid_rls_alignment.sql | psql -v ON_ERROR_STOP=1
 psql -v ON_ERROR_STOP=1 -f supabase/migrations/20260821002000_notification_queue_resilience.sql

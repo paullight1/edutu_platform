@@ -68,6 +68,13 @@ export default function EditProfileScreen() {
     const [countryPicker, setCountryPicker] = useState<'country' | 'citizenship' | null>(null);
     const [initial, setInitial] = useState<ProfileData | null>(null);
     const [loadAttempt, setLoadAttempt] = useState(0);
+    const loadKey = JSON.stringify([user?.id, user?.fullName, loadAttempt]);
+    const [previousLoadKey, setPreviousLoadKey] = useState(loadKey);
+    if (loadKey !== previousLoadKey) {
+        setPreviousLoadKey(loadKey);
+        setLoading(true);
+        setInitial(null);
+    }
     const [savedOpen, setSavedOpen] = useState(false);
 
     const { show: showToast } = useToast();
@@ -88,8 +95,6 @@ export default function EditProfileScreen() {
     useEffect(() => {
         if (!user) return;
         let active = true;
-        setLoading(true);
-        setInitial(null);
         void fetchProfile(getToken).then(data => {
             if (!active || !data) return;
             const fields: ProfileData = {

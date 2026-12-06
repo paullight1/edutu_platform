@@ -24,7 +24,7 @@
     "eslint-config-next": "^15.5.28",
     "tsx": "^4.23.12",
     "typescript": "^5.5.3",
-    "minimatch-engine": "npm:minimatch@11.0.4"
+    "minimatch-engine": "npm:minimatch@11.0.10"
   },
   "overrides": {
     "postcss": "^8.5.29",

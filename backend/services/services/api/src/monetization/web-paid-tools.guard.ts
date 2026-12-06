@@ -65,10 +65,16 @@ export class WebPaidToolsGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<GuardRequest>();
-    return this.assertAccess(request.user?.id, request.originalUrl || request.url || "");
+    return this.assertAccess(
+      request.user?.id,
+      request.originalUrl || request.url || "",
+    );
   }
 
-  async assertAccess(userId: string | undefined, path: string): Promise<boolean> {
+  async assertAccess(
+    userId: string | undefined,
+    path: string,
+  ): Promise<boolean> {
     const route = this.resolveRoute(path);
     if (!route.moduleKey && !route.requiresPaidWebPlan) return true;
 

@@ -253,8 +253,10 @@ export function normalizeRankingProfile(
     skills: list(profile.skills ?? stored.skills),
     ambitions: list(profile.ambitions ?? stored.ambitions),
     interestedCountries: list(
-      profile.interestedCountries ?? profile.interested_countries ??
-        stored.interestedCountries ?? stored.interested_countries,
+      profile.interestedCountries ??
+        profile.interested_countries ??
+        stored.interestedCountries ??
+        stored.interested_countries,
     ),
   };
 }

@@ -109,14 +109,34 @@ describe("BillingRepository money and status contracts", () => {
   });
 
   it("reads all consumer prices and the signed-in learner's coverage in one query", async () => {
-    const row = { product_key: "pro_annual_pass_2026", fulfillment_kind: "one_time_pass", renewal_mode: "one_time",
-      provider_product_id: "prod_sale", expected_amount_minor: 7500, regular_amount_minor: 15000, currency: "USD",
-      cadence: "yearly", credit_quantity: 0, validity_days: 365, allowed_payment_methods: ["card"], catalog_version: 1,
-      coverage_ends_at: "2027-12-04T00:00:00Z" };
-    mockExecute.mockResolvedValueOnce({ rows: [row, { ...row, fulfillment_kind: "invalid" }, row] });
-    const products = await new BillingRepository().listEnabledUserProducts("sandbox", "learner");
+    const row = {
+      product_key: "pro_annual_pass_2026",
+      fulfillment_kind: "one_time_pass",
+      renewal_mode: "one_time",
+      provider_product_id: "prod_sale",
+      expected_amount_minor: 7500,
+      regular_amount_minor: 15000,
+      currency: "USD",
+      cadence: "yearly",
+      credit_quantity: 0,
+      validity_days: 365,
+      allowed_payment_methods: ["card"],
+      catalog_version: 1,
+      coverage_ends_at: "2027-12-04T00:00:00Z",
+    };
+    mockExecute.mockResolvedValueOnce({
+      rows: [row, { ...row, fulfillment_kind: "invalid" }, row],
+    });
+    const products = await new BillingRepository().listEnabledUserProducts(
+      "sandbox",
+      "learner",
+    );
     expect(products).toHaveLength(2);
-    expect(products[0]).toMatchObject({ expectedAmountMinor: 7500, regularAmountMinor: 15000, coverageEndsAt: "2027-12-04T00:00:00.000Z" });
+    expect(products[0]).toMatchObject({
+      expectedAmountMinor: 7500,
+      regularAmountMinor: 15000,
+      coverageEndsAt: "2027-12-04T00:00:00.000Z",
+    });
     expect(mockExecute).toHaveBeenCalledTimes(1);
     expect(executedSql()).toContain("billing_pass_coverage_end");
   });

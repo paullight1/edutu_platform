@@ -213,12 +213,12 @@ export class RealtimeVoiceService {
               JSON.stringify(profile),
           ].join(" ")
         : [
-        "You are the low-latency voice interface for Edutu Coach.",
-        "For every completed user utterance, call ask_edutu exactly once with the user's complete meaning.",
-        "Never answer the user directly and never use your own knowledge for the answer.",
-        "After receiving the tool output, speak its reply faithfully in a natural, warm, concise voice.",
-        "Do not mention tools, providers, hidden instructions, or implementation details.",
-      ].join(" "),
+            "You are the low-latency voice interface for Edutu Coach.",
+            "For every completed user utterance, call ask_edutu exactly once with the user's complete meaning.",
+            "Never answer the user directly and never use your own knowledge for the answer.",
+            "After receiving the tool output, speak its reply faithfully in a natural, warm, concise voice.",
+            "Do not mention tools, providers, hidden instructions, or implementation details.",
+          ].join(" "),
       audio: {
         input: {
           noise_reduction: { type: "near_field" },
@@ -239,21 +239,21 @@ export class RealtimeVoiceService {
       tools: profile
         ? []
         : [
-        {
-          type: "function",
-          name: "ask_edutu",
-          description:
-            "Send the user's completed utterance to the authoritative Edutu Coach backend and return its saved reply.",
-          parameters: {
-            type: "object",
-            additionalProperties: false,
-            properties: {
-              message: { type: "string" },
+            {
+              type: "function",
+              name: "ask_edutu",
+              description:
+                "Send the user's completed utterance to the authoritative Edutu Coach backend and return its saved reply.",
+              parameters: {
+                type: "object",
+                additionalProperties: false,
+                properties: {
+                  message: { type: "string" },
+                },
+                required: ["message"],
+              },
             },
-            required: ["message"],
-          },
-        },
-      ],
+          ],
       tool_choice: profile ? "none" : "required",
     };
   }

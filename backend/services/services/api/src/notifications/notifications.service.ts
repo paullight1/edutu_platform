@@ -936,7 +936,8 @@ export class NotificationsService {
     }
     const isAutoApplyAction = dto.metadata?.source === "auto-apply-action";
     if (isAutoApplyAction) {
-      const { attemptId, attemptVersion, state, reviewCorrection } = dto.metadata ?? {};
+      const { attemptId, attemptVersion, state, reviewCorrection } =
+        dto.metadata ?? {};
       const owner =
         dto.audience === "specific" && dto.targetUserIds?.length === 1
           ? dto.targetUserIds[0]
@@ -948,7 +949,9 @@ export class NotificationsService {
         typeof attemptVersion !== "number" ||
         !Number.isSafeInteger(attemptVersion) ||
         typeof state !== "string" ||
-        !["needs_input", "needs_review", "unconfirmed", "failed"].includes(state)
+        !["needs_input", "needs_review", "unconfirmed", "failed"].includes(
+          state,
+        )
       ) {
         return { queued: false, recipientCount: 0, insertedCount: 0 };
       }
@@ -970,9 +973,21 @@ export class NotificationsService {
       if (!current) {
         return { queued: false, recipientCount: 0, insertedCount: 0 };
       }
-      const field = autoApplyQuestionLabels.get(current.question?.trim().toLowerCase().replace(/[?]+$/, "") ?? "");
-      if (field && dto.title === "Auto Apply needs your help" && dto.body.endsWith(" needs an answer to continue.")) {
-        dto = { ...dto, body: dto.body.replace(/ needs an answer to continue\.$/, ` needs ${field} to continue.`) };
+      const field = autoApplyQuestionLabels.get(
+        current.question?.trim().toLowerCase().replace(/[?]+$/, "") ?? "",
+      );
+      if (
+        field &&
+        dto.title === "Auto Apply needs your help" &&
+        dto.body.endsWith(" needs an answer to continue.")
+      ) {
+        dto = {
+          ...dto,
+          body: dto.body.replace(
+            / needs an answer to continue\.$/,
+            ` needs ${field} to continue.`,
+          ),
+        };
       }
     }
     const channels = { ...DEFAULT_CHANNELS, ...(dto.channels || {}) };
@@ -1720,9 +1735,11 @@ export class NotificationsService {
   private applicationPushKey(
     dto: BroadcastNotificationDto,
   ): string | undefined {
-    return ["application-confirmation", "application-status", "auto-apply-action"].includes(
-      String(dto.metadata?.source),
-    )
+    return [
+      "application-confirmation",
+      "application-status",
+      "auto-apply-action",
+    ].includes(String(dto.metadata?.source))
       ? dto.dedupeKey
       : undefined;
   }

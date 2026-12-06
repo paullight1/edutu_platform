@@ -138,8 +138,10 @@ export class BillingRepository {
   }
 
   private productQuery(environment: BillingEnvironment, userId?: string) {
-    const coverage = userId ? sql`case when regular.product_key is not null then
-      public.billing_pass_coverage_end(${userId}, ${environment}, product.feature_key, now()) end` : sql`null`;
+    const coverage = userId
+      ? sql`case when regular.product_key is not null then
+      public.billing_pass_coverage_end(${userId}, ${environment}, product.feature_key, now()) end`
+      : sql`null`;
     return sql`select product.product_key, product.fulfillment_kind, product.renewal_mode,
              mapping.provider_product_id, product.expected_amount_minor,
              product.currency, product.cadence, product.credit_quantity,
@@ -160,7 +162,10 @@ export class BillingRepository {
        and regular.currency = product.currency`;
   }
 
-  private mapProduct(row: Record<string, unknown>, environment: BillingEnvironment): BillingProduct {
+  private mapProduct(
+    row: Record<string, unknown>,
+    environment: BillingEnvironment,
+  ): BillingProduct {
     const product: BillingProduct = {
       productKey: String(row.product_key),
       provider: "bachs",
@@ -183,7 +188,9 @@ export class BillingRepository {
       catalogVersion: Number(row.catalog_version),
       ...(row.regular_amount_minor != null && {
         regularAmountMinor: Number(row.regular_amount_minor),
-        coverageEndsAt: row.coverage_ends_at ? new Date(row.coverage_ends_at as string | Date).toISOString() : null,
+        coverageEndsAt: row.coverage_ends_at
+          ? new Date(row.coverage_ends_at as string | Date).toISOString()
+          : null,
       }),
     };
     assertBillingCheckoutProductContract(product);
@@ -192,7 +199,8 @@ export class BillingRepository {
   }
 
   async listEnabledUserProducts(
-    environment: BillingEnvironment, userId?: string,
+    environment: BillingEnvironment,
+    userId?: string,
   ): Promise<BillingProduct[]> {
     this.assertEnvironment(environment);
     const result = await db.execute(sql`
@@ -201,14 +209,16 @@ export class BillingRepository {
         and product.product_key not in ('api_credits_100', 'api_credits_250', 'api_credits_700')
       order by product.expected_amount_minor asc limit 100
     `);
-    return ((result as RowResult<Record<string, unknown>>).rows ?? []).flatMap(row => {
-      try {
-        return [this.mapProduct(row, environment)];
-      } catch {
-        // One invalid catalog row must not hide other available plans.
-        return [];
-      }
-    });
+    return ((result as RowResult<Record<string, unknown>>).rows ?? []).flatMap(
+      (row) => {
+        try {
+          return [this.mapProduct(row, environment)];
+        } catch {
+          // One invalid catalog row must not hide other available plans.
+          return [];
+        }
+      },
+    );
   }
 
   async hasActiveApiConsumer(userId: string): Promise<boolean> {
@@ -310,7 +320,7 @@ export class BillingRepository {
           'amountMinor', ${payable}::bigint,
           'expectedAmountMinor', ${payable}::bigint,
           'regularAmountMinor', ${input.promotion?.regularAmountMinor ?? payable}::bigint,
-          'priceSource', ${input.promotion ? 'fixed_campaign' : 'catalog'}::text,
+          'priceSource', ${input.promotion ? "fixed_campaign" : "catalog"}::text,
           'campaign', ${input.promotion?.code ?? null}::text,
           'currency', product.currency,
           'cadence', product.cadence,
@@ -397,7 +407,12 @@ export class BillingRepository {
     `);
   }
 
-  async findOpenCampaignIntent(userId: string, environment: BillingEnvironment, productKey: string, idempotencyKey: string) {
+  async findOpenCampaignIntent(
+    userId: string,
+    environment: BillingEnvironment,
+    productKey: string,
+    idempotencyKey: string,
+  ) {
     const result = await db.execute(sql`
       select id, user_id, product_key, provider_checkout_id, provider_reference, status, expires_at,
              expected_amount_minor, currency, product_snapshot->>'renewalMode' as renewal_mode, product_snapshot->>'priceSource' as price_source
@@ -490,7 +505,9 @@ export class BillingRepository {
       renewalMode: String(row.renewal_mode) as BillingRenewalMode,
       expectedAmountMinor: Number(row.expected_amount_minor),
       currency: String(row.currency),
-      ...(typeof row.price_source === "string" ? { priceSource: row.price_source } : {}),
+      ...(typeof row.price_source === "string"
+        ? { priceSource: row.price_source }
+        : {}),
       ...(row.access_until !== undefined
         ? {
             accessUntil: row.access_until

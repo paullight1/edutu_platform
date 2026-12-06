@@ -305,7 +305,11 @@ export class CommunitiesController {
   }
 
   @Get("groups/:id/unread-count")
-  unreadCount(@CurrentUser("authId") userId: string, @Param("id") id: string, @Query("since") since?: string) {
+  unreadCount(
+    @CurrentUser("authId") userId: string,
+    @Param("id") id: string,
+    @Query("since") since?: string,
+  ) {
     return this.messages.unreadCount(userId, id, this.parseBefore(since));
   }
 

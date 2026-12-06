@@ -61,26 +61,45 @@ const jobOpportunity = {
 describe("CvService.generateDraft fallback", () => {
   it("preserves authored content and uses only stated skills", async () => {
     const generateJson = jest.fn().mockRejectedValue(new Error("offline"));
-    const currentCV = { ...baseCV, certifications: [{ title: "Data stewardship" }] };
-    const { cv } = await createService(generateJson).generateDraft("user_private", {
-      currentCV,
-      profile: { skills: ["SQL", "R"], interests: ["Surgery"] },
-      goals: [{ title: "Study medicine" }],
-      prompt: "Make this concise",
+    const currentCV = {
+      ...baseCV,
+      certifications: [{ title: "Data stewardship" }],
+    };
+    const { cv } = await createService(generateJson).generateDraft(
+      "user_private",
+      {
+        currentCV,
+        profile: { skills: ["SQL", "R"], interests: ["Surgery"] },
+        goals: [{ title: "Study medicine" }],
+        prompt: "Make this concise",
+      },
+    );
+    expect(cv).toMatchObject({
+      ...currentCV,
+      skills: ["SQL", "Python", "R"],
+      achievements: [],
+      education: [],
     });
-    expect(cv).toMatchObject({ ...currentCV, skills: ["SQL", "Python", "R"], achievements: [], education: [] });
     const request = generateJson.mock.calls[0][0];
     expect(request.sensitiveContent).toBe(true);
     expect(request.prompt).not.toContain("user_private");
   });
 
   it("leaves missing qualifications blank and keeps editing instructions out of the CV", async () => {
-    const { cv } = await createService(jest.fn().mockResolvedValue(null)).generateDraft("user_private", {
+    const { cv } = await createService(
+      jest.fn().mockResolvedValue(null),
+    ).generateDraft("user_private", {
       profile: { full_name: "Test Learner", interests: ["Architecture"] },
       goals: [{ title: "Study architecture" }],
       prompt: "Make this concise",
     });
-    expect(cv).toMatchObject({ summary: "", skills: [], education: [], experience: [], achievements: [] });
+    expect(cv).toMatchObject({
+      summary: "",
+      skills: [],
+      education: [],
+      experience: [],
+      achievements: [],
+    });
   });
 });
 
@@ -196,14 +215,21 @@ describe("CvService.tailor", () => {
 
   it("matches whole skills and keeps repeat tailoring stable", async () => {
     const service = createService(jest.fn().mockResolvedValue(null));
-    const opportunity = { ...jobOpportunity, skills: ["Governance", "NoSQL", "C++"] };
+    const opportunity = {
+      ...jobOpportunity,
+      skills: ["Governance", "NoSQL", "C++"],
+    };
     const result = await service.tailor("user_1", {
-      currentCV: { ...baseCV, skills: ["Go", "SQL", "C++", "C"] }, opportunity,
+      currentCV: { ...baseCV, skills: ["Go", "SQL", "C++", "C"] },
+      opportunity,
     });
     expect(result.matched_keywords).toEqual(["C++"]);
     expect(result.missing_keywords).toEqual(["Governance", "NoSQL"]);
     expect(result.match_score).toBe(33);
-    const repeat = await service.tailor("user_1", { currentCV: result.tailored_cv, opportunity });
+    const repeat = await service.tailor("user_1", {
+      currentCV: result.tailored_cv,
+      opportunity,
+    });
     expect(repeat.tailored_cv.summary).toBe(result.tailored_cv.summary);
   });
 
@@ -368,9 +394,9 @@ describe("CvService.importUploadedCv", () => {
     });
     const service = createImportService(generateJson, { getExtractedText });
 
-    await expect(service.importUploadedCv("user_1", "upload-2")).rejects.toThrow(
-      /could not read/i,
-    );
+    await expect(
+      service.importUploadedCv("user_1", "upload-2"),
+    ).rejects.toThrow(/could not read/i);
     expect(generateJson).not.toHaveBeenCalled();
   });
 });

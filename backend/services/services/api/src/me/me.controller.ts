@@ -46,7 +46,8 @@ export class MeController {
   @Post("onboarding/exposure")
   recordOnboardingExposure(
     @CurrentUser("id") userId: string,
-    @Body(new ZodValidationPipe(OnboardingExposureSchema)) body: OnboardingExposureDto,
+    @Body(new ZodValidationPipe(OnboardingExposureSchema))
+    body: OnboardingExposureDto,
   ) {
     return this.meService.recordOnboardingExposure(userId, body.variant);
   }

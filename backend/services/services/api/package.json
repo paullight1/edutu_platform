@@ -95,7 +95,7 @@
     "eslint-plugin-prettier": "5.5.5",
     "globals": "^16.0.0",
     "jest": "^30.0.0",
-    "minimatch-engine": "npm:minimatch@11.0.4",
+    "minimatch-engine": "npm:minimatch@11.0.10",
     "prettier": "3.8.3",
     "source-map-support": "^0.5.21",
     "supabase": "^2.98.2",
@@ -113,7 +113,7 @@
     "minimatch": "file:./vendor/minimatch-compat",
     "multer": "^2.5.0",
     "deepmerge": "file:./vendor/deepmerge-safe",
-    "glob@>=9 <14.0.2": "^14.0.3"
+    "glob@>=9 <14.0.6": "^14.0.7"
   },
   "jest": {
     "moduleFileExtensions": [

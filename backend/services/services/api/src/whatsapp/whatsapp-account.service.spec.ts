@@ -32,13 +32,11 @@ describe("WhatsApp account commands", () => {
     };
     notifications = { getPreferences: jest.fn(), savePreferences: jest.fn() };
     billing = {
-      getStatus: jest
-        .fn()
-        .mockResolvedValue({
-          planTier: "pro",
-          credits: 42,
-          transactions: [{ providerReference: "private-reference" }],
-        }),
+      getStatus: jest.fn().mockResolvedValue({
+        planTier: "pro",
+        credits: 42,
+        transactions: [{ providerReference: "private-reference" }],
+      }),
     };
     service = new WhatsAppAccountService(
       profile as unknown as ProfileService,

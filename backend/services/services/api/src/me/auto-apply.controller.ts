@@ -1,5 +1,30 @@
-import { AutoApplyLaunchService, applicationPhone } from "./auto-apply-launch.service";
-import { BadRequestException, Body, Put, ConflictException, Controller, Delete, Get, Header, HttpCode, HttpException, HttpStatus, NotFoundException, Param, ParseUUIDPipe, PayloadTooLargeException, Post, Query, ServiceUnavailableException, UnprocessableEntityException, UploadedFile, UseInterceptors } from "@nestjs/common";
+import {
+  AutoApplyLaunchService,
+  applicationPhone,
+} from "./auto-apply-launch.service";
+import {
+  BadRequestException,
+  Body,
+  Put,
+  ConflictException,
+  Controller,
+  Delete,
+  Get,
+  Header,
+  HttpCode,
+  HttpException,
+  HttpStatus,
+  NotFoundException,
+  Param,
+  ParseUUIDPipe,
+  PayloadTooLargeException,
+  Post,
+  Query,
+  ServiceUnavailableException,
+  UnprocessableEntityException,
+  UploadedFile,
+  UseInterceptors,
+} from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { Throttle } from "@nestjs/throttler";
 import { memoryStorage } from "multer";
@@ -9,7 +34,13 @@ import { CvEditorService } from "../cv/cv-editor.service";
 import { CurrentUser } from "../auth";
 import { BillingService } from "../billing/billing.service";
 import { toDatabaseUserId } from "../common/user-id";
-import { AutoApplyWorker, autoApplyProviderConfig, maxSupportingPdfBytes, validProviderChoice, type SupportingDocument } from "./auto-apply-worker.service";
+import {
+  AutoApplyWorker,
+  autoApplyProviderConfig,
+  maxSupportingPdfBytes,
+  validProviderChoice,
+  type SupportingDocument,
+} from "./auto-apply-worker.service";
 import { pool } from "../db";
 import { z } from "zod";
 import { ZodValidationPipe } from "../common/zod-validation.pipe";
@@ -35,7 +66,10 @@ const cvSelectionSchema = z
   .strict();
 
 const cvPreviewSchema = z
-  .object({ version: z.number().int().positive(), fieldIndex: z.number().int().min(0).max(59) })
+  .object({
+    version: z.number().int().positive(),
+    fieldIndex: z.number().int().min(0).max(59),
+  })
   .strict();
 const maxCvPreviewBytes = 512 * 1024;
 
@@ -75,13 +109,23 @@ const applicationEmail = z
   .max(254)
   .pipe(z.union([z.literal(""), z.email()]));
 const educationText = z.string().trim().max(160);
-const educationSchema = z.object({
-  school: educationText,
-  degree: educationText,
-  major: educationText,
-  graduationYear: z.string().trim().regex(/^(?:[1-9]\d{3})?$/),
-}).strict();
-const emptyEducation = { school: "", degree: "", major: "", graduationYear: "" };
+const educationSchema = z
+  .object({
+    school: educationText,
+    degree: educationText,
+    major: educationText,
+    graduationYear: z
+      .string()
+      .trim()
+      .regex(/^(?:[1-9]\d{3})?$/),
+  })
+  .strict();
+const emptyEducation = {
+  school: "",
+  degree: "",
+  major: "",
+  graduationYear: "",
+};
 
 const profileSchema = z
   .object({
@@ -89,7 +133,11 @@ const profileSchema = z
     statement: z.string().trim().max(16000),
     version: z.number().int().nonnegative(),
     contact: z
-      .object({ name: applicationName, email: applicationEmail, phone: applicationPhone.optional() })
+      .object({
+        name: applicationName,
+        email: applicationEmail,
+        phone: applicationPhone.optional(),
+      })
       .strict()
       .optional(),
     education: educationSchema.optional(),
@@ -103,7 +151,11 @@ export class AutoApplyController {
     private readonly cvs: CvEditorService,
     private readonly worker: AutoApplyWorker,
     private readonly uploads: UploadsService,
-    private readonly launch: AutoApplyLaunchService = new AutoApplyLaunchService(billing, cvs, worker),
+    private readonly launch: AutoApplyLaunchService = new AutoApplyLaunchService(
+      billing,
+      cvs,
+      worker,
+    ),
   ) {}
 
   @Post("profile/statement-import")
@@ -163,13 +215,31 @@ export class AutoApplyController {
       [owner],
     );
     if (rows[0]) {
-      const { contact_name, contact_email, contact_phone, education, ...profile } = rows[0];
+      const {
+        contact_name,
+        contact_email,
+        contact_phone,
+        education,
+        ...profile
+      } = rows[0];
       if (includeSavedDetails !== "true") return profile;
-      const saved = education ?? (await pool.query<{ education: Partial<typeof emptyEducation> }>(
-        "select private.auto_apply_saved_education($1,$2) as education",
-        [owner, toDatabaseUserId(owner)],
-      )).rows[0]?.education;
-      return { ...profile, contact: { name: contact_name, email: contact_email, phone: contact_phone }, education: { ...emptyEducation, ...saved } };
+      const saved =
+        education ??
+        (
+          await pool.query<{ education: Partial<typeof emptyEducation> }>(
+            "select private.auto_apply_saved_education($1,$2) as education",
+            [owner, toDatabaseUserId(owner)],
+          )
+        ).rows[0]?.education;
+      return {
+        ...profile,
+        contact: {
+          name: contact_name,
+          email: contact_email,
+          phone: contact_phone,
+        },
+        education: { ...emptyEducation, ...saved },
+      };
     }
     const empty = { background: "", statement: "", version: 0 };
     if (includeSavedDetails !== "true") return empty;
@@ -213,13 +283,20 @@ export class AutoApplyController {
     return {
       ...empty,
       suggestedBackground: facts.join("\n").slice(0, 8000),
-      suggestedExperience: facts.filter(fact => /^(Skills|Interests): /.test(fact)).join("\n").slice(0, 8000),
+      suggestedExperience: facts
+        .filter((fact) => /^(Skills|Interests): /.test(fact))
+        .join("\n")
+        .slice(0, 8000),
       education: {
         school: learner?.school?.trim().slice(0, 160) ?? "",
         degree: learner?.degree?.trim().slice(0, 160) ?? "",
         major: learner?.major?.trim().slice(0, 160) ?? "",
-        graduationYear: learner?.grad_year && learner.grad_year >= 1000 && learner.grad_year <= 9999
-          ? String(learner.grad_year) : "",
+        graduationYear:
+          learner?.grad_year &&
+          learner.grad_year >= 1000 &&
+          learner.grad_year <= 9999
+            ? String(learner.grad_year)
+            : "",
       },
       contact: {
         name: name.success ? name.data : "",
@@ -266,7 +343,11 @@ export class AutoApplyController {
   @Header("Cache-Control", "no-store")
   async clearProfile(
     @CurrentUser("authId") owner: string,
-    @Body(new ZodValidationPipe(z.object({ version: z.number().int().positive() }).strict()))
+    @Body(
+      new ZodValidationPipe(
+        z.object({ version: z.number().int().positive() }).strict(),
+      ),
+    )
     body: { version: number },
   ) {
     // Keep the version increasing so a stale edit cannot recreate cleared details.
@@ -278,7 +359,10 @@ export class AutoApplyController {
        where user_id = $1 and version = $2 returning version`,
       [owner, body.version],
     );
-    if (!rows.length) throw new ConflictException("Your application profile changed on another device");
+    if (!rows.length)
+      throw new ConflictException(
+        "Your application profile changed on another device",
+      );
     return rows[0];
   }
 
@@ -293,12 +377,23 @@ export class AutoApplyController {
   }
 
   @Get("opportunities/:id/suggested-cv")
-  async suggestedCv(@CurrentUser("authId") owner: string, @Param("id", new ParseUUIDPipe()) id: string) {
+  async suggestedCv(
+    @CurrentUser("authId") owner: string,
+    @Param("id", new ParseUUIDPipe()) id: string,
+  ) {
     const { rows } = await pool.query(
-      "select title, left(eligibility_criteria, 2500) as criteria, skills from opportunities where id = $1 and status = 'active'", [id],
+      "select title, left(eligibility_criteria, 2500) as criteria, skills from opportunities where id = $1 and status = 'active'",
+      [id],
     );
     if (!rows[0]) throw new NotFoundException("Active opportunity not found");
-    return { cv: await this.cvs.suggestForListing(owner, rows[0].title, rows[0].criteria ?? "", rows[0].skills ?? []) };
+    return {
+      cv: await this.cvs.suggestForListing(
+        owner,
+        rows[0].title,
+        rows[0].criteria ?? "",
+        rows[0].skills ?? [],
+      ),
+    };
   }
 
   @Get("opportunities/:id")
@@ -327,7 +422,10 @@ export class AutoApplyController {
     @CurrentUser("authId") owner: string,
     @Param("id", new ParseUUIDPipe()) id: string,
   ) {
-    const { rows } = await pool.query<{ version: number; answers: { label: string; value: string }[] }>(
+    const { rows } = await pool.query<{
+      version: number;
+      answers: { label: string; value: string }[];
+    }>(
       `select attempt.version, coalesce((
          select jsonb_agg(saved.answer order by saved.position)
          from jsonb_array_elements(attempt.previous_answers) with ordinality as saved(answer, position)
@@ -345,7 +443,8 @@ export class AutoApplyController {
          and (attempt.state = 'needs_review' or (attempt.state = 'failed' and attempt.failure_reason = 'mapping_changed'))`,
       [id, owner, toDatabaseUserId(owner)],
     );
-    if (!rows.length) throw new NotFoundException("Previous answers are unavailable");
+    if (!rows.length)
+      throw new NotFoundException("Previous answers are unavailable");
     return rows[0];
   }
 
@@ -361,24 +460,39 @@ export class AutoApplyController {
   ) {
     const attempt = await this.attempt(owner, id);
     if (attempt.state !== "needs_review" || attempt.version !== body.version)
-      throw new ConflictException("Refresh the application before opening the CV.");
+      throw new ConflictException(
+        "Refresh the application before opening the CV.",
+      );
     const field = attempt.review?.[body.fieldIndex];
-    if (field?.attachment?.type !== "pdf" || field.attachment.uploadId ||
-        typeof field.value !== "string" || !field.value.trim())
+    if (
+      field?.attachment?.type !== "pdf" ||
+      field.attachment.uploadId ||
+      typeof field.value !== "string" ||
+      !field.value.trim()
+    )
       throw new NotFoundException("Generated CV not found");
     const config = autoApplyProviderConfig();
     if (!attempt.canPreviewCv || !config?.cvPreviewEndpoint)
-      throw new ServiceUnavailableException("CV preview is temporarily unavailable.");
+      throw new ServiceUnavailableException(
+        "CV preview is temporarily unavailable.",
+      );
 
     try {
       const response = await fetch(config.cvPreviewEndpoint, {
         method: "POST",
         redirect: "error",
-        headers: { Authorization: `Bearer ${config.token}`, "Content-Type": "application/json" },
+        headers: {
+          Authorization: `Bearer ${config.token}`,
+          "Content-Type": "application/json",
+        },
         body: JSON.stringify({ value: field.value }),
         signal: AbortSignal.timeout(12_000),
       });
-      if (!response.ok || response.headers.get("content-type") !== "application/pdf" || !response.body) {
+      if (
+        !response.ok ||
+        response.headers.get("content-type") !== "application/pdf" ||
+        !response.body
+      ) {
         await response.body?.cancel();
         throw new Error();
       }
@@ -403,7 +517,9 @@ export class AutoApplyController {
       if (pdf.subarray(0, 5).toString("ascii") !== "%PDF-") throw new Error();
       return { pdf: pdf.toString("base64") };
     } catch {
-      throw new ServiceUnavailableException("CV preview is temporarily unavailable.");
+      throw new ServiceUnavailableException(
+        "CV preview is temporarily unavailable.",
+      );
     }
   }
 
@@ -424,13 +540,28 @@ export class AutoApplyController {
   async setManualReview(
     @CurrentUser("authId") owner: string,
     @Param("id", new ParseUUIDPipe()) id: string,
-    @Body(new ZodValidationPipe(z.object({ version: z.number().int().positive(), enabled: z.boolean() }).strict()))
+    @Body(
+      new ZodValidationPipe(
+        z
+          .object({
+            version: z.number().int().positive(),
+            enabled: z.boolean(),
+          })
+          .strict(),
+      ),
+    )
     body: { version: number; enabled: boolean },
   ) {
     const current = await this.attempt(owner, id);
-    if (current.version !== body.version ||
-        !(body.enabled ? current.canStartManualSubmission : current.reviewingOnProvider)) {
-      throw new ConflictException("Refresh the draft before switching how to submit.");
+    if (
+      current.version !== body.version ||
+      !(body.enabled
+        ? current.canStartManualSubmission
+        : current.reviewingOnProvider)
+    ) {
+      throw new ConflictException(
+        "Refresh the draft before switching how to submit.",
+      );
     }
     const { rows } = await pool.query(
       `update private.auto_apply_attempts attempt
@@ -444,7 +575,10 @@ export class AutoApplyController {
        returning attempt.id`,
       [id, owner, toDatabaseUserId(owner), body.version, body.enabled],
     );
-    if (!rows.length) throw new ConflictException("Refresh the draft before switching how to submit.");
+    if (!rows.length)
+      throw new ConflictException(
+        "Refresh the draft before switching how to submit.",
+      );
     return this.attempt(owner, id);
   }
 
@@ -452,7 +586,11 @@ export class AutoApplyController {
   async recordManualSubmission(
     @CurrentUser("authId") owner: string,
     @Param("id", new ParseUUIDPipe()) id: string,
-    @Body(new ZodValidationPipe(z.object({ version: z.number().int().positive() }).strict()))
+    @Body(
+      new ZodValidationPipe(
+        z.object({ version: z.number().int().positive() }).strict(),
+      ),
+    )
     body: { version: number },
   ) {
     try {
@@ -488,12 +626,24 @@ export class AutoApplyController {
         [id, owner, toDatabaseUserId(owner), body.version],
       );
     } catch (error) {
-      if (!(typeof error === "object" && error && "code" in error && error.code === "55P03")) throw error;
-      throw new ConflictException("Auto Apply is updating this application. Refresh its status before recording the submission.");
+      if (
+        !(
+          typeof error === "object" &&
+          error &&
+          "code" in error &&
+          error.code === "55P03"
+        )
+      )
+        throw error;
+      throw new ConflictException(
+        "Auto Apply is updating this application. Refresh its status before recording the submission.",
+      );
     }
     const current = await this.attempt(owner, id);
     if (current.state === "submitted") return current;
-    throw new ConflictException("Refresh the application status before recording the submission.");
+    throw new ConflictException(
+      "Refresh the application status before recording the submission.",
+    );
   }
 
   @Post("attempts/:id/control")
@@ -522,11 +672,20 @@ export class AutoApplyController {
                and private.auto_apply_block_reason(opportunity) is null)
            )
          returning attempt.id, attempt.state, attempt.version`,
-        [id, owner, toDatabaseUserId(owner), body.version, pause, config?.pilotIds ?? []],
+        [
+          id,
+          owner,
+          toDatabaseUserId(owner),
+          body.version,
+          pause,
+          config?.pilotIds ?? [],
+        ],
       );
       if (rows.length) return rows[0];
       await this.attempt(owner, id);
-      throw new ConflictException("The attempt changed. Refresh to see whether it can still be changed.");
+      throw new ConflictException(
+        "The attempt changed. Refresh to see whether it can still be changed.",
+      );
     }
     const resetDocuments = body.action === "reset_documents";
     const retry = body.action !== "cancel";
@@ -575,18 +734,33 @@ export class AutoApplyController {
     );
     if (rows.length) return rows[0];
     const current = await this.attempt(owner, id);
-    if (body.action === "retry" && current.version === body.version && current.canRetry && current.allowanceRestored) {
+    if (
+      body.action === "retry" &&
+      current.version === body.version &&
+      current.canRetry &&
+      current.allowanceRestored
+    ) {
       const config = autoApplyProviderConfig();
       if (config) {
         const { planTier } = await this.billing.getStatus(owner);
         try {
           const retried = await pool.query(
             "select * from private.retry_refunded_auto_apply($1,$2,$3,$4,$5,$6)",
-            [id, body.version, owner, toDatabaseUserId(owner), config.pilotIds, planTier],
+            [
+              id,
+              body.version,
+              owner,
+              toDatabaseUserId(owner),
+              config.pilotIds,
+              planTier,
+            ],
           );
           if (retried.rows[0]) return retried.rows[0];
         } catch (error) {
-          if (error instanceof Error && error.message === "auto_apply_monthly_limit") {
+          if (
+            error instanceof Error &&
+            error.message === "auto_apply_monthly_limit"
+          ) {
             throw new HttpException(
               { code: "limit", message: "Monthly Auto Apply limit reached" },
               HttpStatus.TOO_MANY_REQUESTS,
@@ -622,7 +796,12 @@ export class AutoApplyController {
            set expires_at = greatest(auto_apply_android_activities.expires_at, excluded.expires_at)`,
         [id, owner, legacy, body.token],
       );
-      return this.activityRegistrationResult(id, owner, legacy, Boolean(result.rowCount));
+      return this.activityRegistrationResult(
+        id,
+        owner,
+        legacy,
+        Boolean(result.rowCount),
+      );
     }
     const result = await pool.query(
       `insert into private.auto_apply_live_activities (attempt_id, activity_id, token)
@@ -635,13 +814,27 @@ export class AutoApplyController {
          where auto_apply_live_activities.token <> excluded.token`,
       [id, owner, legacy, body.activityId, body.token],
     );
-    return this.activityRegistrationResult(id, owner, legacy, Boolean(result.rowCount));
+    return this.activityRegistrationResult(
+      id,
+      owner,
+      legacy,
+      Boolean(result.rowCount),
+    );
   }
 
-  private async activityRegistrationResult(id: string, owner: string, legacy: string, updated: boolean) {
+  private async activityRegistrationResult(
+    id: string,
+    owner: string,
+    legacy: string,
+    updated: boolean,
+  ) {
     if (updated) return { updated };
     // A device can finish registering just after the attempt ends, before it has a push binding.
-    const { rows } = await pool.query<{ id: string; state: string; version: number }>(
+    const { rows } = await pool.query<{
+      id: string;
+      state: string;
+      version: number;
+    }>(
       `select attempt.id, attempt.state, attempt.version
        from private.auto_apply_attempts attempt
        join public.opportunity_applications application on application.id = attempt.application_id
@@ -698,26 +891,48 @@ export class AutoApplyController {
     if (rows.length) return rows[0];
     const current = await this.attempt(owner, id);
     if (
-      current.state === "needs_review" && current.version === body.version &&
+      current.state === "needs_review" &&
+      current.version === body.version &&
       current.review?.length === body.values.length &&
-      current.review.some((field: { optional?: boolean }, index: number) =>
-        !field.optional && !body.values[index],
+      current.review.some(
+        (field: { optional?: boolean }, index: number) =>
+          !field.optional && !body.values[index],
       )
-    ) throw new UnprocessableEntityException("Fill in the required answers before saving the draft.");
-    if (
-      current.state === "needs_review" && current.version === body.version &&
-      current.review?.length === body.values.length &&
-      current.review.some((field: { maxLength?: number }, index: number) =>
-        field.maxLength !== undefined && body.values[index]!.length > field.maxLength,
-      )
-    ) throw new UnprocessableEntityException("Shorten answers that exceed the provider's character limits.");
+    )
+      throw new UnprocessableEntityException(
+        "Fill in the required answers before saving the draft.",
+      );
     if (
       current.state === "needs_review" &&
       current.version === body.version &&
       current.review?.length === body.values.length &&
       current.review.some(
-        (field: { choices?: string[]; selectionMode?: "multiple_required" | "multiple_optional" }, index: number) =>
-          field.choices && !validProviderChoice(field.choices, body.values[index]!, field.selectionMode),
+        (field: { maxLength?: number }, index: number) =>
+          field.maxLength !== undefined &&
+          body.values[index]!.length > field.maxLength,
+      )
+    )
+      throw new UnprocessableEntityException(
+        "Shorten answers that exceed the provider's character limits.",
+      );
+    if (
+      current.state === "needs_review" &&
+      current.version === body.version &&
+      current.review?.length === body.values.length &&
+      current.review.some(
+        (
+          field: {
+            choices?: string[];
+            selectionMode?: "multiple_required" | "multiple_optional";
+          },
+          index: number,
+        ) =>
+          field.choices &&
+          !validProviderChoice(
+            field.choices,
+            body.values[index]!,
+            field.selectionMode,
+          ),
       )
     ) {
       throw new UnprocessableEntityException(
@@ -731,7 +946,9 @@ export class AutoApplyController {
 
   @Post("attempts/:id/approve")
   approve(): never {
-    throw new ConflictException("Review your application and submit it on the provider’s website.");
+    throw new ConflictException(
+      "Review your application and submit it on the provider’s website.",
+    );
   }
 
   @Post("attempts/:id/retry-statement")
@@ -740,7 +957,11 @@ export class AutoApplyController {
   async retryStatement(
     @CurrentUser("authId") owner: string,
     @Param("id", new ParseUUIDPipe()) id: string,
-    @Body(new ZodValidationPipe(z.object({ version: z.number().int().positive() }).strict()))
+    @Body(
+      new ZodValidationPipe(
+        z.object({ version: z.number().int().positive() }).strict(),
+      ),
+    )
     body: { version: number },
   ) {
     const { rows } = await pool.query<{ id: string }>(
@@ -756,11 +977,19 @@ export class AutoApplyController {
          and attempt.question_statement and attempt.question_statement_retryable and not attempt.statement_retry_used
          and private.auto_apply_block_reason(opportunity) is null
        returning attempt.id`,
-      [id, owner, toDatabaseUserId(owner), body.version, this.pilotOpportunityIds()],
+      [
+        id,
+        owner,
+        toDatabaseUserId(owner),
+        body.version,
+        this.pilotOpportunityIds(),
+      ],
     );
     if (rows[0]) return rows[0];
     await this.attempt(owner, id);
-    throw new ConflictException("This statement draft can no longer be retried. Refresh the application to continue.");
+    throw new ConflictException(
+      "This statement draft can no longer be retried. Refresh the application to continue.",
+    );
   }
 
   @Post("attempts/:id/answer")
@@ -782,9 +1011,16 @@ export class AutoApplyController {
     body: z.infer<typeof cvSelectionSchema>,
   ) {
     const current = await this.attempt(owner, id);
-    if (current.state !== "needs_input" || !current.cvRequested ||
-        current.version !== body.version || current.listingClosed || current.applicantOnly) {
-      throw new ConflictException("Refresh the application before choosing a CV.");
+    if (
+      current.state !== "needs_input" ||
+      !current.cvRequested ||
+      current.version !== body.version ||
+      current.listingClosed ||
+      current.applicantOnly
+    ) {
+      throw new ConflictException(
+        "Refresh the application before choosing a CV.",
+      );
     }
     const cv = await this.launch.applicationCvSnapshot(owner, body.cvId);
     const { rows } = await pool.query(
@@ -801,7 +1037,9 @@ export class AutoApplyController {
       [id, owner, toDatabaseUserId(owner), body.version, cv],
     );
     if (!rows.length)
-      throw new ConflictException("Refresh the application before choosing a CV.");
+      throw new ConflictException(
+        "Refresh the application before choosing a CV.",
+      );
     return rows[0];
   }
 
@@ -816,12 +1054,26 @@ export class AutoApplyController {
     const current = await this.attempt(owner, id);
     if (body.fieldIndex !== undefined) {
       const field = current.review?.[body.fieldIndex];
-      if (current.state !== "needs_review" || current.version !== body.version ||
-          current.listingClosed || current.applicantOnly || field?.attachment?.type !== "pdf" ||
-          !field.attachment.uploadId) {
-        throw new ConflictException("Refresh the review before replacing a document.");
+      if (
+        current.state !== "needs_review" ||
+        current.version !== body.version ||
+        current.listingClosed ||
+        current.applicantOnly ||
+        field?.attachment?.type !== "pdf" ||
+        !field.attachment.uploadId
+      ) {
+        throw new ConflictException(
+          "Refresh the review before replacing a document.",
+        );
       }
-      return this.replaceReviewedPdf(owner, id, body.version, body.fieldIndex, field, body.uploadId);
+      return this.replaceReviewedPdf(
+        owner,
+        id,
+        body.version,
+        body.fieldIndex,
+        field,
+        body.uploadId,
+      );
     }
     if (
       current.state !== "needs_input" ||
@@ -839,8 +1091,12 @@ export class AutoApplyController {
       ownerId,
       body.uploadId,
     );
-    if (bytes.length > (current.attachmentBytesRemaining ?? maxSupportingPdfBytes))
-      throw new PayloadTooLargeException("Supporting PDFs can total up to 10 MB. Choose a smaller PDF.");
+    if (
+      bytes.length > (current.attachmentBytesRemaining ?? maxSupportingPdfBytes)
+    )
+      throw new PayloadTooLargeException(
+        "Supporting PDFs can total up to 10 MB. Choose a smaller PDF.",
+      );
     const { rows } = await pool.query(
       `update private.auto_apply_attempts attempt
        set supporting_document = jsonb_build_object('uploadId', $5::text, 'name', $6::text,
@@ -859,7 +1115,16 @@ export class AutoApplyController {
          and attempt.state = 'needs_input' and attempt.version = $4 and attempt.question_attachment
          and private.auto_apply_block_reason(opportunity) is null
        returning attempt.id`,
-      [id, owner, ownerId, body.version, body.uploadId, name, sha256, bytes.length],
+      [
+        id,
+        owner,
+        ownerId,
+        body.version,
+        body.uploadId,
+        name,
+        sha256,
+        bytes.length,
+      ],
     );
     if (!rows.length)
       throw new ConflictException("The application question has changed.");
@@ -867,13 +1132,23 @@ export class AutoApplyController {
   }
 
   private async replaceReviewedPdf(
-    owner: string, id: string, version: number, index: number,
-    field: { value: string; attachment: { uploadId: string; question?: string } },
+    owner: string,
+    id: string,
+    version: number,
+    index: number,
+    field: {
+      value: string;
+      attachment: { uploadId: string; question?: string };
+    },
     uploadId: string,
   ) {
     const ownerId = toDatabaseUserId(owner);
-    const changed = new ConflictException("This review changed. Refresh before replacing a document.");
-    const { rows: [selection] } = await pool.query<{
+    const changed = new ConflictException(
+      "This review changed. Refresh before replacing a document.",
+    );
+    const {
+      rows: [selection],
+    } = await pool.query<{
       document: SupportingDocument | null;
       documents: Record<string, SupportingDocument> | null;
     }>(
@@ -887,24 +1162,41 @@ export class AutoApplyController {
     if (!selection) throw changed;
     const candidates = selection.documents
       ? Object.values(selection.documents)
-      : selection.document ? [selection.document] : [];
-    const matches = candidates.filter(document => document.uploadId === field.attachment.uploadId &&
-      document.name === field.value && (!field.attachment.question || document.question === field.attachment.question));
+      : selection.document
+        ? [selection.document]
+        : [];
+    const matches = candidates.filter(
+      (document) =>
+        document.uploadId === field.attachment.uploadId &&
+        document.name === field.value &&
+        (!field.attachment.question ||
+          document.question === field.attachment.question),
+    );
     if (matches.length !== 1) throw changed;
     const [previous] = matches;
 
     const replacement = await this.uploads.getApplicationPdf(ownerId, uploadId);
-    const documents = field.attachment.question ? { ...selection.documents } : {};
+    const documents = field.attachment.question
+      ? { ...selection.documents }
+      : {};
     let bytes = replacement.bytes.length;
     for (const document of Object.values(documents)) {
       if (document.question === previous.question) continue;
-      bytes += document.bytes ?? (await this.uploads.getApplicationPdf(ownerId, document.uploadId)).bytes.length;
+      bytes +=
+        document.bytes ??
+        (await this.uploads.getApplicationPdf(ownerId, document.uploadId)).bytes
+          .length;
       if (bytes > maxSupportingPdfBytes)
-        throw new PayloadTooLargeException("Supporting PDFs can total up to 10 MB. Choose a smaller PDF.");
+        throw new PayloadTooLargeException(
+          "Supporting PDFs can total up to 10 MB. Choose a smaller PDF.",
+        );
     }
     const updated = {
-      uploadId, question: previous.question, name: replacement.name,
-      bytes: replacement.bytes.length, sha256: replacement.sha256,
+      uploadId,
+      question: previous.question,
+      name: replacement.name,
+      bytes: replacement.bytes.length,
+      sha256: replacement.sha256,
     };
     documents[updated.question] = updated;
     const { rows } = await pool.query(
@@ -921,7 +1213,17 @@ export class AutoApplyController {
          and attempt.state = 'needs_review' and attempt.version = $4
          and private.auto_apply_block_reason(opportunity) is null
        returning attempt.id, attempt.version`,
-      [id, owner, ownerId, version, index, JSON.stringify(updated), JSON.stringify(documents), updated.name, uploadId],
+      [
+        id,
+        owner,
+        ownerId,
+        version,
+        index,
+        JSON.stringify(updated),
+        JSON.stringify(documents),
+        updated.name,
+        uploadId,
+      ],
     );
     if (!rows.length) throw changed;
     return rows[0];

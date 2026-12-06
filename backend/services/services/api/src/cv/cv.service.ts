@@ -558,8 +558,14 @@ export class CvService {
       metadata: { userId },
     });
     const cv = CVDataSchema.parse(stripNulls(parsed));
-    if (!cv.summary && !cv.experience?.length && !cv.education?.length &&
-        !cv.skills?.length && !cv.projects?.length && !cv.achievements?.length) {
+    if (
+      !cv.summary &&
+      !cv.experience?.length &&
+      !cv.education?.length &&
+      !cv.skills?.length &&
+      !cv.projects?.length &&
+      !cv.achievements?.length
+    ) {
       throw new BadRequestException("Could not read CV content");
     }
     return cv;
@@ -596,18 +602,41 @@ export class CvService {
     };
   }
 
-  async tailorSavedApplicationCv(owner: string, cvId: string, opportunityId: string, editor: CvEditorService) {
+  async tailorSavedApplicationCv(
+    owner: string,
+    cvId: string,
+    opportunityId: string,
+    editor: CvEditorService,
+  ) {
     this.assertUuid(cvId, "CV id");
     this.assertUuid(opportunityId, "Opportunity id");
     const cv = await editor.get(owner, cvId);
-    const [listing] = await db.select({
-      title: opportunities.title, description: opportunities.description, summary: opportunities.summary,
-      criteria: opportunities.eligibilityCriteria, skills: opportunities.skills,
-    }).from(opportunities).where(and(eq(opportunities.id, opportunityId), eq(opportunities.status, "active"))).limit(1).execute();
+    const [listing] = await db
+      .select({
+        title: opportunities.title,
+        description: opportunities.description,
+        summary: opportunities.summary,
+        criteria: opportunities.eligibilityCriteria,
+        skills: opportunities.skills,
+      })
+      .from(opportunities)
+      .where(
+        and(
+          eq(opportunities.id, opportunityId),
+          eq(opportunities.status, "active"),
+        ),
+      )
+      .limit(1)
+      .execute();
     if (!listing) throw new NotFoundException("Active opportunity not found");
     return tailorApplicationCv(this.aiService, owner, cv.data, {
-      title: listing.title, description: (listing.description || listing.summary || "").slice(0, 5000),
-      criteria: listing.criteria?.slice(0, 2000) ?? null, skills: (listing.skills ?? []).slice(0, 50),
+      title: listing.title,
+      description: (listing.description || listing.summary || "").slice(
+        0,
+        5000,
+      ),
+      criteria: listing.criteria?.slice(0, 2000) ?? null,
+      skills: (listing.skills ?? []).slice(0, 50),
     });
   }
 
@@ -806,9 +835,14 @@ export class CvService {
       if (needsProfile) {
         const [row] = await db
           .select({
-            fullName: profiles.fullName, email: profiles.email, country: profiles.country,
-            school: profiles.school, major: profiles.major, degree: profiles.degree,
-            interests: profiles.interests, skills: profiles.skills,
+            fullName: profiles.fullName,
+            email: profiles.email,
+            country: profiles.country,
+            school: profiles.school,
+            major: profiles.major,
+            degree: profiles.degree,
+            interests: profiles.interests,
+            skills: profiles.skills,
           })
           .from(profiles)
           .where(matchProfileUserId(profiles.userId, dbUserId))
@@ -913,10 +947,7 @@ LinkedIn URL:
 ${dto.linkedInUrl || ""}${linkedInSection}`;
   }
 
-  private buildTailorPrompt(
-    dto: TailorCVDto,
-    mode: "ats" | "human",
-  ) {
+  private buildTailorPrompt(dto: TailorCVDto, mode: "ats" | "human") {
     const modeSection =
       mode === "human"
         ? `MODE: HUMAN REVIEWERS (scholarship/fellowship-style opportunity).
@@ -1070,13 +1101,17 @@ ${JSON.stringify(opportunity, null, 2)}`;
     const name = cv.header?.full_name?.trim() || "";
     const title = opportunity.title || "this opportunity";
     const role = cv.experience?.find((entry) => entry.role && entry.company);
-    const project = cv.projects?.find((entry) => entry.name && entry.description);
+    const project = cv.projects?.find(
+      (entry) => entry.name && entry.description,
+    );
     const skills = this.unique(cv.skills || []).slice(0, 3);
     const paragraphs = [
       "Dear selection team,",
       `I'm applying for ${title}${opportunity.organization ? ` at ${opportunity.organization}` : ""}.`,
-      role && `My experience includes working as ${role.role} at ${role.company}.`,
-      role?.description?.trim() || (project && `${project.name}: ${project.description}`),
+      role &&
+        `My experience includes working as ${role.role} at ${role.company}.`,
+      role?.description?.trim() ||
+        (project && `${project.name}: ${project.description}`),
       skills.length ? `My skills include ${skills.join(", ")}.` : "",
       "Thank you for considering my application.",
       name,
@@ -1093,13 +1128,20 @@ ${JSON.stringify(opportunity, null, 2)}`;
       ...(currentCV?.skills || []),
       ...(profile?.skills || []),
     ]);
-    const hasEducation = profile?.institution || profile?.field_of_study || profile?.education_level;
-    const profileEducation = hasEducation ? [{
-      id: "edu-1",
-      institution: profile?.institution || "",
-      degree: profile?.education_level || "",
-      field: profile?.field_of_study || "",
-    }] : [];
+    const hasEducation =
+      profile?.institution ||
+      profile?.field_of_study ||
+      profile?.education_level;
+    const profileEducation = hasEducation
+      ? [
+          {
+            id: "edu-1",
+            institution: profile?.institution || "",
+            degree: profile?.education_level || "",
+            field: profile?.field_of_study || "",
+          },
+        ]
+      : [];
 
     return {
       ...currentCV,
@@ -1107,12 +1149,22 @@ ${JSON.stringify(opportunity, null, 2)}`;
         ...currentCV?.header,
         full_name: currentCV?.header?.full_name || profile?.full_name || "",
         email: currentCV?.header?.email || profile?.email || "",
-        location: currentCV?.header?.location || profile?.location || profile?.country || "",
+        location:
+          currentCV?.header?.location ||
+          profile?.location ||
+          profile?.country ||
+          "",
         linkedin: currentCV?.header?.linkedin || linkedInUrl || "",
       },
-      summary: currentCV?.summary || (skills.length ? `Skills include ${skills.slice(0, 4).join(", ")}.` : ""),
+      summary:
+        currentCV?.summary ||
+        (skills.length
+          ? `Skills include ${skills.slice(0, 4).join(", ")}.`
+          : ""),
       skills,
-      education: currentCV?.education?.length ? currentCV.education : profileEducation,
+      education: currentCV?.education?.length
+        ? currentCV.education
+        : profileEducation,
       experience: currentCV?.experience || [],
       projects: currentCV?.projects || [],
       achievements: currentCV?.achievements || [],
@@ -1237,24 +1289,40 @@ ${JSON.stringify(opportunity, null, 2)}`;
     ]);
     const currentSkills = this.unique(dto.currentCV.skills || []);
     // Keep punctuation inside skill names (C++, C#, .NET) and match complete words.
-    const words = (value: string) => value.toLowerCase().match(/[.\p{L}\p{N}+#]+/gu) || [];
-    const phrase = (value: string) => ` ${words(value).map(word => word.replace(/\.$/, "")).filter(Boolean).join(" ")} `;
+    const words = (value: string) =>
+      value.toLowerCase().match(/[.\p{L}\p{N}+#]+/gu) || [];
+    const phrase = (value: string) =>
+      ` ${words(value)
+        .map((word) => word.replace(/\.$/, ""))
+        .filter(Boolean)
+        .join(" ")} `;
     const mentions = (keyword: string, skill: string) => {
       const subject = phrase(skill);
       return subject.trim().length > 0 && phrase(keyword).includes(subject);
     };
-    const matchedKeywords = currentSkills.filter(skill => opportunityKeywords.some(keyword => mentions(keyword, skill)));
-    const missingKeywords = opportunityKeywords.filter(keyword => !currentSkills.some(skill => mentions(keyword, skill)));
+    const matchedKeywords = currentSkills.filter((skill) =>
+      opportunityKeywords.some((keyword) => mentions(keyword, skill)),
+    );
+    const missingKeywords = opportunityKeywords.filter(
+      (keyword) => !currentSkills.some((skill) => mentions(keyword, skill)),
+    );
     const target = `Targeting ${dto.opportunity.title || "this opportunity"}${dto.opportunity.organization ? ` at ${dto.opportunity.organization}` : ""}.`;
-    const strengths = matchedKeywords.length ? `Relevant strengths include ${matchedKeywords.slice(0, 4).join(", ")}.` : "";
+    const strengths = matchedKeywords.length
+      ? `Relevant strengths include ${matchedKeywords.slice(0, 4).join(", ")}.`
+      : "";
     const original = dto.currentCV.summary?.trim() || "";
     const tailoredSummary = [
       original.startsWith(target) ? "" : target,
       original,
       strengths && !original.endsWith(strengths) ? strengths : "",
-    ].filter(Boolean).join(" ");
+    ]
+      .filter(Boolean)
+      .join(" ");
     const matchScore = opportunityKeywords.length
-      ? Math.round(100 * (opportunityKeywords.length - missingKeywords.length) / opportunityKeywords.length)
+      ? Math.round(
+          (100 * (opportunityKeywords.length - missingKeywords.length)) /
+            opportunityKeywords.length,
+        )
       : 0;
 
     return {

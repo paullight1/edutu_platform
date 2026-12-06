@@ -52,7 +52,7 @@ describe('product API request coordination', () => {
       ],
     } as Response);
     const [first, second, third] = await fetchTrackedApplications(async () => 'user-token');
-    expect(first.autoApply).toEqual({ id, state: 'needs_input' });
+    expect(first.autoApply).toEqual({ id, state: 'needs_input', receiptStatus: null, receipt: null });
     expect(second.autoApply).toBeUndefined();
     expect(third.autoApply).toBeUndefined();
     expect(fetchMock).toHaveBeenCalledTimes(1);

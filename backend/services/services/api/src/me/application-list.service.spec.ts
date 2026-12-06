@@ -144,16 +144,25 @@ it("excludes tracked opportunities across every page without exposing another ac
 
 it("only prompts for manually tracked drafts after a real provider open is due", async () => {
   const owner = toDatabaseUserId("user_manual_tracker");
-  const { rows: [draft] } = await database.query<{ id: string }>(
+  const {
+    rows: [draft],
+  } = await database.query<{ id: string }>(
     `insert into opportunity_applications(user_id,opportunity_id,status,metadata,created_at)
      select $1,id,'draft','{"tracking_source":"tracker"}',now()-interval '3 days'
-     from opportunities limit 1 returning id`, [owner],
+     from opportunities limit 1 returning id`,
+    [owner],
   );
   const query = ApplicationListQuerySchema.parse({ confirmationDue: "true" });
   expect((await service.page(owner, query)).items).toHaveLength(0);
-  await database.query("insert into application_events values ($1,$2,'application_opened',now())", [draft.id, owner]);
+  await database.query(
+    "insert into application_events values ($1,$2,'application_opened',now())",
+    [draft.id, owner],
+  );
   expect((await service.page(owner, query)).items).toHaveLength(0);
-  await database.query("update application_events set created_at=now()-interval '25 hours' where application_id=$1", [draft.id]);
+  await database.query(
+    "update application_events set created_at=now()-interval '25 hours' where application_id=$1",
+    [draft.id],
+  );
   expect((await service.page(owner, query)).items).toHaveLength(1);
 });
 

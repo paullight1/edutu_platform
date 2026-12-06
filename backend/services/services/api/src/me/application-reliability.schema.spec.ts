@@ -27,12 +27,17 @@ async function migrateAutoApply() {
     update public.opportunities set title='Example Fellowship';
   `);
   const directory = resolve(process.cwd(), "supabase/migrations");
-  const files = (await readdir(directory)).filter(name =>
-    /^2026112[67]\d+_auto_apply_.*\.sql$/.test(name) && !name.includes("notification_retry"),
-  ).sort();
-  for (const file of files) await database.exec(await readFile(resolve(directory, file), "utf8"));
-  (pool.query as unknown as jest.Mock).mockImplementation(async (sql: string, params?: unknown[]) =>
-    database.query(sql, params),
+  const files = (await readdir(directory))
+    .filter(
+      (name) =>
+        /^2026112[67]\d+_auto_apply_.*\.sql$/.test(name) &&
+        !name.includes("notification_retry"),
+    )
+    .sort();
+  for (const file of files)
+    await database.exec(await readFile(resolve(directory, file), "utf8"));
+  (pool.query as unknown as jest.Mock).mockImplementation(
+    async (sql: string, params?: unknown[]) => database.query(sql, params),
   );
 }
 
@@ -45,11 +50,13 @@ it("returns safe legacy approvals to review and preserves uncertainty without re
     "insert into opportunities(id,title) values($1,'Dispatched'),($2,'Legacy'),($3,'Queued legacy')",
     [second, third, fourth],
   );
-  const trackers = (await database.query<{ id: string; opportunity_id: string }>(
-    `insert into opportunity_applications(user_id, opportunity_id) values ($1,$2),($1,$3),($1,$4),($1,$5)
+  const trackers = (
+    await database.query<{ id: string; opportunity_id: string }>(
+      `insert into opportunity_applications(user_id, opportunity_id) values ($1,$2),($1,$3),($1,$4),($1,$5)
        returning id,opportunity_id`,
-    [OWNER, OPP, second, third, fourth],
-  )).rows;
+      [OWNER, OPP, second, third, fourth],
+    )
+  ).rows;
   for (const [index, tracker] of trackers.entries()) {
     await database.query(
       `insert into private.auto_apply_attempts(application_id, owner_id, state, version, lease_until, submission_dispatched,
@@ -59,29 +66,49 @@ it("returns safe legacy approvals to review and preserves uncertainty without re
       [tracker.id, OWNER, [false, true, null, null][index]],
     );
   }
-  const snapshot = async () => (await database.query<{
-    id: string; opportunity_id: string; state: string; version: number; profile_snapshot: unknown; receipt: string | null;
-  }>(
-    `select attempt.id, application.opportunity_id, attempt.state, attempt.version, attempt.profile_snapshot,
+  const snapshot = async () =>
+    (
+      await database.query<{
+        id: string;
+        opportunity_id: string;
+        state: string;
+        version: number;
+        profile_snapshot: unknown;
+        receipt: string | null;
+      }>(
+        `select attempt.id, application.opportunity_id, attempt.state, attempt.version, attempt.profile_snapshot,
         attempt.provider_receipt as receipt
        from private.auto_apply_attempts attempt join opportunity_applications application on application.id=attempt.application_id
        order by application.opportunity_id`,
-  )).rows;
+      )
+    ).rows;
   const fetchMock = jest.spyOn(global, "fetch");
   const env = process.env;
-  process.env = { ...env, AUTO_APPLY_PROVIDER_PREPARE_URL: "https://provider.example/prepare",
-    AUTO_APPLY_PROVIDER_SUBMIT_URL: "https://provider.example/submit", AUTO_APPLY_PROVIDER_TOKEN: "fixture",
-    AUTO_APPLY_PILOT_OPPORTUNITIES: [OPP, second, third, fourth].join(",") };
+  process.env = {
+    ...env,
+    AUTO_APPLY_PROVIDER_PREPARE_URL: "https://provider.example/prepare",
+    AUTO_APPLY_PROVIDER_SUBMIT_URL: "https://provider.example/submit",
+    AUTO_APPLY_PROVIDER_TOKEN: "fixture",
+    AUTO_APPLY_PILOT_OPPORTUNITIES: [OPP, second, third, fourth].join(","),
+  };
   try {
     const worker = new AutoApplyWorker({} as never, {} as never);
     await worker.submitApproved();
     await worker.submitApproved();
     expect(fetchMock).not.toHaveBeenCalled();
     expect(await snapshot()).toMatchObject([
-      { state: "needs_review", version: 8, profile_snapshot: expect.any(Object) },
+      {
+        state: "needs_review",
+        version: 8,
+        profile_snapshot: expect.any(Object),
+      },
       { state: "unconfirmed", version: 8, receipt: null },
       { state: "unconfirmed", version: 8, receipt: null },
-      { state: "needs_review", version: 8, profile_snapshot: expect.any(Object) },
+      {
+        state: "needs_review",
+        version: 8,
+        profile_snapshot: expect.any(Object),
+      },
     ]);
   } finally {
     process.env = env;
@@ -93,28 +120,60 @@ it("invalidates a cross-origin handoff when Edutu's catalog link changes and cle
   await migrateAutoApply();
   const listing = "https://listing.example/application?cycle=2027";
   const exact = "https://provider.example/documents#references";
-  await database.query("update opportunities set application_url = $1 where id = $2", [listing, OPP]);
-  const [tracker] = (await database.query<{ id: string }>(
-    "insert into opportunity_applications (user_id, opportunity_id) values ($1,$2) returning id", [OWNER, OPP],
-  )).rows;
-  const [attempt] = (await database.query<{ id: string }>(
-    `insert into private.auto_apply_attempts (application_id, owner_id, state, question,
+  await database.query(
+    "update opportunities set application_url = $1 where id = $2",
+    [listing, OPP],
+  );
+  const [tracker] = (
+    await database.query<{ id: string }>(
+      "insert into opportunity_applications (user_id, opportunity_id) values ($1,$2) returning id",
+      [OWNER, OPP],
+    )
+  ).rows;
+  const [attempt] = (
+    await database.query<{ id: string }>(
+      `insert into private.auto_apply_attempts (application_id, owner_id, state, question,
        handoff_required, handoff_step_url, handoff_catalog_fingerprint)
      values ($1, $2, 'needs_input', 'Complete verification.', true, $3, $4) returning id`,
-    [tracker.id, OWNER, exact, createHash("sha256").update(listing).digest("hex")],
-  )).rows;
-  const controller = new AutoApplyController({} as never, {} as never, {} as never, {} as never);
+      [
+        tracker.id,
+        OWNER,
+        exact,
+        createHash("sha256").update(listing).digest("hex"),
+      ],
+    )
+  ).rows;
+  const controller = new AutoApplyController(
+    {} as never,
+    {} as never,
+    {} as never,
+    {} as never,
+  );
   const before = await controller.attempt(OWNER, attempt.id);
   expect(before).toMatchObject({ exactHandoff: true, handoffUrl: exact });
   const changed = "https://listing.example/application?cycle=2028";
-  await database.query("update opportunities set application_url = $1 where id = $2", [changed, OPP]);
-  expect(await controller.attempt(OWNER, attempt.id)).toMatchObject({ exactHandoff: false, handoffUrl: changed });
-  await expect(controller.controlAttempt(OWNER, attempt.id, { version: before.version, action: "cancel" }))
-    .resolves.toMatchObject({ state: "cancelled" });
-  const { rows } = await database.query(
-    "select handoff_step_url, handoff_catalog_fingerprint from private.auto_apply_attempts where id = $1", [attempt.id],
+  await database.query(
+    "update opportunities set application_url = $1 where id = $2",
+    [changed, OPP],
   );
-  expect(rows[0]).toEqual({ handoff_step_url: null, handoff_catalog_fingerprint: null });
+  expect(await controller.attempt(OWNER, attempt.id)).toMatchObject({
+    exactHandoff: false,
+    handoffUrl: changed,
+  });
+  await expect(
+    controller.controlAttempt(OWNER, attempt.id, {
+      version: before.version,
+      action: "cancel",
+    }),
+  ).resolves.toMatchObject({ state: "cancelled" });
+  const { rows } = await database.query(
+    "select handoff_step_url, handoff_catalog_fingerprint from private.auto_apply_attempts where id = $1",
+    [attempt.id],
+  );
+  expect(rows[0]).toEqual({
+    handoff_step_url: null,
+    handoff_catalog_fingerprint: null,
+  });
 }, 30_000);
 
 it("counts text length the same way as the browser for review limits", async () => {
@@ -133,7 +192,10 @@ it("uses the existing attempt and quota when resolving a CV notification", async
     "insert into opportunity_applications(user_id, opportunity_id) values($1,$2) returning id",
     [OWNER, OPP],
   );
-  await database.query("insert into private.auto_apply_profiles(user_id,background,statement) values($1,'Academic projects','')", [OWNER]);
+  await database.query(
+    "insert into private.auto_apply_profiles(user_id,background,statement) values($1,'Academic projects','')",
+    [OWNER],
+  );
   const started = await database.query<{ id: string }>(
     "select private.start_auto_apply($1,$2,'none',$1,array[$3]) as id",
     [OWNER, tracked.rows[0].id, OPP],
@@ -143,24 +205,47 @@ it("uses the existing attempt and quota when resolving a CV notification", async
     "update private.auto_apply_attempts set state='needs_input', question='Which CV?', question_cv=true, version=2 where id=$1",
     [attemptId],
   );
-  const notification = (await database.query<{ payload: Record<string, unknown> }>(
-    "select payload from notification_queue where payload->'metadata'->>'source'='auto-apply-action'",
-  )).rows[0].payload;
+  const notification = (
+    await database.query<{ payload: Record<string, unknown> }>(
+      "select payload from notification_queue where payload->'metadata'->>'source'='auto-apply-action'",
+    )
+  ).rows[0].payload;
   expect(notification).toMatchObject({
     title: "Auto Apply needs a CV",
     body: "Example Fellowship needs a CV to continue.",
     severity: "info",
-    metadata: { attemptId, alertVersion: "2", action: "cv", url: "/auto-apply/" + attemptId },
+    metadata: {
+      attemptId,
+      alertVersion: "2",
+      action: "cv",
+      url: "/auto-apply/" + attemptId,
+    },
   });
-  const cv = { id: OPP, name: "Academic CV", data: { summary: "Academic projects" } };
-  const controller = new AutoApplyController({} as never, { get: async () => cv } as never, {} as never, {} as never);
-  await expect(controller.selectAttemptCv(OWNER, attemptId, { cvId: cv.id, version: 2 }))
-    .resolves.toMatchObject({ id: attemptId, state: "queued", version: 3 });
-  const stored = (await database.query(
-    "select cv_snapshot, question_cv, (select attempts from private.auto_apply_usage) as used from private.auto_apply_attempts where id=$1",
-    [attemptId],
-  )).rows[0];
-  expect(stored).toMatchObject({ cv_snapshot: cv, question_cv: false, used: 1 });
+  const cv = {
+    id: OPP,
+    name: "Academic CV",
+    data: { summary: "Academic projects" },
+  };
+  const controller = new AutoApplyController(
+    {} as never,
+    { get: async () => cv } as never,
+    {} as never,
+    {} as never,
+  );
+  await expect(
+    controller.selectAttemptCv(OWNER, attemptId, { cvId: cv.id, version: 2 }),
+  ).resolves.toMatchObject({ id: attemptId, state: "queued", version: 3 });
+  const stored = (
+    await database.query(
+      "select cv_snapshot, question_cv, (select attempts from private.auto_apply_usage) as used from private.auto_apply_attempts where id=$1",
+      [attemptId],
+    )
+  ).rows[0];
+  expect(stored).toMatchObject({
+    cv_snapshot: cv,
+    question_cv: false,
+    used: 1,
+  });
 }, 30_000);
 
 it("turns provider failures into one actionable retry alert with a deep link", async () => {
@@ -182,10 +267,12 @@ it("turns provider failures into one actionable retry alert with a deep link", a
     "update private.auto_apply_attempts set state='failed', failure_reason='provider_busy', version=2 where id=$1",
     [attemptId],
   );
-  const notification = (await database.query<{ payload: Record<string, unknown> }>(
-    "select payload from notification_queue where payload->'metadata'->>'source'='auto-apply-action' and payload->'metadata'->>'attemptId'=$1",
-    [attemptId],
-  )).rows[0].payload;
+  const notification = (
+    await database.query<{ payload: Record<string, unknown> }>(
+      "select payload from notification_queue where payload->'metadata'->>'source'='auto-apply-action' and payload->'metadata'->>'attemptId'=$1",
+      [attemptId],
+    )
+  ).rows[0].payload;
   expect(notification).toMatchObject({
     title: "The provider is busy",
     body: "Example Fellowship could not finish because the provider stayed busy. Open it to retry.",
@@ -208,15 +295,36 @@ it("turns provider failures into one actionable retry alert with a deep link", a
   );
   expect(count.rows[0].count).toBe(1);
   const listing = "https://provider.example/apply";
-  await database.query("update opportunities set application_url = $1 where id = $2", [listing, OPP]);
-  const controller = new AutoApplyController({} as never, {} as never, {} as never, {} as never);
+  await database.query(
+    "update opportunities set application_url = $1 where id = $2",
+    [listing, OPP],
+  );
+  const controller = new AutoApplyController(
+    {} as never,
+    {} as never,
+    {} as never,
+    {} as never,
+  );
   const failed = await controller.attempt(OWNER, attemptId);
-  expect(failed).toMatchObject({ handoffUrl: listing, state: "failed", canRecordManualSubmission: true });
-  await expect(controller.recordManualSubmission(OWNER, attemptId, { version: failed.version - 1 }))
-    .rejects.toThrow("Refresh the application status");
-  await expect(controller.recordManualSubmission(OWNER, attemptId, { version: failed.version }))
-    .resolves.toMatchObject({ state: "submitted", manuallySubmitted: true, receipt: null });
-
+  expect(failed).toMatchObject({
+    handoffUrl: listing,
+    state: "failed",
+    canRecordManualSubmission: true,
+  });
+  await expect(
+    controller.recordManualSubmission(OWNER, attemptId, {
+      version: failed.version - 1,
+    }),
+  ).rejects.toThrow("Refresh the application status");
+  await expect(
+    controller.recordManualSubmission(OWNER, attemptId, {
+      version: failed.version,
+    }),
+  ).resolves.toMatchObject({
+    state: "submitted",
+    manuallySubmitted: true,
+    receipt: null,
+  });
 }, 30_000);
 
 it("alerts once when a review first gains a correction and suppresses routine edits", async () => {
@@ -239,11 +347,11 @@ it("alerts once when a review first gains a correction and suppresses routine ed
     [attemptId],
   );
   await database.query(
-    "update private.auto_apply_attempts set state='needs_review', review='[{\"label\":\"Name\",\"value\":\"Edited\"}]', version=3 where id=$1",
+    'update private.auto_apply_attempts set state=\'needs_review\', review=\'[{"label":"Name","value":"Edited"}]\', version=3 where id=$1',
     [attemptId],
   );
   await database.query(
-    "update private.auto_apply_attempts set state='needs_review', review='[{\"label\":\"Name\",\"value\":\"Edited\",\"validationHint\":\"Use your full name.\"}]', version=4 where id=$1",
+    'update private.auto_apply_attempts set state=\'needs_review\', review=\'[{"label":"Name","value":"Edited","validationHint":"Use your full name."}]\', version=4 where id=$1',
     [attemptId],
   );
   const rows = await database.query<{ payload: Record<string, unknown> }>(
@@ -254,128 +362,270 @@ it("alerts once when a review first gains a correction and suppresses routine ed
   expect(rows.rows[1].payload).toMatchObject({
     title: "Correct your application",
     severity: "warning",
-    metadata: { alertVersion: "2", action: "correction", reviewCorrection: true },
+    metadata: {
+      alertVersion: "2",
+      action: "correction",
+      reviewCorrection: true,
+    },
   });
 }, 30_000);
 
 it("snapshots saved education and protects existing attempts from profile edits and deletion", async () => {
   await migrateAutoApply();
   const secondOpportunity = "33333333-3333-4333-8333-333333333333";
-  await database.query("insert into opportunities(id,title) values($1,'Second opportunity')", [secondOpportunity]);
-  await database.query("insert into profiles(user_id,school,major,grad_year) values($1,'Edutu University','Physics',2027)", [OWNER]);
-  await database.query("insert into private.auto_apply_profiles(user_id,background,statement) values($1,'Academic projects','')", [OWNER]);
-  const applications = await database.query<{ id: string; opportunity_id: string }>(
-    "insert into opportunity_applications(user_id,opportunity_id) values($1,$2),($1,$3) returning id,opportunity_id", [OWNER, OPP, secondOpportunity],
+  await database.query(
+    "insert into opportunities(id,title) values($1,'Second opportunity')",
+    [secondOpportunity],
   );
-  const start = async (application: { id: string; opportunity_id: string }) => (await database.query<{ id: string }>(
-    "select private.start_auto_apply($1,$2,'none',$1,array[$3]) as id", [OWNER, application.id, application.opportunity_id],
-  )).rows[0].id;
-  const snapshot = async (id: string) => (await database.query<{ education: unknown }>(
-    "select profile_snapshot->'education' as education from private.auto_apply_attempts where id=$1", [id],
-  )).rows[0].education;
+  await database.query(
+    "insert into profiles(user_id,school,major,grad_year) values($1,'Edutu University','Physics',2027)",
+    [OWNER],
+  );
+  await database.query(
+    "insert into private.auto_apply_profiles(user_id,background,statement) values($1,'Academic projects','')",
+    [OWNER],
+  );
+  const applications = await database.query<{
+    id: string;
+    opportunity_id: string;
+  }>(
+    "insert into opportunity_applications(user_id,opportunity_id) values($1,$2),($1,$3) returning id,opportunity_id",
+    [OWNER, OPP, secondOpportunity],
+  );
+  const start = async (application: { id: string; opportunity_id: string }) =>
+    (
+      await database.query<{ id: string }>(
+        "select private.start_auto_apply($1,$2,'none',$1,array[$3]) as id",
+        [OWNER, application.id, application.opportunity_id],
+      )
+    ).rows[0].id;
+  const snapshot = async (id: string) =>
+    (
+      await database.query<{ education: unknown }>(
+        "select profile_snapshot->'education' as education from private.auto_apply_attempts where id=$1",
+        [id],
+      )
+    ).rows[0].education;
 
   const first = await start(applications.rows[0]);
-  expect(await snapshot(first)).toEqual({ school: "Edutu University", degree: "", major: "Physics", graduationYear: "2027" });
-  const education = { school: "New University", degree: "BSc", major: "", graduationYear: "2028" };
-  const controller = new AutoApplyController({} as never, {} as never, {} as never, {} as never);
+  expect(await snapshot(first)).toEqual({
+    school: "Edutu University",
+    degree: "",
+    major: "Physics",
+    graduationYear: "2027",
+  });
+  const education = {
+    school: "New University",
+    degree: "BSc",
+    major: "",
+    graduationYear: "2028",
+  };
+  const controller = new AutoApplyController(
+    {} as never,
+    {} as never,
+    {} as never,
+    {} as never,
+  );
   const contact = { name: "Example Learner", email: "learner@example.test" };
-  await expect(controller.saveProfile(OWNER, {
-    background: "", statement: "", version: 1, education, contact: { ...contact, phone: "+1 202 555 0100" },
-  })).resolves.toEqual({ version: 2 });
-  await expect(controller.saveProfile(OWNER, { background: "", statement: "", version: 2, contact })).resolves.toEqual({ version: 3 });
+  await expect(
+    controller.saveProfile(OWNER, {
+      background: "",
+      statement: "",
+      version: 1,
+      education,
+      contact: { ...contact, phone: "+1 202 555 0100" },
+    }),
+  ).resolves.toEqual({ version: 2 });
+  await expect(
+    controller.saveProfile(OWNER, {
+      background: "",
+      statement: "",
+      version: 2,
+      contact,
+    }),
+  ).resolves.toEqual({ version: 3 });
   const second = await start(applications.rows[1]);
   expect(await snapshot(second)).toEqual(education);
-  expect(await snapshot(first)).toMatchObject({ major: "Physics", graduationYear: "2027" });
+  expect(await snapshot(first)).toMatchObject({
+    major: "Physics",
+    graduationYear: "2027",
+  });
   const phones = await database.query(
     "select id, profile_snapshot->>'contact_phone' as phone from private.auto_apply_attempts where id in ($1,$2)",
     [first, second],
   );
-  expect(phones.rows).toEqual(expect.arrayContaining([
-    { id: first, phone: "" }, { id: second, phone: "+1 202 555 0100" },
-  ]));
-  await expect(controller.clearProfile("another-owner", { version: 3 })).rejects.toMatchObject({ status: 409 });
-  await expect(controller.clearProfile(OWNER, { version: 2 })).rejects.toMatchObject({ status: 409 });
-  await expect(controller.clearProfile(OWNER, { version: 3 })).resolves.toEqual({ version: 4 });
+  expect(phones.rows).toEqual(
+    expect.arrayContaining([
+      { id: first, phone: "" },
+      { id: second, phone: "+1 202 555 0100" },
+    ]),
+  );
+  await expect(
+    controller.clearProfile("another-owner", { version: 3 }),
+  ).rejects.toMatchObject({ status: 409 });
+  await expect(
+    controller.clearProfile(OWNER, { version: 2 }),
+  ).rejects.toMatchObject({ status: 409 });
+  await expect(controller.clearProfile(OWNER, { version: 3 })).resolves.toEqual(
+    { version: 4 },
+  );
   await expect(controller.profile(OWNER, "true")).resolves.toEqual({
-    background: "", statement: "", version: 4,
+    background: "",
+    statement: "",
+    version: 4,
     contact: { name: "", email: "", phone: "" },
     education: { school: "", degree: "", major: "", graduationYear: "" },
   });
-  await expect(controller.saveProfile(OWNER, { background: "Stale save", statement: "", version: 3 }))
-    .rejects.toMatchObject({ status: 409 });
-  expect((await database.query("select private.auto_apply_has_profile($1) as ready", [OWNER])).rows[0])
-    .toEqual({ ready: false });
+  await expect(
+    controller.saveProfile(OWNER, {
+      background: "Stale save",
+      statement: "",
+      version: 3,
+    }),
+  ).rejects.toMatchObject({ status: 409 });
+  expect(
+    (
+      await database.query(
+        "select private.auto_apply_has_profile($1) as ready",
+        [OWNER],
+      )
+    ).rows[0],
+  ).toEqual({ ready: false });
   expect(await snapshot(second)).toEqual(education);
   await expect(start(applications.rows[1])).resolves.toBe(second);
 }, 30_000);
 
-it.each([false, true])("delivers separate progress for attempts sharing an Android token (rollback=%s)", async (rollback) => {
-  await migrateAutoApply();
-  const secondOpportunity = "33333333-3333-4333-8333-333333333333";
-  const token = "ExpoPushToken[fixture-android]";
-  await database.exec(`
+it.each([false, true])(
+  "delivers separate progress for attempts sharing an Android token (rollback=%s)",
+  async (rollback) => {
+    await migrateAutoApply();
+    const secondOpportunity = "33333333-3333-4333-8333-333333333333";
+    const token = "ExpoPushToken[fixture-android]";
+    await database.exec(`
     create table public.notification_push_tokens (user_id uuid, token text, provider text, device jsonb);
     create table public.notification_preferences (user_id uuid, push_notifications boolean);
   `);
-  await database.query("insert into opportunities(id,title) values($1,'Second opportunity')", [secondOpportunity]);
-  await database.query(
-    `insert into notification_push_tokens(user_id,token,provider,device)
+    await database.query(
+      "insert into opportunities(id,title) values($1,'Second opportunity')",
+      [secondOpportunity],
+    );
+    await database.query(
+      `insert into notification_push_tokens(user_id,token,provider,device)
      values($1,$2,'expo','{"platform":"android"}')`,
-    [OWNER, token],
-  );
-  const tracked = await database.query<{ id: string; opportunity_id: string }>(
-    "insert into opportunity_applications(user_id, opportunity_id) values($1,$2),($1,$3) returning id, opportunity_id",
-    [OWNER, OPP, secondOpportunity],
-  );
-  const jobs = await database.query<{ id: string }>(
-    `insert into private.auto_apply_attempts(application_id,owner_id,state,version)
+      [OWNER, token],
+    );
+    const tracked = await database.query<{
+      id: string;
+      opportunity_id: string;
+    }>(
+      "insert into opportunity_applications(user_id, opportunity_id) values($1,$2),($1,$3) returning id, opportunity_id",
+      [OWNER, OPP, secondOpportunity],
+    );
+    const jobs = await database.query<{ id: string }>(
+      `insert into private.auto_apply_attempts(application_id,owner_id,state,version)
      values($1,$3,'running',3),($2,$3,'queued',4) returning id`,
-    [tracked.rows[0].id, tracked.rows[1].id, OWNER],
-  );
-  const [first, second] = jobs.rows.map(row => row.id);
-  const controller = new AutoApplyController({} as never, {} as never, {} as never, {} as never);
-  const device = { activityId: "android", token, platform: "android" as const };
-  await expect(controller.registerActivity(OWNER, first, device)).resolves.toEqual({ updated: true });
-  await expect(controller.registerActivity(OWNER, second, device)).resolves.toEqual({ updated: true });
-  await database.query("update private.auto_apply_attempts set state=$2, version=$3 where id=$1",
-    [first, rollback ? "unconfirmed" : "submitted", rollback ? 4 : 5]);
-  const send = jest.spyOn(Expo.prototype, "sendPushNotificationsAsync").mockImplementation(
-    async messages => messages.map(() => ({ status: "ok", id: "fixture-ticket" })),
-  );
-  const env = process.env;
-  process.env = { ...env, AUTO_APPLY_PILOT_OPPORTUNITIES: rollback ? "" : OPP,
-    AUTO_APPLY_PROVIDER_PREPARE_URL: "https://provider.example/prepare",
-    AUTO_APPLY_PROVIDER_RECEIPT_URL: "https://provider.example/receipt",
-    AUTO_APPLY_PROVIDER_TOKEN: "fixture" };
-  try {
-    if (rollback) {
-      const provider = jest.spyOn(global, "fetch").mockResolvedValueOnce(Response.json({ receipt: "LATE-RECEIPT" }));
-      await expect(new AutoApplyWorker({} as never, {} as never).reconcileReceipt(first, 4)).resolves.toBe(true);
-      expect(provider).toHaveBeenCalledWith(`https://provider.example/receipt/${first}`, expect.objectContaining({ method: "GET" }));
+      [tracked.rows[0].id, tracked.rows[1].id, OWNER],
+    );
+    const [first, second] = jobs.rows.map((row) => row.id);
+    const controller = new AutoApplyController(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    const device = {
+      activityId: "android",
+      token,
+      platform: "android" as const,
+    };
+    await expect(
+      controller.registerActivity(OWNER, first, device),
+    ).resolves.toEqual({ updated: true });
+    await expect(
+      controller.registerActivity(OWNER, second, device),
+    ).resolves.toEqual({ updated: true });
+    await database.query(
+      "update private.auto_apply_attempts set state=$2, version=$3 where id=$1",
+      [first, rollback ? "unconfirmed" : "submitted", rollback ? 4 : 5],
+    );
+    const send = jest
+      .spyOn(Expo.prototype, "sendPushNotificationsAsync")
+      .mockImplementation(async (messages) =>
+        messages.map(() => ({ status: "ok", id: "fixture-ticket" })),
+      );
+    const env = process.env;
+    process.env = {
+      ...env,
+      AUTO_APPLY_PILOT_OPPORTUNITIES: rollback ? "" : OPP,
+      AUTO_APPLY_PROVIDER_PREPARE_URL: "https://provider.example/prepare",
+      AUTO_APPLY_PROVIDER_RECEIPT_URL: "https://provider.example/receipt",
+      AUTO_APPLY_PROVIDER_TOKEN: "fixture",
+    };
+    try {
+      if (rollback) {
+        const provider = jest
+          .spyOn(global, "fetch")
+          .mockResolvedValueOnce(Response.json({ receipt: "LATE-RECEIPT" }));
+        await expect(
+          new AutoApplyWorker({} as never, {} as never).reconcileReceipt(
+            first,
+            4,
+          ),
+        ).resolves.toBe(true);
+        expect(provider).toHaveBeenCalledWith(
+          `https://provider.example/receipt/${first}`,
+          expect.objectContaining({ method: "GET" }),
+        );
+      }
+      await new AutoApplyActivityService().sendAndroidUpdates();
+    } finally {
+      process.env = env;
     }
-    await new AutoApplyActivityService().sendAndroidUpdates();
-  } finally {
-    process.env = env;
-  }
-  expect(send).toHaveBeenCalledTimes(1);
-  expect(send.mock.calls[0][0]).toEqual(expect.arrayContaining([
-    expect.objectContaining({ to: token, data: expect.objectContaining({ attemptId: first, state: "submitted" }) }),
-    expect.objectContaining({ to: token, data: expect.objectContaining({ attemptId: second, state: "queued" }) }),
-  ]));
-  const remaining = await database.query("select attempt_id, delivered_version from private.auto_apply_android_activities");
-  expect(remaining.rows).toEqual([{ attempt_id: second, delivered_version: 4 }]);
-  const terminalProgress = { updated: false, progress: { id: first, state: "submitted", version: 5 } };
-  await expect(controller.registerActivity(OWNER, first, device)).resolves.toEqual(terminalProgress);
-  const ios = { activityId: "late-activity", token: "aa".repeat(32) };
-  await expect(controller.registerActivity(OWNER, first, ios)).resolves.toEqual(terminalProgress);
-  await expect(controller.registerActivity(secondOpportunity, first, ios)).resolves.toEqual({ updated: false });
-  const registeredLate = await database.query(
-    `select token from private.auto_apply_android_activities where attempt_id = $1
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0]).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          to: token,
+          data: expect.objectContaining({
+            attemptId: first,
+            state: "submitted",
+          }),
+        }),
+        expect.objectContaining({
+          to: token,
+          data: expect.objectContaining({ attemptId: second, state: "queued" }),
+        }),
+      ]),
+    );
+    const remaining = await database.query(
+      "select attempt_id, delivered_version from private.auto_apply_android_activities",
+    );
+    expect(remaining.rows).toEqual([
+      { attempt_id: second, delivered_version: 4 },
+    ]);
+    const terminalProgress = {
+      updated: false,
+      progress: { id: first, state: "submitted", version: 5 },
+    };
+    await expect(
+      controller.registerActivity(OWNER, first, device),
+    ).resolves.toEqual(terminalProgress);
+    const ios = { activityId: "late-activity", token: "aa".repeat(32) };
+    await expect(
+      controller.registerActivity(OWNER, first, ios),
+    ).resolves.toEqual(terminalProgress);
+    await expect(
+      controller.registerActivity(secondOpportunity, first, ios),
+    ).resolves.toEqual({ updated: false });
+    const registeredLate = await database.query(
+      `select token from private.auto_apply_android_activities where attempt_id = $1
      union all select token from private.auto_apply_live_activities where attempt_id = $1`,
-    [first],
-  );
-  expect(registeredLate.rows).toEqual([]);
-}, 30_000);
+      [first],
+    );
+    expect(registeredLate.rows).toEqual([]);
+  },
+  30_000,
+);
 
 beforeEach(async () => {
   database = new PGlite();
@@ -578,17 +828,31 @@ it("recovers deferred Auto Apply pushes after a transient failure and a stale le
     values ('{"channels":{"inApp":false},"metadata":{"source":"auto-apply-action","quietHoursDeferred":true},"dedupeKey":"auto-apply:test"}', now());
     update notification_queue set status='processing';
     update notification_queue set status='failed',result='{"error":"push temporarily unavailable"}';`);
-  const read = async () => (await database.query(
-    "select status, attempt_count, scheduled_for between (now() at time zone 'UTC') and (now() at time zone 'UTC') + interval '3 minutes' as delayed from notification_queue",
-  )).rows[0];
-  expect(await read()).toMatchObject({ status: "pending", attempt_count: 1, delayed: true });
+  const read = async () =>
+    (
+      await database.query(
+        "select status, attempt_count, scheduled_for between (now() at time zone 'UTC') and (now() at time zone 'UTC') + interval '3 minutes' as delayed from notification_queue",
+      )
+    ).rows[0];
+  expect(await read()).toMatchObject({
+    status: "pending",
+    attempt_count: 1,
+    delayed: true,
+  });
   await database.exec(`update notification_queue set status='processing';
     update notification_queue set locked_at=now()-interval '16 minutes';
     select public.recover_stale_notification_queue();`);
-  expect(await read()).toMatchObject({ status: "pending", attempt_count: 2, delayed: true });
+  expect(await read()).toMatchObject({
+    status: "pending",
+    attempt_count: 2,
+    delayed: true,
+  });
   await database.exec(`update notification_queue set status='processing';
     update notification_queue set status='failed',result='{"error":"push temporarily unavailable"}';`);
-  expect(await read()).toMatchObject({ status: "dead_letter", attempt_count: 3 });
+  expect(await read()).toMatchObject({
+    status: "dead_letter",
+    attempt_count: 3,
+  });
 });
 
 it("retries push-only application jobs and retains unique accepted-device receipts", async () => {

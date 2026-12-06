@@ -520,7 +520,7 @@ export default function PaywallScreen() {
     }
   }, [refreshStatus, t, userId, getPaymentToken, autoApplyUpgrade, refreshAllowance]);
 
-  const purchaseWithIap = useCallback(async () => {
+  async function purchaseWithIap() {
     if (storePurchaseInFlight.current) return;
     if (!selectedPackage || !nativePriceAligned) {
       // Store policy forbids an external checkout here, so this branch can't
@@ -588,11 +588,11 @@ export default function PaywallScreen() {
       storePurchaseInFlight.current = false;
       setPurchasing(false);
     }
-  }, [selectedPackage, userId, selectedTier, getPaymentToken, waitForProFulfillment, handleRestore, retryIapOfferings, iapBlockedMessage, iapBuildConfigured, nativePriceAligned, catalog, t, autoApplyUpgrade, finishAutoApplyPayment]);
+  }
 
   // Season Pass purchase — native buys the RC product; web asks the authenticated
   // backend to create the Bachs checkout for its server-owned product key.
-  const purchaseSeasonIap = useCallback(async () => {
+  async function purchaseSeasonIap() {
     if (!seasonPackage || !userId || storePurchaseInFlight.current) return;
     storePurchaseInFlight.current = true;
     setPurchasing(true);
@@ -617,7 +617,7 @@ export default function PaywallScreen() {
       storePurchaseInFlight.current = false;
       setPurchasing(false);
     }
-  }, [seasonPackage, userId, waitForProFulfillment, router, t, getPaymentToken]);
+  }
 
   const handleSeason = USE_NATIVE_IAP ? purchaseSeasonIap : () => redirectToWebCheckout(seasonCatalogProduct?.productKey);
   const checkout = USE_NATIVE_IAP ? purchaseWithIap : () => redirectToWebCheckout(selectedCatalogProduct?.productKey);

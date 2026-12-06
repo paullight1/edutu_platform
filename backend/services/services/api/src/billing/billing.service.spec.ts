@@ -613,10 +613,14 @@ describe("BillingService", () => {
   });
 
   it("reports an unavailable plan check when the entitlement query fails", async () => {
-    jest.spyOn(db, "execute").mockRejectedValue(new Error("database unavailable"));
+    jest
+      .spyOn(db, "execute")
+      .mockRejectedValue(new Error("database unavailable"));
     const service = new BillingService(settingsStub);
     (service as any).supabase = createSupabaseMock();
-    await expect(service.getStatus("user-1")).rejects.toMatchObject({ status: 503 });
+    await expect(service.getStatus("user-1")).rejects.toMatchObject({
+      status: 503,
+    });
   });
 
   it("keeps profile-only Pro access inactive while still returning billing history", async () => {

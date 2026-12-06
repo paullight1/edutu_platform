@@ -303,14 +303,23 @@ export class AdminService {
         recentCreatorApplications,
       ] = await Promise.all([
         db.select().from(profiles).orderBy(desc(profiles.createdAt)),
-        db.execute(sql`
+        db
+          .execute(
+            sql`
           select
             (select count(*)::int from opportunities where status = 'active') as active_opportunities,
             (select count(*)::int from opportunities where created_at >= ${weekAgo.toISOString()}::timestamptz) as new_opportunities,
             (select count(*)::int from opportunity_applications) as applications
-        `).then(result => this.extractRows<{
-          active_opportunities: number; new_opportunities: number; applications: number;
-        }>(result)[0]),
+        `,
+          )
+          .then(
+            (result) =>
+              this.extractRows<{
+                active_opportunities: number;
+                new_opportunities: number;
+                applications: number;
+              }>(result)[0],
+          ),
         db
           .select()
           .from(creatorApplications)
@@ -1790,26 +1799,53 @@ export class AdminService {
       this.logger.error(`funnel referral failed: ${(error as Error).message}`);
     }
 
-    const [cohorts, firstSavePreparation, onboardingFirstSave] = await Promise.all([
-      this.buildCohorts(),
-      db.execute(sql`select platform, variant, first_savers, completed_in_seven_days
-                     from public.first_save_preparation_cohorts order by platform, variant`)
-        .then(result => this.extractRows<{
-          platform: string; variant: string | null; first_savers: number; completed_in_seven_days: number;
-        }>(result).map(row => ({
-          platform: row.platform, variant: row.variant,
-          firstSavers: Number(row.first_savers), completedInSevenDays: Number(row.completed_in_seven_days),
-        }))).catch(() => null),
-      db.execute(sql`select variant, exposed, first_savers_in_seven_days
-                     from public.mobile_onboarding_first_save_cohorts order by variant`)
-        .then(result => this.extractRows<{
-          variant: string; exposed: number; first_savers_in_seven_days: number;
-        }>(result).map(row => ({
-          variant: row.variant,
-          exposed: Number(row.exposed),
-          firstSaversInSevenDays: Number(row.first_savers_in_seven_days),
-        }))).catch(() => null),
-    ]);
-    return { generatedAt, stages, referral, cohorts, firstSavePreparation, onboardingFirstSave };
+    const [cohorts, firstSavePreparation, onboardingFirstSave] =
+      await Promise.all([
+        this.buildCohorts(),
+        db
+          .execute(
+            sql`select platform, variant, first_savers, completed_in_seven_days
+                     from public.first_save_preparation_cohorts order by platform, variant`,
+          )
+          .then((result) =>
+            this.extractRows<{
+              platform: string;
+              variant: string | null;
+              first_savers: number;
+              completed_in_seven_days: number;
+            }>(result).map((row) => ({
+              platform: row.platform,
+              variant: row.variant,
+              firstSavers: Number(row.first_savers),
+              completedInSevenDays: Number(row.completed_in_seven_days),
+            })),
+          )
+          .catch(() => null),
+        db
+          .execute(
+            sql`select variant, exposed, first_savers_in_seven_days
+                     from public.mobile_onboarding_first_save_cohorts order by variant`,
+          )
+          .then((result) =>
+            this.extractRows<{
+              variant: string;
+              exposed: number;
+              first_savers_in_seven_days: number;
+            }>(result).map((row) => ({
+              variant: row.variant,
+              exposed: Number(row.exposed),
+              firstSaversInSevenDays: Number(row.first_savers_in_seven_days),
+            })),
+          )
+          .catch(() => null),
+      ]);
+    return {
+      generatedAt,
+      stages,
+      referral,
+      cohorts,
+      firstSavePreparation,
+      onboardingFirstSave,
+    };
   }
 }

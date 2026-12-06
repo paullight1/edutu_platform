@@ -19,7 +19,6 @@ type Candidate = {
   timezone: string | null;
 };
 
-
 @Injectable()
 export class WhatsAppRemindersService {
   private running = false;

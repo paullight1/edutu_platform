@@ -1,8 +1,10 @@
 import { z } from "zod";
 
-export const OnboardingExposureSchema = z.object({
-  variant: z.enum(["control", "quick"]),
-}).strict();
+export const OnboardingExposureSchema = z
+  .object({
+    variant: z.enum(["control", "quick"]),
+  })
+  .strict();
 export type OnboardingExposureDto = z.infer<typeof OnboardingExposureSchema>;
 
 export const BookmarkPrioritySchema = z.enum(["low", "medium", "high"]);

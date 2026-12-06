@@ -55,7 +55,9 @@ describe("profile creation credit contract", () => {
     );
 
     expect(mobileEdit).toContain("updateProfile(getToken, patch)");
-    expect(mobileEdit).not.toMatch(/\.upsert\(|patch\.(credits|role|creditsBalance)\s*=/);
+    expect(mobileEdit).not.toMatch(
+      /\.upsert\(|patch\.(credits|role|creditsBalance)\s*=/,
+    );
 
     const insertColumns = webAuth.match(
       /const SELF_SERVICE_PROFILE_INSERT_COLUMNS = \[([\s\S]*?)\] as const;/,

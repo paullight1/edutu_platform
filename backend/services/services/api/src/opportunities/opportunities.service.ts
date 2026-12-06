@@ -1,3 +1,4 @@
+import { buildAdminCursor, parseAdminCursor } from "./admin-cursor";
 import { CreateOpportunitySchema } from "./dto/create-opportunity.dto";
 import { publicArchivePage } from "./public-archive";
 import { articleText } from "./source-evidence.util";
@@ -608,9 +609,10 @@ export class OpportunitiesService {
 
     // Typeahead opts out of the provider round trip. Hybrid callers retain
     // semantic ranking with a bounded wait.
-    const queryEmbedding = filters.mode === "lexical"
-      ? null
-      : await this.resolveSearchEmbedding(trimmed);
+    const queryEmbedding =
+      filters.mode === "lexical"
+        ? null
+        : await this.resolveSearchEmbedding(trimmed);
     const vectorLiteral = queryEmbedding
       ? `[${queryEmbedding.embedding.join(",")}]`
       : null;
@@ -1184,7 +1186,7 @@ export class OpportunitiesService {
         );
       }
 
-      const cursor = this.parseAdminCursor(query.cursor);
+      const cursor = parseAdminCursor(query.cursor);
       if (cursor?.value) {
         const operator = sort.ascending ? "gt" : "lt";
         request = request
@@ -1204,7 +1206,7 @@ export class OpportunitiesService {
       const rows = (data ?? []) as unknown as Array<Record<string, unknown>>;
       const nextCursor =
         rows.length === limit
-          ? this.buildAdminCursor(rows[rows.length - 1], sort.column)
+          ? buildAdminCursor(rows[rows.length - 1], sort.column)
           : null;
 
       return {
@@ -1466,7 +1468,10 @@ export class OpportunitiesService {
     if (this.supabase) {
       const { data, error } = await this.supabase
         .from("opportunities")
-        .insert({ ...this.toCanonicalOpportunityPayload(dto, "pending_review"), verified_provider_url: dto.verifiedProviderUrl })
+        .insert({
+          ...this.toCanonicalOpportunityPayload(dto, "pending_review"),
+          verified_provider_url: dto.verifiedProviderUrl,
+        })
         .select()
         .single();
 
@@ -1810,7 +1815,8 @@ export class OpportunitiesService {
       updatedAt: new Date(),
     };
 
-    if (data.verifiedProviderUrl !== undefined) updateData.verifiedProviderUrl = data.verifiedProviderUrl;
+    if (data.verifiedProviderUrl !== undefined)
+      updateData.verifiedProviderUrl = data.verifiedProviderUrl;
     if (data.title !== undefined) updateData.title = data.title;
     if (data.summary !== undefined) updateData.summary = data.summary;
     if (data.description !== undefined)
@@ -3290,29 +3296,6 @@ ${sourceText || "No source page text was available. Still write a complete summa
     return sentenceMatch?.[1]?.trim() || text.substring(0, 220).trim();
   }
 
-  private parseAdminCursor(cursor: string | undefined) {
-    if (!cursor) return null;
-
-    try {
-      const [value, id] = Buffer.from(cursor, "base64url")
-        .toString("utf8")
-        .split("|");
-
-      if (!value || !id) return null;
-      return { value, id };
-    } catch {
-      return null;
-    }
-  }
-
-  private buildAdminCursor(row: Record<string, unknown>, column: string) {
-    const value = row[column];
-    if (!value || !row.id) return null;
-    return Buffer.from(`${String(value)}|${String(row.id)}`).toString(
-      "base64url",
-    );
-  }
-
   async getUserOpportunityPreferences(userId: string) {
     return this.opportunityRankingService.getUserPreferences(userId);
   }
@@ -3343,15 +3326,28 @@ ${sourceText || "No source page text was available. Still write a complete summa
   }
 
   async getDashboardPicks(userId: string) {
-    const result = await this.opportunityRankingService.getRecommendationsForUser(userId, { limit: 12 }, true);
+    const result =
+      await this.opportunityRankingService.getRecommendationsForUser(
+        userId,
+        { limit: 12 },
+        true,
+      );
     return {
       eligibility_policy: result.eligibility_policy,
       reviewed_candidates: result.reviewedCandidates,
-      opportunities: result.opportunities.map(row => ({
-        id: row.id, title: row.title, category: row.category, description: row.description,
-        organization: row.organization, location: row.location, image_url: row.imageUrl,
-        deadline: row.deadline, apply_url: row.applyUrl, status: row.status,
-        match: row.match, eligibility_status: row.eligibility_status,
+      opportunities: result.opportunities.map((row) => ({
+        id: row.id,
+        title: row.title,
+        category: row.category,
+        description: row.description,
+        organization: row.organization,
+        location: row.location,
+        image_url: row.imageUrl,
+        deadline: row.deadline,
+        apply_url: row.applyUrl,
+        status: row.status,
+        match: row.match,
+        eligibility_status: row.eligibility_status,
       })),
     };
   }

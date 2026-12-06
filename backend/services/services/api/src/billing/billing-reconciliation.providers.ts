@@ -93,8 +93,11 @@ export class BachsReconciliationAdapter implements ProviderReadAdapter {
       eventType: "collection.succeeded",
       status: payment.status,
       userId:
-        typeof metadata.edutu_user_id === "string" ? metadata.edutu_user_id :
-          typeof metadata.user_id === "string" ? metadata.user_id : payment.userId ?? null,
+        typeof metadata.edutu_user_id === "string"
+          ? metadata.edutu_user_id
+          : typeof metadata.user_id === "string"
+            ? metadata.user_id
+            : (payment.userId ?? null),
       productKey:
         typeof metadata.product_key === "string" ? metadata.product_key : null,
       amountMinor: decimalToMinorUnits(payment.amountPaid ?? "0", currency),
@@ -104,7 +107,9 @@ export class BachsReconciliationAdapter implements ProviderReadAdapter {
           ? metadata.organization_id
           : null,
       checkoutIntentId:
-        typeof metadata.edutu_intent_id === "string" ? metadata.edutu_intent_id : payment.reference,
+        typeof metadata.edutu_intent_id === "string"
+          ? metadata.edutu_intent_id
+          : payment.reference,
       providerCheckoutId: payment.checkoutId,
       providerProductId: payment.productId,
       reference: payment.reference,
@@ -309,8 +314,12 @@ export class BillingReconciliationStoreService implements BillingReconciliationS
       }));
   }
 
-  async findCheckoutQuote(environment: ReconciliationEnvironment, intentId: string): Promise<ReconciliationQuote | null> {
-    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(intentId)) return null;
+  async findCheckoutQuote(
+    environment: ReconciliationEnvironment,
+    intentId: string,
+  ): Promise<ReconciliationQuote | null> {
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(intentId))
+      return null;
     const result = await db.execute(sql`
       select i.user_id, i.product_key, i.provider_checkout_id, i.status, i.expected_amount_minor, i.currency,
              i.product_snapshot->>'providerProductId' as provider_product_id,
@@ -325,10 +334,18 @@ export class BillingReconciliationStoreService implements BillingReconciliationS
     `);
     const row = (result as { rows?: Record<string, unknown>[] }).rows?.[0];
     if (!row) return null;
-    return { userId: String(row.user_id), productKey: String(row.product_key), amountMinor: BigInt(String(row.expected_amount_minor)),
-      currency: String(row.currency).trim(), providerCheckoutId: String(row.provider_checkout_id ?? ""),
-      providerProductId: String(row.provider_product_id ?? ""), creditQuantity: Number(row.credits ?? 0),
-      renewalMode: String(row.renewal_mode), status: String(row.status), hasSubscriptionGrant: row.has_subscription_grant === true };
+    return {
+      userId: String(row.user_id),
+      productKey: String(row.product_key),
+      amountMinor: BigInt(String(row.expected_amount_minor)),
+      currency: String(row.currency).trim(),
+      providerCheckoutId: String(row.provider_checkout_id ?? ""),
+      providerProductId: String(row.provider_product_id ?? ""),
+      creditQuantity: Number(row.credits ?? 0),
+      renewalMode: String(row.renewal_mode),
+      status: String(row.status),
+      hasSubscriptionGrant: row.has_subscription_grant === true,
+    };
   }
 
   async hasResource(input: {
