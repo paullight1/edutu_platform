@@ -1,5 +1,45 @@
 # Edutu Auto Apply staging handoff
 
+## 6 December 2026 staging verification
+
+### Deployment
+
+Dokploy deployed `d45897a3` to the staging API and sandboxed Chromium adapter. API container `c1fb6dcee46a` returned HTTP 200 for readiness. The adapter passed its health check. Its retired submission endpoint returned HTTP 409 to an authenticated empty request. The separately tested mobile source is `dde3a6f9`.
+
+The staging API and Chromium adapter stayed in standby for other learners. The test process enabled only the fictional learner and listing. After the rehearsal the temporary practice listeners closed and the normal adapter remained healthy. The mobile changes are on the staging branch. The simulator still has the 2 December build.
+
+### Saved CV, live drafting and learner review
+
+The release rehearsal called the deployed Nest controller and worker inside the staging API container using Edutu’s own practice fellowship and the saved fictional **Practice Materials CV**. Attempt `0ac579a1-0432-4b42-851f-5505ff85ca15` paused at version 3 to ask “Which protective coating would you like to research?” Staging queued one in-app and push notification. The mobile handler resolved its payload to `/auto-apply/0ac579a1-0432-4b42-851f-5505ff85ca15?notice=3`.
+
+After the learner answered, OpenAI `gpt-4.1-mini` drafted a 674-character statement. The usage log recorded 454 input tokens and 112 output tokens. The learner’s edit persisted at version 7. Entering browser handoff returned the practice URL and left the attempt in `needs_review`, the application in `draft`, the submission timestamp empty and the receipt empty. The sandbox recorded zero provider writes. Sandboxed Chromium displayed all four fields on the private copy of the practice form. Its response matched the staging gateway’s form byte for byte.
+
+The staging database now accepts JPEG and PNG in its existing private CV bucket. A separate fictional call verified that both AI usage records receive provider-reported token counts after applying the missing `token_source` column migration.
+
+### iPhone notification and public browser handoff
+
+The live notification dispatcher completed both jobs. The fictional learner’s inbox contained exactly one answer request at version 3 and one review request at version 6. The dispatcher recorded one recipient and one inbox insertion for each. It deferred push delivery during quiet hours. The fictional account had zero registered push devices.
+
+The iOS 26.5 simulator accepted an injected copy of the queued payload. SpringBoard saved notification `E3C9-6443` with alert content. A separate React Native screen test replayed that payload against a simulated API response. It displayed the protective-coating question and addressed the answer to the correct attempt at version 3. The simulator gateway returned HTTP 403 for this Mac, so the signed-in screen opening the live question and the learner opening the public practice form remain unverified. Actual APNs delivery to a physical iPhone was deferred at the operator’s request.
+
+The temporary simulator gateway was stopped after testing and exited with code 0. To repeat the signed-in tap and public handoff, the gateway must allow the test Mac’s current address while the alert is still actionable. Its existing access rule was preserved.
+
+### Hosted load test with 100 fictional learners
+
+All 100 learners reached the browser-handoff state in 50 minutes 24 seconds. Each selected a synthetic CV, answered a missing question and entered review with one allowance charge. The isolated fixture generated the drafts for this cohort. The separate single-learner rehearsal above used live OpenAI. Dokploy runner `de4c79b44c32` exited with code 0. [Staging acceptance service](https://console.edutu.org/dashboard/project/r0MTR0iWP-ZKSfLuq7E7X/environment/pOTw_lb6cKU2OyCRTh67d/services/compose/X0ZbD0as_GyO86jnKVO4x?tab=containers)
+
+| Measurement | Observed result |
+| --- | --- |
+| Arrival pattern | 10 learners every 6 seconds, 15-second worker interval and 8-second client polls |
+| Admission | Median 2.62 seconds, 95th percentile 6.52 seconds, 10 admission retries across the cohort |
+| Admission to handoff | Median 24 minutes 59 seconds, 95th percentile 46 minutes 55 seconds, maximum 49 minutes 27 seconds |
+| Provider activity | 0 applicants created, 0 writes, 0 duplicates |
+| Runner health | Chromium stayed connected, peak container memory 591.5 MiB, 0 out-of-memory kills |
+
+A separate local diagnostic on the Mac reached 80 handoffs before Chromium disconnected at 516 seconds. The local fixture used a one-second worker interval and recorded zero writes. The hosted result above uses the staging interval.
+
+## Historical checks through 1 December 2026
+
 Updated 1 December 2026. The current release policy reserves final submission for the learner on the provider website. Verify that the learner can review and edit, open the correct provider page, and explicitly record their own submission. The acceptance check must see zero automated writes to the provider. The receipt and load results below are historical evidence from the earlier policy.
 
 ## Auto Apply v2 staging release
