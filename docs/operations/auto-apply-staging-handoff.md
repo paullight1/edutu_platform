@@ -2,6 +2,22 @@
 
 ## 6 December 2026 staging verification
 
+### Staging queue improvement
+
+Dokploy acceptance container `c9aca62ade5c` ran the bounded worker batch from `23c49042` and exited 0. Each worker tick may drain four sequentially leased preparations. Both benchmark runs used 100 fictional learners, a 15-second worker interval, eight-second mobile polling, and a 1.5 CPU limit.
+
+| Hosted metric | Previous | Batched worker |
+| --- | ---: | ---: |
+| Learners reaching manual handoff | 100 | 100 |
+| Total run time | 50m 24s | 13m 05s |
+| Median admission to handoff | 24m 59s | 6m 27s |
+| 95th percentile admission to handoff | 46m 55s | 11m 24s |
+| Automated provider writes | 0 | 0 |
+
+The batched run recorded 4,598 status reads, 112 start retries, 33 transient verification 503s, and two transient preparation 503s. Chromium remained connected. Peak container memory was 835 MiB with zero out-of-memory kills. These are measurements on one synthetic staging fixture.
+
+The temporary HTTPS gateway accepted the Mac’s single IPv4 address for the simulator rehearsal. A new fictional attempt, `a5ce543d-bf6d-4247-96ac-5ee76c4dc6dc`, selected **Practice Materials CV**, reached the protective-coating question at version 3 and queued one action notification. The earlier completed attempt below is separate.
+
 ### Deployment
 
 Dokploy deployed `d45897a3` to the staging API and sandboxed Chromium adapter. API container `c1fb6dcee46a` returned HTTP 200 for readiness. The adapter passed its health check. Its retired submission endpoint returned HTTP 409 to an authenticated empty request. The separately tested mobile source is `dde3a6f9`.
