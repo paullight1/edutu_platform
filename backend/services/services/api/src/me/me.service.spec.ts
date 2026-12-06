@@ -10,7 +10,6 @@ jest.mock("@supabase/supabase-js", () => ({
 jest.mock("../db", () => ({ pool: { query: jest.fn() } }));
 
 import { createClient } from "@supabase/supabase-js";
-import { pool } from "../db";
 import { toDatabaseUserId } from "../common/user-id";
 import { MeService } from "./me.service";
 
@@ -102,9 +101,9 @@ describe("ApplicationStatusSchema", () => {
 
 describe("MeService.listApplications Auto Apply recovery", () => {
   const env = process.env;
-  const query = pool.query as jest.Mock<
-    (...args: unknown[]) => Promise<unknown>
-  >;
+  const { query } = jest.requireMock<{
+    pool: { query: jest.Mock<(...args: unknown[]) => Promise<unknown>> };
+  }>("../db").pool;
   const application = { id: APP_ID, opportunity_id: OPP_ID, status: "draft" };
   const attemptId = "33333333-3333-4333-8333-333333333333";
 
