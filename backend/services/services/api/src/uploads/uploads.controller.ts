@@ -8,10 +8,13 @@ import {
   Get,
   Param,
   Post,
+  Query,
+  Header,
   UploadedFile,
   UseInterceptors,
 } from "@nestjs/common";
 import { CurrentUser } from "../auth";
+import { applicationFileSearch } from "./application-file-search";
 import { UploadsService } from "./uploads.service";
 
 @Controller(["uploads", "web-tools/uploads"])
@@ -36,7 +39,14 @@ export class UploadsController {
   }
 
   @Get()
-  list(@CurrentUser("id") userId: string) {
+  @Header("Cache-Control", "no-store")
+  list(@CurrentUser("id") userId: string, @Query("purpose") purpose?: string, @Query("format") format?: string,
+    @Query("types") types?: string) {
+    if (typeof purpose === "string") {
+      const mimeTypes = format === "pdf" ? ["application/pdf"]
+        : typeof types === "string" ? types.slice(0, 512).split(",").slice(0, 10) : null;
+      return applicationFileSearch(userId, purpose, mimeTypes);
+    }
     return this.uploadsService.list(userId);
   }
 

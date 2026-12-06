@@ -24,6 +24,8 @@ let formEncoding = 'multipart/form-data';
 let studyLabel = 'Field of study';
 let remoteNoValue = 'no';
 let applicantMaxLength = 80;
+let acceptedCvType = 'application/pdf';
+let requiresHeadshot = false;
 let applicantAccessibleLabel = 'Applicant full name';
 let notesRequired = false;
 let submitLabel = 'Send application';
@@ -35,6 +37,9 @@ let unexplainedConsent = false;
 let showHandoff = false;
 let handoffStatus = 200;
 let portalUnavailable = 0;
+let cloudflareChallenge = false;
+let accountWall = false;
+let duplicateStudyLabel = false;
 let redirectToProviderLogin = false;
 let replaySubmittedForm = false;
 let blockPortal;
@@ -54,7 +59,11 @@ const separatePortal = createServer((request, response) => {
 });
 const portal = createServer(async (request, response) => {
   response.setHeader('Content-Type', 'text/html');
+  if (accountWall && request.method === 'GET' && request.url === '/apply') {
+    return response.end('<form><label>Password<input type="password"></label><button type="submit">Sign in</button></form>');
+  }
   if (portalUnavailable && request.method === 'GET' && request.url === '/apply') {
+    if (cloudflareChallenge) response.setHeader('cf-mitigated', 'challenge');
     response.writeHead(portalUnavailable);
     return response.end('The test portal is temporarily unavailable.');
   }
@@ -120,6 +129,7 @@ const portal = createServer(async (request, response) => {
     ${multiPage ? '' : '<label>Background <textarea name="background" required></textarea></label>'}
     <label id="study-label">${studyLabel} <select name="study" aria-labelledby="study-label" required>
       <option value="">Choose</option><option value="physics">Physics</option>
+      ${duplicateStudyLabel ? '<option value="physics-other">PHYSICS</option>' : ''}
       <option value="engineering">Engineering</option><option value="closed" disabled>Closed</option>
     </select></label>
     <fieldset><legend>Remote placement</legend>
@@ -127,7 +137,8 @@ const portal = createServer(async (request, response) => {
       <label><input type="radio" name="remote" value="${remoteNoValue}"> No</label>
       <label><input type="radio" name="remote" value="unknown" disabled> Unsure</label>
     </fieldset>
-    <label>CV <input type="file" name="cv" accept="application/pdf" required></label>
+    <label>CV <input type="file" name="cv" accept="${acceptedCvType}" required></label>
+    ${requiresHeadshot ? '<label>Applicant photo<input type="file" name="photo" accept=".jpg,.png" required></label>' : ''}
     ${unexplainedConsent ? '<label>Optional declaration <input name="accept" type="checkbox" checked></label>' : ''}
     <button type="submit">${submitLabel}</button>
   </form>${observeInputs}`);
@@ -171,6 +182,12 @@ try {
     steps: forms[opportunityId].steps.map(step => ({ ...step, fields: supportingFields(step.fields) })),
   } : { ...single, fields: supportingFields(single.fields) };
   const educationId = 'a0000000-0000-4000-8000-000000000005';
+  const authoredId = 'a0000000-0000-4000-8000-000000000006';
+  const ownEssay = step => ({ ...step, fields: step.fields.map(field => field.source === 'background'
+    ? { ...field, source: 'statement', question: 'Describe your research.' } : field) });
+  forms[authoredId] = multiPage
+    ? { ...forms[opportunityId], writingPolicy: 'learner_only', steps: forms[opportunityId].steps.map(ownEssay) }
+    : { ...ownEssay(single), writingPolicy: 'learner_only' };
   const catalogUrl = 'https://catalog.example/application?cycle=2027';
   const securityHandoff = {
     handoffSelector: '.provider-gate',
@@ -265,6 +282,42 @@ try {
   const radio = await send('/prepare', { ...job, version: 3 });
   assert.deepEqual(radio.body, { state: 'needs_input', question: 'Can you attend remotely?', choices: ['Yes', 'No'] });
   job.answers['3'] = { question: radio.body.question, answer: 'No' };
+  const essayJob = { ...job, opportunityId: authoredId, statement: 'Earlier generic draft', answers: { ...job.answers,
+    '4': { question: 'Describe your research.', answer: 'Generated draft', generatedByAi: true } } };
+  const ownWords = await send('/prepare', essayJob);
+  assert.equal(ownWords.body.question, 'Describe your research.');
+  assert.match(ownWords.body.answerHint, /own words/);
+  assert.equal(ownWords.body.draftStatement, undefined);
+  const personal = await send('/prepare', { ...essayJob, answers: { ...essayJob.answers,
+    '5': { question: 'Describe your research.', answer: 'I measured the samples.' } } });
+  assert.equal(personal.body.fields.find(field => field.label === 'Background').value, 'I measured the samples.');
+  accountWall = true;
+  assert.equal((await verify(educationId)).body.code, 'provider_account');
+  const gated = await send('/prepare', { ...job, background: '' });
+  assert.equal(gated.body.handoffRequired, true);
+  assert.match(gated.body.question, /same browser/);
+  assert.equal(inputEvents, 0);
+  accountWall = false;
+  const original = { uploadId: '40000000-0000-4000-8000-000000000001', name: 'Original-CV.pdf',
+    sha256: '1'.repeat(64), question: missingCv.body.question };
+  const originalReview = await send('/prepare', { ...job, cv: null,
+    contact: { name: 'Example Learner', email: '' }, document: original });
+  const originalField = originalReview.body.fields.find(field => field.label === 'CV attachment');
+  assert.equal(originalField.value, original.name);
+  assert.deepEqual(originalField.attachment, { type: 'pdf', uploadId: original.uploadId, question: original.question });
+  acceptedCvType = 'image/jpeg,image/png';
+  const incompatible = await send('/prepare', { ...job, cv: null });
+  assert.equal(incompatible.body.handoffRequired, true);
+  assert.match(incompatible.body.question, /Accepted file types: image\/jpeg, image\/png/);
+  acceptedCvType = 'application/pdf';
+  requiresHeadshot = true;
+  const photo = await send('/prepare', job);
+  assert.equal(photo.body.handoffRequired, true);
+  assert.equal(photo.body.handoffUrl, base + (multiPage ? '/details' : '/apply'));
+  assert.match(photo.body.question, /Applicant photo.*\.jpg, \.png/);
+  assert.equal(submitted.length, 0);
+  assert.equal(inputEvents, 0);
+  requiresHeadshot = false;
   const invalidChoice = await send('/prepare', {
     ...job,
     version: 4,
@@ -317,6 +370,9 @@ try {
   } });
   assert.equal(submitted.length, 0);
   assert.equal(prefilled.body.fields.find(field => field.label === 'Applicant').maxLength, 80);
+  assert.equal(prefilled.body.fields.find(field => field.label === 'Applicant').filledFrom, 'cv');
+  assert.equal(prefilled.body.fields.find(field => field.label === 'Field of study').filledFrom, 'profile');
+  assert.equal(prefilled.body.fields.find(field => field.label === 'Remote placement').filledFrom, undefined);
   assert.equal(prefilled.body.fields.find(field => field.label === 'Field of study').value, 'Physics');
   assert.equal(prefilled.body.fields.find(field => field.label === 'Phone number').value, '+234 800 555 0100');
   const profilePhone = await send('/prepare', {
@@ -331,6 +387,14 @@ try {
   assert.deepEqual(await verify(educationId), { status: 409, body: { code: 'mapping_changed', step: multiPage ? 2 : 1 } });
   assert.deepEqual(await send('/prepare', educationJob), { status: 409, body: { code: 'mapping_changed' } });
   notesRequired = false;
+  const savedMajor = { ...educationJob, education: { major: '  physics ' } };
+  const normalized = await send('/prepare', savedMajor);
+  assert.equal(normalized.body.state, 'needs_review');
+  assert.equal(normalized.body.fields.find(field => field.label === 'Field of study').value, 'Physics');
+  duplicateStudyLabel = true;
+  const ambiguous = await send('/prepare', savedMajor);
+  assert.deepEqual(ambiguous.body, { ...first.body, choices: ['Physics', 'PHYSICS', 'Engineering'] });
+  duplicateStudyLabel = false;
   const unmatched = await send('/prepare', { ...educationJob, education: { major: 'Mathematics' } });
   assert.deepEqual(unmatched.body, first.body);
   for (const status of [429, 503]) {
@@ -339,6 +403,21 @@ try {
     assert.deepEqual(await send('/prepare', { ...job, version: 3 }), { status: 502, body: {} });
   }
   assert.equal(inputEvents, 0);
+  cloudflareChallenge = true;
+  portalUnavailable = 403;
+  assert.deepEqual(await verify(educationId), { status: 409, body: {
+    code: 'provider_handoff', step: 1, opportunityId: educationId, catalogFingerprint: educationJob.catalogFingerprint,
+  } });
+  const challenged = await send('/prepare', educationJob);
+  assert.equal(challenged.status, 200);
+  assert.equal(challenged.body.state, 'needs_input');
+  assert.equal(challenged.body.handoffRequired, true);
+  assert.match(challenged.body.question, /security check in your browser/);
+  assert.equal(challenged.body.handoffUrl, base + (multiPage ? '/apply' : '/documents#references'));
+  assert.equal(submitted.length, 0);
+  assert.equal(inputEvents, 0);
+  cloudflareChallenge = false;
+  assert.deepEqual(await verify(), { status: 409, body: { code: 'mapping_changed', step: 1 } });
   portalUnavailable = 0;
   showHandoff = true;
   assert.deepEqual((await send('/prepare', { ...job, version: 3 })).body, {

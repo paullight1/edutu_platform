@@ -108,36 +108,38 @@ describe("AutoApplyWorker", () => {
     const fetchMock = jest.spyOn(global, "fetch")
       .mockResolvedValueOnce(Response.json({ status: "verified", opportunityId: "pilot", mappingRevision, catalogFingerprint }))
       .mockResolvedValueOnce(Response.json({ code: "provider_handoff", opportunityId: "pilot", catalogFingerprint }, { status: 409 }))
+      .mockResolvedValueOnce(Response.json({ code: "provider_account", opportunityId: "pilot", catalogFingerprint }, { status: 409 }))
       .mockResolvedValueOnce(Response.json({ code: "provider_handoff", opportunityId: "pilot", catalogFingerprint }, { status: 409 }))
       .mockResolvedValueOnce(Response.json({ code: "mapping_changed" }, { status: 409 }))
       .mockResolvedValueOnce(Response.json({ code: "provider_busy" }, { status: 503 }));
     const service = worker();
 
-    await expect(service.verifyOpportunityForm("pilot", catalogUrl, null, true)).resolves.toBe(true);
-    await expect(service.verifyOpportunityForm("pilot", catalogUrl, null, true)).resolves.toBe(true);
-    await expect(service.verifyOpportunityForm("pilot", catalogUrl + "?changed=1", null)).resolves.toBe(false);
-    await expect(service.verifyOpportunityForm("pilot", catalogUrl, null, true)).resolves.toBe(false);
-    await expect(service.verifyOpportunityForm("pilot", catalogUrl, null, true)).resolves.toBe(false);
+    await expect(service.verifyOpportunityForm("pilot", catalogUrl, null, true)).resolves.toBe("ready");
+    await expect(service.verifyOpportunityForm("pilot", catalogUrl, null, true)).resolves.toBe("ready");
+    await expect(service.verifyOpportunityForm("pilot", catalogUrl, null, true)).resolves.toBe("account");
+    await expect(service.verifyOpportunityForm("pilot", catalogUrl + "?changed=1", null)).resolves.toBe("unavailable");
+    await expect(service.verifyOpportunityForm("pilot", catalogUrl, null, true)).resolves.toBe("unavailable");
+    await expect(service.verifyOpportunityForm("pilot", catalogUrl, null, true)).resolves.toBe("unavailable");
     expect(fetchMock).toHaveBeenCalledWith("https://provider.example/verify/pilot", expect.objectContaining({
       redirect: "error", headers: { Authorization: "Bearer test-token" },
     }));
     expect(fetchMock.mock.calls[0]?.[1]).not.toHaveProperty("body");
     process.env.AUTO_APPLY_PROVIDER_VERIFY_URL = "https://other.example/verify";
-    await expect(service.verifyOpportunityForm("pilot", catalogUrl, null)).resolves.toBe(false);
-    expect(fetchMock).toHaveBeenCalledTimes(5);
+    await expect(service.verifyOpportunityForm("pilot", catalogUrl, null)).resolves.toBe("unavailable");
+    expect(fetchMock).toHaveBeenCalledTimes(6);
   });
 
   it("fails closed without verification and requires a catalog binding before a fresh start", async () => {
     const service = worker();
     delete process.env.AUTO_APPLY_PROVIDER_VERIFY_URL;
-    await expect(service.verifyOpportunityForm("pilot", "https://catalog.example/apply", null)).resolves.toBe(false);
+    await expect(service.verifyOpportunityForm("pilot", "https://catalog.example/apply", null)).resolves.toBe("unavailable");
 
     process.env.AUTO_APPLY_PROVIDER_VERIFY_URL = "https://provider.example/verify";
     jest.spyOn(global, "fetch").mockResolvedValue(Response.json({
       status: "verified", opportunityId: "pilot", mappingRevision,
     }));
-    await expect(service.verifyOpportunityForm("pilot", "https://catalog.example/apply", null)).resolves.toBe(false);
-    await expect(service.verifyOpportunityForm("pilot", "https://catalog.example/apply", null, true)).resolves.toBe(false);
+    await expect(service.verifyOpportunityForm("pilot", "https://catalog.example/apply", null)).resolves.toBe("unavailable");
+    await expect(service.verifyOpportunityForm("pilot", "https://catalog.example/apply", null, true)).resolves.toBe("unavailable");
   });
 
   it("shares an in-flight bound check between discovery and start without caching a provider outage", async () => {
@@ -153,8 +155,8 @@ describe("AutoApplyWorker", () => {
     const start = service.verifyOpportunityForm("pilot", catalogUrl, null, true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     finish(Response.json({ code: "provider_busy" }, { status: 503 }));
-    await expect(Promise.all([discovery, start])).resolves.toEqual([false, false]);
-    await expect(service.verifyOpportunityForm("pilot", catalogUrl, null)).resolves.toBe(true);
+    await expect(Promise.all([discovery, start])).resolves.toEqual(["unavailable", "unavailable"]);
+    await expect(service.verifyOpportunityForm("pilot", catalogUrl, null)).resolves.toBe("ready");
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -389,9 +391,10 @@ describe("AutoApplyWorker", () => {
       opportunityOrganization: "Example Field Lab",
       opportunityDescription:
         "A field research placement focused on water quality.",
+      opportunityCriteria: "Experience collecting field samples",
       background: "",
       education: { school: "Edutu School", degree: "BSc", major: "Physics", graduationYear: "2027" },
-      statement: "",
+      statement: "In my last placement I surveyed village wells for the Old Foundation.",
       draftedStatement: null,
       contactEmail: "private-contact@example.test",
       cv: {
@@ -400,7 +403,12 @@ describe("AutoApplyWorker", () => {
         data: {
           header: { email: "private-cv@example.test", phone: "5551234" },
           education: [{ field: "Physics", institution: "Example University" }],
+          achievements: [{ title: "Community water award", issuer: "Engineering society" }],
+          research: [{ title: "Groundwater monitoring", role: "Lab assistant", description: "Collected weekly samples" }],
+          publications: [{ title: "Seasonal well quality", journal: "Student Science", coauthors: ["Private coauthor"], url: "https://private.example/paper" }],
+          experience: [null, { role: "Research assistant", highlights: ["Calibrated sample instruments"] }],
           projects: [
+            { name: "Old project one" }, { name: "Old project two" }, { name: "Old project three" },
             {
               name: "Water sample analysis",
               url: "https://private.example/path",
@@ -460,8 +468,15 @@ describe("AutoApplyWorker", () => {
     );
     const prompt = ai.generateJson.mock.calls[0]![0].prompt as string;
     expect(prompt).toContain(job.opportunityDescription);
+    expect(prompt).toContain(job.opportunityCriteria);
     expect(prompt).toContain(job.opportunityOrganization);
     expect(prompt).toContain("Water sample analysis");
+    expect(prompt).toContain("Calibrated sample instruments");
+    expect(prompt).toContain("Community water award");
+    expect(prompt).toContain("Collected weekly samples");
+    expect(prompt).toContain("Seasonal well quality");
+    expect(prompt).toContain(job.statement);
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]!.body)).statement).toBe("");
     expect(prompt).toContain("Student access to rural broadband");
     expect(prompt).not.toMatch(/Older topic|ID-DO-NOT-INCLUDE/);
     expect(prompt).not.toMatch(/private|5551234|cv-id/i);
@@ -500,6 +515,27 @@ describe("AutoApplyWorker", () => {
         false,
       ],
     );
+  });
+
+  it("asks for the learner’s own writing on a reviewed entry even if an older adapter requests AI", async () => {
+    const question = "Why do you want to join?";
+    query.mockResolvedValueOnce({ rows: [{ id: "attempt", version: 2, opportunityId: "pilot", ownerId: "learner",
+      catalogUrl: "https://tally.so/r/Ar7QeB?utm_source=listing", background: "Learner facts",
+      draftedStatement: "Old generic draft", answers: {
+        1: { question, answer: "Generated earlier", generatedByAi: true },
+        2: { question: "Field of study?", answer: "Physics" },
+      },
+    }] } as never).mockResolvedValueOnce({ rows: [] } as never);
+    const prepare = jest.spyOn(global, "fetch").mockResolvedValueOnce(Response.json({
+      state: "needs_input", question, draftStatement: true,
+    }));
+    await worker().process();
+    expect(ai.generateJson).not.toHaveBeenCalled();
+    expect(JSON.parse(String(prepare.mock.calls[0][1]?.body))).toMatchObject({
+      writingPolicy: "learner_only", statement: "", answers: { 2: { question: "Field of study?", answer: "Physics" } },
+    });
+    expect(String(prepare.mock.calls[0][1]?.body)).not.toContain("Generated earlier");
+    expect(query.mock.calls.at(-1)?.[1]).toContain("The provider requires your own writing. Enter your answer in your own words.");
   });
 
   it("reuses a saved learner answer when provider punctuation changes", async () => {
@@ -587,16 +623,34 @@ describe("AutoApplyWorker", () => {
     );
   });
 
+  it("can draft from a reference statement alone", async () => {
+    query.mockResolvedValueOnce({ rows: [{ id: "attempt", ownerId: "owner", version: 2,
+      opportunityId: "pilot", statement: "I mapped accessible entrances for my university.",
+      background: "", answers: {}, cv: null }] } as never);
+    query.mockResolvedValueOnce({ rows: [] } as never);
+    jest.spyOn(global, "fetch").mockResolvedValueOnce(Response.json({
+      state: "needs_input", draftStatement: true, question: "Describe your community project.",
+    }));
+    ai.generateJson.mockResolvedValueOnce({ statement: null });
+    await worker().process();
+    expect(ai.generateJson).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: expect.stringContaining("I mapped accessible entrances"),
+    }));
+    expect(query).toHaveBeenLastCalledWith(expect.stringContaining("set state = $3"),
+      expect.arrayContaining(["needs_input", "Describe your community project."]));
+  });
+
   it.each([
     { statement: null },
     { statement: " " },
     { text: "Malformed draft" },
     { statement: "🙂".repeat(91) },
+    { statement: "This answer has four words." },
     new Error("AI provider unavailable"),
   ])(
     "preserves the manual statement question when the model has no usable draft",
     async (result) => {
-      const question = "Tell us why you are applying.";
+      const question = "Tell us why you are applying (maximum 3 words).";
       query.mockResolvedValueOnce({
         rows: [
           {

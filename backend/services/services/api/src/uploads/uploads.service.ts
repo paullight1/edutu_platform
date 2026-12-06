@@ -73,7 +73,12 @@ export class UploadsService {
       file.buffer.length > MAX_UPLOAD_BYTES
     )
       throw new BadRequestException("Select a document up to 10 MB.");
-    if (!SUPPORTED_UPLOAD_MIME_TYPES.includes(file.mimetype as never))
+    const imageFormat = file.mimetype === "image/jpeg" ? "jpeg" : file.mimetype === "image/png" ? "png" : undefined;
+    if (imageFormat) {
+      const { default: sharp } = await import("sharp");
+      const metadata = await sharp(file.buffer, { limitInputPixels: 64_000_000 }).metadata().catch(() => null);
+      if (metadata?.format !== imageFormat) throw new BadRequestException("Choose a valid JPEG or PNG image.");
+    } else if (!SUPPORTED_UPLOAD_MIME_TYPES.includes(file.mimetype as never))
       throw new UnsupportedMediaTypeException("Unsupported document type");
     if (!["cv", "essay", "transcript", "other"].includes(kind))
       throw new BadRequestException("Unsupported document kind");
@@ -97,7 +102,8 @@ export class UploadsService {
         file_name: safeName,
         storage_path: storagePath,
         mime_type: file.mimetype,
-        parse_status: "pending",
+        parse_status: imageFormat ? "stored" : "pending",
+        size: file.buffer.length,
       })
       .select("id")
       .single();
@@ -105,7 +111,7 @@ export class UploadsService {
       await storage.remove([storagePath]);
       throw new BadRequestException("Could not record the document");
     }
-    return { uploadId: String(data.id), parseStatus: "pending" };
+    return { uploadId: String(data.id), parseStatus: imageFormat ? "stored" : "pending" };
   }
 
   /**
@@ -197,6 +203,9 @@ export class UploadsService {
       mime_type: string;
     };
 
+    if (record.mime_type === "image/jpeg" || record.mime_type === "image/png") {
+      return { uploadId, parseStatus: "stored", chars: 0 };
+    }
     try {
       const { data: blob, error: downloadError } = await this.supabase.storage
         .from(BUCKET)
@@ -217,6 +226,8 @@ export class UploadsService {
         0,
         MAX_EXTRACTED_CHARS,
       );
+
+      if (!text.trim()) throw new Error("No readable text. Use a text-based PDF, DOCX or plain text file.");
 
       await this.supabase
         .from("user_uploads")
@@ -348,15 +359,18 @@ export class UploadsService {
   ): Promise<{ fileName: string; text: string; parseStatus: string } | null> {
     const { data } = await this.supabase
       .from("user_uploads")
-      .select("file_name, extracted_text, parse_status")
+      .select("file_name, mime_type, extracted_text, parse_status")
       .eq("id", uploadId)
       .eq("user_id", userId)
       .maybeSingle();
     if (!data) return null;
     const row = data as Record<string, unknown>;
+    const text = String(row.extracted_text ?? "");
+    // Older PDF imports added a page counter even to empty scanned pages.
+    const readable = row.mime_type === "application/pdf" ? text.replace(/^-- \d+ of \d+ --$/gm, "").trim() : text;
     return {
       fileName: String(row.file_name),
-      text: String(row.extracted_text ?? ""),
+      text: readable,
       parseStatus: String(row.parse_status),
     };
   }

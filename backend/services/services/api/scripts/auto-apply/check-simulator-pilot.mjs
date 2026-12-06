@@ -40,11 +40,12 @@ const quotaCheck = process.argv.includes('--quota');
 const checkMultipleChoices = process.argv.includes('--multiple-choices');
 const checkCheckboxes = process.argv.includes('--checkboxes');
 const checkStatementPrompts = process.argv.includes('--statement-prompts');
+const referenceStatement = 'My earlier application was to the fictional River Trust.';
 const longName = '🙂'.repeat(41);
 await api('/me/auto-apply/profile', 'PUT', {
   version: profile.version,
   background: profile.suggestedExperience,
-  statement: '',
+  statement: checkStatementPrompts ? referenceStatement : '',
   contact: checkPhoneReuse ? { ...profile.contact, phone: '' } : quotaCheck ? profile.contact : { ...profile.contact, name: longName, phone: '+1 202 555 0100' },
   education: profile.education,
 });
@@ -596,8 +597,20 @@ async function checkApplications({ testUnconfirmed, removalGuard, rollbackReceip
       assert.equal(contribution?.maxLength, 135);
       assert.match(contribution?.value, /rural digital access/);
       assert.notEqual(contribution?.value, statement);
+      assert.notEqual(statement, referenceStatement);
       const notices = await api('/notifications');
       assert.equal(notices.some(item => item.metadata?.attemptId === id && item.title === 'Statement of purpose needed'), false);
+    }
+    if (checkStatementPrompts) {
+      assert.notEqual(statement, referenceStatement);
+      assert.equal(review.canSubmit, false);
+      await api(path + '/approve', 'POST', { version: review.version }, 409);
+      const handoff = await api(path + '/manual-review', 'POST', { version: review.version, enabled: true });
+      assert.equal(handoff.reviewingOnProvider, true);
+      assert.deepEqual(handoff.review, review.review);
+      assert.equal(handoff.receipt, null);
+      console.log(fixture.name + ' reached learner handoff with the reviewed draft.');
+      continue;
     }
     if (checkCheckboxes && fixture.name === 'ITU') {
       assert.deepEqual(review.review.filter(field => ['Application declaration', 'Program updates'].includes(field.label)), [
@@ -834,6 +847,11 @@ async function checkApplications({ testUnconfirmed, removalGuard, rollbackReceip
   const allowance = await api('/me/auto-apply/allowance');
   assert.equal(allowance.used, 3);
   assert.equal(allowance.monthlyLimit, 3);
+  if (checkStatementPrompts) {
+    assert.deepEqual(await api('/fixture/auto-apply/portal-posts'), { posts: 0 });
+    console.log('Verified distinct essay drafts, three learner handoffs and zero writes to the essay form.');
+    return;
+  }
   if (liveAiProvider) {
     const calls = await waitFor('/fixture/auto-apply/ai-usage', items => items.length >= fixtures.length);
     assert.deepEqual(calls, fixtures.map(() => ({ provider: liveAiProvider, status: 'success', sampled: false })));

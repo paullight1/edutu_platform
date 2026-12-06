@@ -11,6 +11,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { join } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { AutoApplyController } = require('../../src/me/auto-apply.controller.ts');
+const { AutoApplyLaunchService } = require('../../src/me/auto-apply-launch.service.ts');
 const { AutoApplyActivityService } = require('../../src/me/auto-apply-activity.service.ts');
 const { AutoApplyAdminController } = require('../../src/me/auto-apply-admin.controller.ts');
 const { AutoApplyWorker } = require('../../src/me/auto-apply-worker.service.ts');
@@ -490,14 +491,15 @@ async function main() {
   }, uploads);
   const testCvRemoval = process.env.AUTO_APPLY_TEST_CV_REMOVAL === '1';
   let fixtureCvAvailable = true;
-  const controller = new AutoApplyController(billing, {
+  const cvs = {
     listSummaries: async () => fixtureCvAvailable ? savedCvs : [],
     get: async (_owner, id) => {
       const cv = savedCvs.find(item => item.id === id);
       if (!fixtureCvAvailable || !cv) throw new NotFoundException('CV not found');
       return { ...cv, data: { summary: cv.id === researchCv.id ? 'Synthetic research placement in optics' : 'Synthetic applicant CV' } };
     },
-  }, worker, uploads);
+  };
+  const controller = new AutoApplyController(billing, cvs, worker, uploads, new AutoApplyLaunchService(billing, cvs, worker));
   const admin = new AutoApplyAdminController();
   const applications = new MeService();
   const notifications = new NotificationsService();
@@ -587,7 +589,7 @@ async function main() {
         payload = { available: fixtureCvAvailable };
       } else if (testMultiPage && pathname === '/fixture/auto-apply/page-posts' && method === 'GET') {
         payload = { backgrounds: educationPageOnePosts, finalPosts: educationPortalPosts };
-      } else if ((testUnconfirmed || testCatalogLink || testCheckboxes || testManualSubmission || testManualReview || testNativeValidation || testMultipleChoices) &&
+      } else if ((testUnconfirmed || testCatalogLink || testCheckboxes || testManualSubmission || testManualReview || testNativeValidation || testMultipleChoices || testStatementPrompts) &&
           pathname === '/fixture/auto-apply/portal-posts' && method === 'GET') {
         payload = { posts: educationPortalPosts };
       } else if (holdReceipt && pathname === '/fixture/auto-apply/release-receipt' && method === 'POST') {

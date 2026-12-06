@@ -63,7 +63,7 @@ async function main() {
   }).catch(() => { throw new Error('Could not reach the browser adapter over HTTPS.'); });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const knownCodes = ['provider_handoff', 'mapping_changed', 'provider_busy', 'provider_unavailable'];
+    const knownCodes = ['provider_handoff', 'provider_account', 'mapping_changed', 'provider_busy', 'provider_unavailable'];
     const code = knownCodes.includes(result?.code) ? ` ${result.code}` : '';
     const step = Number.isInteger(result?.step) && result.step > 0 && result.step <= 4 ? ` at step ${result.step}` : '';
     throw new Error(`Browser verification returned HTTP ${response.status}${code}${step}.`);

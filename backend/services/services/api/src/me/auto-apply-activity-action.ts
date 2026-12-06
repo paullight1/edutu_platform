@@ -4,6 +4,8 @@ export const autoApplyActivityActionLabels = {
   cv: "Choose a CV",
   statement: "Write your statement",
   answer_format: "Check your answer format",
+  choice: "Choose a provider answer",
+  answer: "Answer a provider question",
   correction: "Correct your draft",
 };
 
@@ -19,6 +21,8 @@ export const autoApplyActivityActionSql = `case
     when attempt.question_cv then 'cv'
     when attempt.question_statement then 'statement'
     when attempt.question_answer_hint is not null then 'answer_format'
+    when attempt.question_choices is not null then 'choice'
+    else 'answer'
   end
   when attempt.state = 'needs_review' and attempt.review @? '$[*].validationHint'
     then 'correction'

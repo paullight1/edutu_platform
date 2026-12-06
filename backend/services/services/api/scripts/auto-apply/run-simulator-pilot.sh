@@ -38,7 +38,7 @@ create table billing_provider_subscriptions(user_id text, environment text, prov
 create table billing_entitlement_grants(user_id text not null, environment text not null, feature_key text not null,
   status text not null default 'active', revoked_at timestamptz, valid_from timestamptz not null default now(),
   valid_until timestamptz);
-create table opportunities(id uuid primary key, title text not null, organization text, summary text, description text, apply_url text, application_url text,
+create table opportunities(id uuid primary key, title text not null, organization text, summary text, description text, eligibility_criteria text, apply_url text, application_url text,
   status text default 'active', close_date date, deadline timestamptz);
 create table opportunity_applications(
   id uuid primary key default gen_random_uuid(), user_id text not null, status text not null,

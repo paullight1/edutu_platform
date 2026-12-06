@@ -169,6 +169,15 @@ describe("UploadsService.getApplicationPdf", () => {
   });
 });
 
+it("ignores legacy page markers in a saved image-only PDF", async () => {
+  const service = new UploadsService(makeClient({
+    uploadRow: { file_name: "scan.pdf", mime_type: "application/pdf", parse_status: "done",
+      extracted_text: "\n-- 1 of 2 --\n\n-- 2 of 2 --\n" },
+    onUpdate: () => {},
+  }));
+  await expect(service.getExtractedText("owner", "scan")).resolves.toMatchObject({ text: "" });
+});
+
 describe("UploadsService.ingest", () => {
   it("extracts text and marks the upload done", async () => {
     const patches: Array<Record<string, unknown>> = [];
@@ -229,6 +238,11 @@ describe("UploadsService.ingest", () => {
 });
 
 describe("backend mediated binary uploads", () => {
+  it("rejects a PDF renamed to look like a JPEG before storing it", async () => {
+    const service = new UploadsService({} as never);
+    await expect(service.uploadFile("owner", { originalname: "portrait.jpg", mimetype: "image/jpeg",
+      buffer: Buffer.from("%PDF-1.4") })).rejects.toThrow("valid JPEG or PNG");
+  });
   it("checks actual byte size before writing storage", async () => {
     const service = new UploadsService({} as never);
     await expect(
@@ -243,7 +257,10 @@ describe("backend mediated binary uploads", () => {
       ),
     ).rejects.toMatchObject({ status: 400 });
   });
-  it("stores the binary under the authenticated owner and creates a pending record", async () => {
+  it.each([
+    ["notes.txt", "text/plain", Buffer.from("learner document"), "pending"],
+    ["photo.png", "image/png", Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aATsAAAAASUVORK5CYII=", "base64"), "stored"],
+  ] as const)("archives %s under the authenticated owner", async (originalname, mimetype, buffer, parseStatus) => {
     let storedPath = "";
     let row: any;
     const service = new UploadsService({
@@ -267,15 +284,9 @@ describe("backend mediated binary uploads", () => {
         },
       }),
     } as never);
-    const result = await service.uploadFile(
-      "owner",
-      {
-        originalname: "notes.txt",
-        mimetype: "text/plain",
-        buffer: Buffer.from("essay"),
-      },
-      "essay",
-    );
+    const result = await service.uploadFile("owner", { originalname, mimetype, buffer }, "other");
+    expect(row.parse_status).toBe(parseStatus);
+    expect(result.parseStatus).toBe(parseStatus);
     expect(storedPath.startsWith("owner/")).toBe(true);
     expect(row.user_id).toBe("owner");
     expect(result.uploadId).toBe("upload1");

@@ -21,6 +21,7 @@ const educationSources = ['school', 'degree', 'major', 'graduationYear'];
 const documentMetadata = z.object({ name: z.string().regex(/^[A-Za-z0-9._-]{1,120}$/), sha256: z.string().regex(/^[a-f0-9]{64}$/) });
 const selectedDocument = documentMetadata.extend({ uploadId: z.string().uuid(), question: z.string().min(1).max(1000) });
 const prepareRequest = identity.extend({
+  writingPolicy: z.literal('learner_only').optional(),
   background: text,
   statement: text,
   contact: z.object({ name: z.string().max(200), email: z.string().max(254), phone: z.string().max(40).optional() }).optional(),
@@ -41,7 +42,7 @@ const prepareRequest = identity.extend({
 const configuredField = z.object({
   label: z.string().trim().min(1).max(200),
   selector: z.string().min(1),
-  source: z.enum(['background', 'statement', 'name', 'email', 'phone', 'answer', 'cv_pdf', 'support_pdf', ...educationSources]),
+  source: z.enum(['background', 'statement', 'name', 'email', 'phone', 'answer', 'cv_pdf', 'support_pdf', 'provider_file', ...educationSources]),
   question: z.string().trim().min(1).max(1000).optional(),
   formatHint: z.string().trim().min(1).max(400).optional(),
   control: z.enum(['text', 'select', 'radio', 'checkbox', 'multi-select']).default('text'),
@@ -53,7 +54,7 @@ const configuredField = z.object({
   .refine(item => item.control === 'checkbox'
     ? item.source === 'answer' && !!item.checkboxLabel && !item.question
     : item.checkboxLabel === undefined)
-  .refine(item => !item.optional || (item.control === 'text' && !['cv_pdf', 'support_pdf'].includes(item.source)))
+  .refine(item => !item.optional || (item.control === 'text' && !['cv_pdf', 'support_pdf', 'provider_file'].includes(item.source)))
   .refine(item => !item.statementContext || (item.source === 'answer' && item.control === 'text'));
 const formStep = z.object({
   url: z.url(),
@@ -63,13 +64,15 @@ const formStep = z.object({
   handoffQuestion: z.string().trim().min(1).max(1000).optional(),
   handoffPath: z.string().max(1000).startsWith('/').optional(),
 });
+const writingPolicy = z.enum(['learner_only', 'assisted']).optional();
 const formSchema = z.union([
-  formStep.extend({ receiptSelector: z.string().min(1), catalogUrl: z.url().optional() })
-    .transform(({ receiptSelector, catalogUrl, ...step }) => ({ steps: [step], receiptSelector, catalogUrl })),
+  formStep.extend({ receiptSelector: z.string().min(1), catalogUrl: z.url().optional(), writingPolicy })
+    .transform(({ receiptSelector, catalogUrl, writingPolicy, ...step }) => ({ steps: [step], receiptSelector, catalogUrl, writingPolicy })),
   z.object({
     steps: z.array(formStep).min(2).max(4),
     receiptSelector: z.string().min(1),
     catalogUrl: z.url().optional(),
+    writingPolicy,
   }),
 ]);
 const formConfig = z.record(z.string().uuid(), formSchema);
@@ -171,10 +174,20 @@ async function cvPdf(context, value) {
 
 class FormChanged extends Error {}
 class NeedPortalHandoff extends Error {}
+class NeedAccountHandoff extends NeedPortalHandoff {
+  constructor() { super('Sign in or create an account on the provider’s website, then continue there in the same browser.'); }
+}
+class NeedFileHandoff extends NeedPortalHandoff {}
 
-function mappedHandoffUrl(step) {
+function fileHandoff(label, accept) {
+  const formats = accept.filter(type => /^[a-z0-9.*+/-]{1,90}$/.test(type)).slice(0, 6).join(', ');
+  return new NeedFileHandoff('Choose a file on the provider’s website for ' + label + '.' +
+    (formats ? ' Accepted file types: ' + formats + '.' : ''));
+}
+
+function mappedHandoffUrl(step, path = step?.handoffPath) {
   if (!step) return null;
-  const url = new URL(step.handoffPath ?? step.url, step.url);
+  const url = new URL(path ?? step.url, step.url);
   return url.origin === new URL(step.url).origin && !url.username && !url.password && !url.search &&
     (!url.hash || /^#[a-z0-9_-]{1,80}$/i.test(url.hash)) && url.href.length <= 2048 ? url.href : null;
 }
@@ -335,11 +348,24 @@ async function inspectStep(page, step, fields, origin) {
           throw new NeedChoice(questionFor(item), labels, selectionMode);
         }
       } else if (fields) {
-        const option = options.find(option => option.label === fields[index].value);
-        if (!option) throw new NeedChoice(questionFor(item), labels);
+        const value = fields[index].value;
+        if (!labels.includes(value)) {
+          // Education mappings describe a fact. Only accept one equivalent provider label.
+          // Keep consent, free answers and ambiguous choices under learner control.
+          const labelKey = label => label.trim().replace(/\s+/gu, ' ').toLowerCase();
+          const matches = educationSources.includes(item.source) && value.trim()
+            ? labels.filter(label => labelKey(label) === labelKey(value)) : [];
+          if (matches.length !== 1) throw new NeedChoice(questionFor(item), labels);
+          fields[index].value = matches[0];
+        }
       }
-    } else if (item.source === 'cv_pdf' || item.source === 'support_pdf') {
+    } else if (['cv_pdf', 'support_pdf', 'provider_file'].includes(item.source)) {
       if (control.type !== 'file') throw new FormChanged();
+      const accept = (control.constraints[validationAttributes.indexOf('accept')] ?? '').toLowerCase()
+        .split(',').map(type => type.trim()).filter(Boolean);
+      if (item.source === 'provider_file' || (accept.length && !accept.some(type => ['application/pdf', '.pdf', '*/*'].includes(type)))) {
+        throw fileHandoff(item.label, accept);
+      }
     } else if (!fillableTypes.has(control.type)) {
       throw new FormChanged();
     }
@@ -349,6 +375,12 @@ async function inspectStep(page, step, fields, origin) {
   const shape = await submit.evaluate((button, mappedPositions) => {
     const form = button.form;
     if (!form || button.type !== 'submit' || button.matches(':disabled')) return null;
+    const additionalFile = Array.from(form.elements).find((element, position) =>
+      !mappedPositions.includes(position) && element.type === 'file' && element.required && !element.matches(':disabled'));
+    if (additionalFile) return { fileRequest: {
+      label: (additionalFile.labels?.[0]?.textContent?.trim() || additionalFile.getAttribute('aria-label') || 'the requested document').slice(0, 160),
+      accept: (additionalFile.accept || '').toLowerCase().split(',').map(type => type.trim()).filter(Boolean),
+    } };
     const unexpectedValue = Array.from(form.elements).some((element, position) => {
       if (mappedPositions.includes(position)) return false;
       if (element.willValidate && !element.validity.valid) return true;
@@ -372,6 +404,7 @@ async function inspectStep(page, step, fields, origin) {
         .map(input => input.name).sort(),
     };
   }, positions);
+  if (shape?.fileRequest) throw fileHandoff(shape.fileRequest.label, shape.fileRequest.accept);
   if (!shape || typeof shape.action !== 'string' || shape.method !== 'post' || (shape.target && shape.target !== '_self') ||
       new URL(shape.action).origin !== origin) throw new FormChanged();
   if (controls.some(control => control.type === 'file') && shape.encoding !== 'multipart/form-data') {
@@ -528,6 +561,7 @@ export function createBrowserProvider({ browser, forms, token, receiptsDirectory
     send = (status, payload) => { respondAfterCleanup = () => reply(status, payload); };
     let context;
     let blockedNavigation = false;
+    let accountRedirect = false;
     let activeStep;
     let catalogFingerprint;
     let verifiedOpportunityId;
@@ -574,26 +608,37 @@ export function createBrowserProvider({ browser, forms, token, receiptsDirectory
       let fields;
       let selectedDocuments;
       let documentQuestion;
+      let cvQuestion;
       let statementQuestion;
       let statementMaxLength;
+      let missingInput;
       if (verifyRoute) {
         fields = null;
       } else {
         selectedDocuments = new Map((job.documents ?? (job.document ? [job.document] : [])).map(document => [document.question, document]));
+        const cvHeader = job.cv?.data.header;
+        const nonblank = value => typeof value === 'string' ? value.trim() : '';
+        const contact = {
+          name: nonblank(job.contact?.name), email: nonblank(job.contact?.email), phone: applicationPhone(job.contact?.phone),
+        };
         const profile = {
           background: job.background,
           statement: configuredFields.filter(item => item.source === 'statement').length === 1 ? job.statement : '',
-          name: job.contact?.name || job.cv?.data.header?.full_name,
-          email: job.contact?.email || job.cv?.data.header?.email,
-          phone: applicationPhone(job.contact?.phone) ?? applicationPhone(job.cv?.data.header?.phone),
+          name: contact.name || nonblank(cvHeader?.full_name),
+          email: contact.email || nonblank(cvHeader?.email),
+          phone: contact.phone ?? applicationPhone(cvHeader?.phone),
           cv_pdf: originalCvText,
           ...job.education,
         };
         fields = [];
         for (const item of configuredFields) {
           const question = questionFor(item);
-          if (item.source === 'support_pdf') {
-            const document = selectedDocuments.get(question);
+          if (item.source === 'provider_file') {
+            fields.push({ label: item.label, value: '' });
+            continue;
+          }
+          const document = selectedDocuments.get(question);
+          if (item.source === 'support_pdf' || (item.source === 'cv_pdf' && document)) {
             if (!document) documentQuestion ??= question;
             fields.push({ label: item.label, value: document?.name ?? '' });
             continue;
@@ -601,22 +646,42 @@ export function createBrowserProvider({ browser, forms, token, receiptsDirectory
           const answer = savedAnswerForQuestion(job.answers, question);
           // A conflict must stay empty even when the profile has a fallback.
           // This forces an explicit learner answer instead of guessing.
-          const value = answer === null ? '' : answer?.answer ?? profile[item.source] ?? '';
+          const learnerWrites = (form.writingPolicy === 'learner_only' || job.writingPolicy === 'learner_only') && item.source === 'statement';
+          const value = learnerWrites ? (answer && !answer.generatedByAi ? answer.answer : '')
+            : answer === null ? '' : answer?.answer ?? profile[item.source] ?? '';
           if (item.control === 'text' && (typeof value !== 'string' || (!item.optional && !value.trim()) || value.length > 16000)) {
-            if (item.source === 'statement') {
-              statementQuestion ??= { question, index: fields.length };
+            if (item.source === 'cv_pdf') {
+              cvQuestion ??= question;
               fields.push({ label: item.label, value: '' });
               continue;
             }
-            return send(200, { state: 'needs_input', question,
-              ...(item.source === 'cv_pdf' ? { cvRequested: true } : {}),
+            if (item.source === 'statement') {
+              if (learnerWrites) missingInput ??= { state: 'needs_input', question,
+                answerHint: 'The provider requires your own writing. Enter your answer in your own words.' };
+              else statementQuestion ??= { question, index: fields.length };
+              fields.push({ label: item.label, value: '' });
+              continue;
+            }
+            if (cvQuestion) {
+              fields.push({ label: item.label, value: '' });
+              continue;
+            }
+            missingInput ??= { state: 'needs_input', question,
               ...(item.source === 'phone' && !value ? { savePhoneOffered: true } : {}),
-            });
+            };
+            fields.push({ label: item.label, value: '' });
+            continue;
+          }
+          let filledFrom;
+          if (!answer && value.trim()) {
+            if (Object.hasOwn(contact, item.source)) filledFrom = contact[item.source] ? 'profile' : 'cv';
+            else if (educationSources.includes(item.source)) filledFrom = 'profile';
           }
           fields.push({
             label: item.label,
+            ...(filledFrom ? { filledFrom } : {}),
             value: item.optional && !value.trim() ? '' : value,
-            ...(item.source === 'statement' && answer?.generatedByAi ? { generatedByAi: true } : {}),
+            ...(item.source === 'statement' && !learnerWrites && answer?.generatedByAi ? { generatedByAi: true } : {}),
           });
         }
       }
@@ -645,7 +710,10 @@ export function createBrowserProvider({ browser, forms, token, receiptsDirectory
         if (sameOrigin && mainFrame && readOnly) {
           void network.send('Fetch.continueRequest', { requestId }).catch(() => {});
         } else {
-          if (mainFrame && resourceType === 'Document') blockedNavigation = true;
+          if (mainFrame && resourceType === 'Document') {
+            blockedNavigation = true;
+            if (url.origin === 'https://accounts.google.com' || url.origin === 'https://login.microsoftonline.com') accountRedirect = true;
+          }
           void network.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }).catch(() => {});
         }
       });
@@ -658,10 +726,22 @@ export function createBrowserProvider({ browser, forms, token, receiptsDirectory
         const portal = await page.goto(stepUrl, { waitUntil: 'domcontentloaded', timeout: 8000 });
         const status = portal?.status();
         if (new URL(page.url()).origin !== expected.origin) throw new FormChanged();
+        if (portal?.headers()['cf-mitigated'] === 'challenge') {
+          throw new NeedPortalHandoff('Complete the security check in your browser on the provider’s website.');
+        }
+        if (status === 401) throw new NeedAccountHandoff();
+        // A provider may return a 200 sign-in or registration page at the mapped URL.
+        // An optional login elsewhere on a public application is not a gate.
+        const credentials = 'input[type=password],input[autocomplete="one-time-code"]';
+        if (status < 400 && await page.locator(credentials).filter({ visible: true }).first().isVisible()) {
+          const submit = page.locator(step.submitSelector).first();
+          if (!await submit.isVisible() || await submit.evaluate((button, selector) =>
+            Array.from(button.form?.querySelectorAll(selector) ?? []).some(input => input.getClientRects().length > 0),
+          credentials)) throw new NeedAccountHandoff();
+        }
         if (step.handoffSelector && await page.locator(step.handoffSelector).filter({ visible: true }).first().isVisible()) {
           throw new NeedPortalHandoff(step.handoffQuestion);
         }
-        if (status === 401) throw new NeedPortalHandoff('Sign in on the provider’s website to continue.');
         if (status >= 500 || status === 408 || status === 429) throw new Error('The portal is temporarily unavailable');
         if (status >= 400 || page.url() !== stepUrl || await receipt.isVisible()) throw new FormChanged();
         return inspectStep(page, step, values, expected.origin);
@@ -673,7 +753,7 @@ export function createBrowserProvider({ browser, forms, token, receiptsDirectory
       for (const step of form.steps) {
         stepNumber++;
         const values = fields?.slice(fieldIndex, fieldIndex + step.fields.length) ?? null;
-        const inspected = await inspect(step, values);
+        const inspected = await inspect(step, cvQuestion || missingInput ? null : values);
         if (statementQuestion && statementQuestion.index >= fieldIndex &&
             statementQuestion.index < fieldIndex + step.fields.length) {
           statementMaxLength = inspected.maxLengths[statementQuestion.index - fieldIndex];
@@ -690,6 +770,8 @@ export function createBrowserProvider({ browser, forms, token, receiptsDirectory
           mappingRevision, ...(catalogFingerprint ? { catalogFingerprint } : {}),
         });
       }
+      if (missingInput) return send(200, missingInput);
+      if (cvQuestion) return send(200, { state: 'needs_input', question: cvQuestion, cvRequested: true });
       const invalid = await invalidNativeAnswer(context, steps);
       if (invalid) {
         return send(200, { state: 'needs_input', question: invalid.question, answerHint: invalid.hint });
@@ -711,6 +793,11 @@ export function createBrowserProvider({ browser, forms, token, receiptsDirectory
           ...(providerLabel && providerLabel !== value.label ? { providerLabel } : {}),
           ...(steps.length > 1 ? { providerPage: { number: pageIndex + 1, total: steps.length } } : {}),
         };
+        const question = questionFor(item);
+        const selected = selectedDocuments.get(question);
+        if (item.source === 'cv_pdf' && selected) {
+          return { ...reviewed, attachment: { type: 'pdf', uploadId: selected.uploadId, question } };
+        }
         if (item.source === 'cv_pdf') {
           const sourceName = value.value === originalCvText ? job.cv?.name : undefined;
           return { ...reviewed, attachment: { type: 'pdf', ...(sourceName ? { sourceName } : {}) } };
@@ -718,7 +805,7 @@ export function createBrowserProvider({ browser, forms, token, receiptsDirectory
         if (item.source === 'support_pdf') {
           const question = questionFor(item);
           return { ...reviewed, attachment: { type: 'pdf', uploadId: selectedDocuments.get(question).uploadId,
-            ...(documentFields.length > 1 ? { question } : {}) } };
+            ...(documentFields.length > 1 || selectedDocuments.size > 1 ? { question } : {}) } };
         }
         if (options) return { ...reviewed, choices: options.map(option => option.label),
           ...(item.control === 'multi-select' ? {
@@ -732,6 +819,8 @@ export function createBrowserProvider({ browser, forms, token, receiptsDirectory
     } catch (error) {
       if (!response.headersSent) {
         if (verifyRoute) {
+          if (error instanceof NeedAccountHandoff || accountRedirect) return send(409, { code: 'provider_account', step: stepNumber,
+            opportunityId: verifiedOpportunityId, ...(catalogFingerprint ? { catalogFingerprint } : {}) });
           if (error instanceof NeedPortalHandoff || blockedNavigation) {
             return send(409, { code: 'provider_handoff', step: stepNumber, opportunityId: verifiedOpportunityId,
               ...(catalogFingerprint ? { catalogFingerprint } : {}) });
@@ -745,10 +834,10 @@ export function createBrowserProvider({ browser, forms, token, receiptsDirectory
           });
         }
         if (error instanceof NeedPortalHandoff || blockedNavigation) {
-          const handoffUrl = mappedHandoffUrl(activeStep);
+          const handoffUrl = mappedHandoffUrl(activeStep, error instanceof NeedFileHandoff ? activeStep?.url : activeStep?.handoffPath);
           return send(200, {
             state: 'needs_input', handoffRequired: true,
-            question: (error instanceof NeedPortalHandoff && error.message) ||
+            question: (accountRedirect && new NeedAccountHandoff().message) || (error instanceof NeedPortalHandoff && error.message) ||
               'This provider requires you to continue on its website.',
             ...(handoffUrl ? { handoffUrl, ...(catalogFingerprint ? { handoffCatalogFingerprint: catalogFingerprint } : {}) } : {}),
           });

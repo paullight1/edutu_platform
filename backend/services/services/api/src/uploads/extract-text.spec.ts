@@ -1,4 +1,5 @@
 import { extractText } from "./extract-text";
+import { renderTextDocPdf } from "../documents/documents-render";
 import { Document, Packer, Paragraph } from "docx";
 
 describe("extractText", () => {
@@ -10,6 +11,13 @@ describe("extractText", () => {
   it("trims surrounding whitespace", async () => {
     const out = await extractText(Buffer.from("  spaced  "), "text/plain");
     expect(out).toBe("spaced");
+  });
+
+  it("reads PDF text without treating page markers as learner content", async () => {
+    const pdf = await renderTextDocPdf("My statement", [{ heading: "", body: "I surveyed village wells." }]);
+    expect(await extractText(pdf, "application/pdf")).toContain("I surveyed village wells.");
+    const blank = await renderTextDocPdf("", []);
+    expect(await extractText(blank, "application/pdf")).toBe("");
   });
 
   it("extracts text from a DOCX upload", async () => {

@@ -122,6 +122,15 @@ describe("cross-platform CV editor", () => {
     await expect(service.suggestForListing(owner, "Violinist", "", [])).resolves.toBeNull();
   });
 
+  it("suggests the academic CV when its field and research match the MSc", async () => {
+    const { service, rows } = fixture();
+    rows.push({ id: "work", user_id: owner, name: "Engineering CV", role: "Sales engineer" });
+    rows.push({ id: "academic", user_id: owner, name: "CV B", degree: "BSc", field: "Metallurgy",
+      research: "Corrosion in marine environments", publication: "Measuring corrosion" });
+    await expect(service.suggestForListing(owner, "MSc in Metallurgy", "Research into corrosion", []))
+      .resolves.toMatchObject({ id: "academic", reason: expect.stringContaining("metallurgy") });
+  });
+
   it("preserves complete mobile sections and unknown fields on edit", async () => {
     const { service, rows } = fixture();
     const cv = await service.get(owner, id);
