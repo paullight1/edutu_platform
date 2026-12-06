@@ -782,7 +782,7 @@ function opportunityCardTint(category: Opportunity['category'], isDark: boolean)
     return withAlpha(accent, isDark ? 0.16 : 0.09);
 }
 
-function OpportunityCard({ item, isDark, textPrimary, textSecondary, accent = '#6366F1', onPress, onBookmark, onShare, onNotInterested, bookmarked = false, horizontal = false, index = 0 }: {
+function OpportunityCard({ item, isDark, textPrimary, textSecondary, accent = '#6366F1', onPress, onBookmark, onShare, onNotInterested, bookmarked = false, horizontal = false }: {
     item: Opportunity;
     isDark: boolean;
     textPrimary: string;
@@ -795,7 +795,6 @@ function OpportunityCard({ item, isDark, textPrimary, textSecondary, accent = '#
     onNotInterested?: () => void;
     bookmarked?: boolean;
     horizontal?: boolean;
-    index?: number;
 }) {
     const { t } = useTranslation('home');
     // A dead image URL would otherwise render as a large blank block with the
@@ -1129,13 +1128,12 @@ function hasSubstantiveMatch(o: Opportunity): boolean {
     return details.some((d) => PROFILE_MATCH_REASON_KINDS.has(d.kind));
 }
 
-function _BestShotCard({ item, isDark, textPrimary, textSecondary, onPress, index = 0 }: {
+function _BestShotCard({ item, isDark, textPrimary, textSecondary, onPress }: {
     item: Opportunity;
     isDark: boolean;
     textPrimary: string;
     textSecondary: string;
     onPress?: () => void;
-    index?: number;
 }) {
     const deadlineBadge = getDeadlineBadge(item.deadline);
     const deadlineColor = deadlineBadge.level === 'none'
@@ -1836,7 +1834,6 @@ export default function Dashboard() {
                                         isDark={isDark}
                                         textPrimary={textPrimary}
                                         textSecondary={textSecondary}
-                                        index={idx}
                                         onPress={() => {
                                             rememberOpportunityPreview(item, user?.id);
                                             recordOpportunityOpen(item.id);

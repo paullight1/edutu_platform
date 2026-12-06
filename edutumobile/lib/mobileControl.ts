@@ -232,15 +232,6 @@ function stringOrNull(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
-function isFeedActive(feed: WidgetFeed, now = Date.now()): boolean {
-  if (feed.status !== 'active') return false;
-
-  const startsAt = feed.starts_at ? Date.parse(feed.starts_at) : null;
-  const endsAt = feed.ends_at ? Date.parse(feed.ends_at) : null;
-
-  return (startsAt === null || startsAt <= now) && (endsAt === null || endsAt >= now);
-}
-
 function normaliseWidgetFeedItem(item: Record<string, unknown>): OpportunityWidgetItem | null {
   const id = stringOrNull(item.id ?? item.opportunityId ?? item.opportunity_id);
   const title = truncateWidgetText(item.title);
@@ -352,12 +343,6 @@ function rankWidgetItems(items: OpportunityWidgetItem[], userId: string | undefi
 
     return bScore - aScore;
   });
-}
-
-function selectOpportunityWidgetFeed(configPayload: MobileControlConfig, now: number): WidgetFeed | null {
-  return [...(configPayload.widgetFeeds || [])]
-    .filter((feed) => feed.feed_type === 'opportunities' && isFeedActive(feed, now) && feed.items?.length)
-    .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0))[0] ?? null;
 }
 
 export function buildOpportunityWidgetSnapshot(options: BuildOpportunityWidgetSnapshotOptions): OpportunityWidgetSnapshot {

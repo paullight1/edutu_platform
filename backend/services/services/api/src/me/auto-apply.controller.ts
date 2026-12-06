@@ -909,7 +909,7 @@ export class AutoApplyController {
       current.review.some(
         (field: { maxLength?: number }, index: number) =>
           field.maxLength !== undefined &&
-          body.values[index]!.length > field.maxLength,
+          body.values[index].length > field.maxLength,
       )
     )
       throw new UnprocessableEntityException(
@@ -930,7 +930,7 @@ export class AutoApplyController {
           field.choices &&
           !validProviderChoice(
             field.choices,
-            body.values[index]!,
+            body.values[index],
             field.selectionMode,
           ),
       )

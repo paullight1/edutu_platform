@@ -19,9 +19,12 @@
   },
   "dependencies": {
     "jose": "6.1.3",
-    "mediasoup": "3.33.0",
+    "mediasoup": "3.24.1",
     "ws": "8.23.1",
     "zod": "4.6.7"
+  },
+  "overrides": {
+    "mediasoup": { "tar": "^8.1.3" }
   },
   "devDependencies": {
     "@types/node": "22.18.12",
