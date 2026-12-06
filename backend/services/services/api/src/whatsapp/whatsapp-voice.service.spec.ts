@@ -73,8 +73,8 @@ describe("WhatsApp voice", () => {
       refund: jest.fn(),
     };
     channel = {
-      phoneId: "456",
-      meta: { downloadVoice: download },
+      key: "456",
+      transport: { downloadVoice: download },
     } as unknown as typeof channel;
     service = new WhatsAppVoiceService(
       store as unknown as WhatsAppStore,

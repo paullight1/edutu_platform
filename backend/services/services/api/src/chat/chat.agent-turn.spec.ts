@@ -216,6 +216,23 @@ function streamToolCallRound(
 }
 
 describe("runAgentTurn — tool.result ok flag", () => {
+  it("uses one metered model round and returns the private chat action's actual result", async () => {
+    const { aiService, coachTools, runTurn } = makeService();
+    aiService.generateChat.mockResolvedValueOnce(
+      toolCallRound([{ id: "action", name: "prepare_edutu_action" }]),
+    );
+    const prepareAction = jest
+      .fn()
+      .mockResolvedValue("Your next deadline is Friday.");
+    const result = await runTurn({
+      allowedTools: new Set(["get_user_profile"]),
+      messaging: { provider: "telegram", prepareAction },
+    });
+    expect(result.finalText).toBe("Your next deadline is Friday.");
+    expect(prepareAction).toHaveBeenCalledTimes(1);
+    expect(aiService.generateChat).toHaveBeenCalledTimes(1);
+    expect(coachTools.execute).not.toHaveBeenCalled();
+  });
   it("bounds free conversation history and tool rounds before the closing answer", async () => {
     const { aiService, coachTools, runTurn } = makeService();
     const history = Array.from({ length: 8 }, (_, i) => ({

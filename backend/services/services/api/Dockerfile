@@ -28,6 +28,7 @@ COPY --from=builder --chown=nestjs:nodejs /app/node_modules ./node_modules
 COPY --from=builder --chown=nestjs:nodejs /app/vendor ./vendor
 COPY --from=builder --chown=nestjs:nodejs /app/dist ./dist
 COPY --from=builder --chown=nestjs:nodejs /app/supabase ./supabase
+COPY --from=builder --chown=nestjs:nodejs /app/scripts/telegram-webhook.mjs /app/scripts/whatsapp-setup.mjs /app/scripts/chat-webhook-check.mjs ./scripts/
 
 USER nestjs
 EXPOSE 3000

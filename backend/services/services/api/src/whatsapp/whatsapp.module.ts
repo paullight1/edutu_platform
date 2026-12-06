@@ -1,3 +1,10 @@
+import { VoiceModule } from "../voice/voice.module";
+import { ScheduledRemindersService } from "../messaging/scheduled-reminders.service";
+import { ChatAutoApplyService } from "../messaging/chat-auto-apply.service";
+import { WhatsAppCallingService } from "./whatsapp-calling.service";
+import { TelegramConfig } from "../telegram/telegram-config";
+import { TelegramController } from "../telegram/telegram.controller";
+import { MessagingChannels } from "../messaging/messaging-channels";
 import { Module } from "@nestjs/common";
 import { BillingModule } from "../billing/billing.module";
 import { ChatModule } from "../chat/chat.module";
@@ -32,6 +39,7 @@ import { WhatsAppWorker } from "./whatsapp-worker";
 
 @Module({
   imports: [
+    VoiceModule,
     BillingModule,
     ChatModule,
     CommunitiesModule,
@@ -50,8 +58,13 @@ import { WhatsAppWorker } from "./whatsapp-worker";
     RoadmapsModule,
     UploadsModule,
   ],
-  controllers: [WhatsAppController],
+  controllers: [WhatsAppController, TelegramController],
   providers: [
+    MessagingChannels,
+    ScheduledRemindersService,
+    ChatAutoApplyService,
+    WhatsAppCallingService,
+    TelegramConfig,
     WhatsAppAccountService,
     WhatsAppCommunityService,
     WhatsAppConfig,

@@ -867,17 +867,20 @@
             "clear": "Effacer la recherche"
         }
     },
-    "whatsapp": {
+    "messaging": {
+        "whatsapp": "WhatsApp",
+        "telegram": "Telegram",
         "back": "Retour aux paramètres",
-        "title": "Edutu sur WhatsApp",
+        "title": "Edutu sur {{channel}}",
         "checkError": "Impossible de vérifier votre connexion.",
-        "unavailable": "La connexion à WhatsApp est actuellement indisponible.",
-        "connected": "Votre discussion WhatsApp est liée à ce compte.",
-        "commands": "Envoyez MATCHES pour voir vos opportunités, SAVE 1 pour enregistrer le premier résultat ou TRACK 1 pour commencer un dossier de candidature.",
+        "unavailable": "La connexion à {{channel}} est actuellement indisponible.",
+        "connected": "Votre discussion {{channel}} est liée à ce compte.",
+        "previousLink": "Vous pouvez supprimer votre connexion {{channel}} précédente ou en attente.",
+        "commands": "Demandez des opportunités adaptées à votre profil. Vous pouvez enregistrer un résultat, consulter vos échéances ou modifier votre filière.",
         "openChat": "Ouvrir la discussion",
-        "disconnect": "Déconnecter WhatsApp",
-        "disconnected": "WhatsApp a été déconnecté de votre compte Edutu.",
-        "claim": "Liez {{account}} à la discussion WhatsApp qui vous a envoyé ce lien.",
+        "disconnect": "Déconnecter {{channel}}",
+        "disconnected": "{{channel}} a été déconnecté de votre compte Edutu.",
+        "claim": "Liez {{account}} à la discussion {{channel}} qui vous a envoyé ce lien.",
         "account": "votre compte Edutu",
         "sendProof": "Envoyez ce message tel quel dans la discussion d’origine sous 10 minutes.",
         "getCode": "Obtenir le code de connexion",
@@ -887,8 +890,8 @@
         "copyManually": "Sélectionnez et copiez le message ci-dessus.",
         "expired": "Ce lien est inutilisable. Envoyez LINK dans votre discussion Edutu pour en obtenir un nouveau.",
         "actionError": "Impossible d’enregistrer la modification. Réessayez.",
-        "start": "Liez votre discussion WhatsApp pour trouver, enregistrer et suivre des opportunités avec Edutu.",
-        "connect": "Connecter WhatsApp",
+        "start": "Liez votre discussion {{channel}} pour trouver, enregistrer et suivre des opportunités avec Edutu.",
+        "connect": "Connecter {{channel}}",
         "instructions": "Envoyez LINK dans votre discussion avec Edutu, puis ouvrez le lien privé reçu en réponse."
     },
     "workspaceCopy": {

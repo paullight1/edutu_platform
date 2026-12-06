@@ -55,13 +55,14 @@ export default function SettingsPage() {
       </SettingsGroup>
 
       <SettingsGroup title={t("settings.apps")}>
-        <Link
-          to="/whatsapp"
+        {(["whatsapp", "telegram"] as const).map(channel => <Link
+          key={channel}
+          to={"/" + channel}
           className="flex min-h-14 items-center justify-between gap-3 px-4 py-3 text-sm font-medium text-text-primary hover:bg-surface-elevated"
         >
-          WhatsApp
+          {t("messaging." + channel)}
           <ChevronRight size={18} className="text-text-muted" />
-        </Link>
+        </Link>)}
       </SettingsGroup>
 
       <div className="[&_section>div.overflow-hidden]:rounded-[8px]">

@@ -5,14 +5,17 @@ import { MetaWhatsApp } from "./whatsapp-meta";
 @Injectable()
 export class WhatsAppConfig {
   publicChatNumber(): string | null {
-    const number = process.env.WHATSAPP_DISPLAY_NUMBER?.trim().replace(/^\+/, "");
+    const number = process.env.WHATSAPP_DISPLAY_NUMBER?.trim().replace(
+      /^\+/,
+      "",
+    );
     return number && /^[1-9]\d{6,14}$/.test(number) ? number : null;
   }
 
-  deadlineTemplate() {
-    const name = process.env.WHATSAPP_DEADLINE_TEMPLATE?.trim() ?? "";
+  deadlineTemplate(kind: "DEADLINE" | "SCHEDULED_REMINDER" = "DEADLINE") {
+    const name = process.env[`WHATSAPP_${kind}_TEMPLATE`]?.trim() ?? "";
     const language =
-      process.env.WHATSAPP_DEADLINE_TEMPLATE_LANGUAGE?.trim() ?? "";
+      process.env[`WHATSAPP_${kind}_TEMPLATE_LANGUAGE`]?.trim() ?? "";
     return /^[a-z0-9_]{1,512}$/.test(name) &&
       /^[a-z]{2,3}(?:_[A-Z]{2})?$/.test(language)
       ? { name, language }
@@ -38,12 +41,30 @@ export class WhatsAppConfig {
       !/^v\d+\.\d+$/.test(version)
     )
       return null;
+    const transport = new MetaWhatsApp(version, phoneId, token);
+    const template = this.deadlineTemplate();
+    const scheduled = this.deadlineTemplate("SCHEDULED_REMINDER");
+    const appUrl = getPublicAppBaseUrl();
     return {
-      phoneId,
+      provider: "whatsapp" as const,
+      key: phoneId,
       secret,
       verifyToken,
-      appUrl: getPublicAppBaseUrl(),
-      meta: new MetaWhatsApp(version, phoneId, token),
+      appUrl,
+      sendScheduledReminder: scheduled
+        ? (recipient: string, title: string, id: string) =>
+            transport.sendTemplate(
+              recipient,
+              scheduled.name,
+              scheduled.language,
+              [title, appUrl + "/opportunities/" + id],
+            )
+        : undefined,
+      transport,
+      sendDeadlineReminder: template
+        ? (recipient: string) =>
+            transport.sendTemplate(recipient, template.name, template.language)
+        : undefined,
     };
   }
 }

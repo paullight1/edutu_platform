@@ -8,11 +8,12 @@ import {
   UpdateProfileSchema,
 } from "../profile/dto/profile.dto";
 import { ProfileService } from "../profile/profile.service";
+import type { MessagingProvider } from "../messaging/messaging-channel";
 import type { WhatsAppReply } from "./whatsapp-meta";
 import type { Binding } from "./whatsapp-store";
 
 const command =
-  /^(?:profile(?:\s+set\s+.+)?|preferences|prefer\s+.+|notifications?(?:\s+.+)?|wallet|credits|plan|upgrade)$/is;
+  /^(?:profile(?:\s+set\s+.+)?|preferences|prefer\s+.+|notifications?(?:\s+.+)?|inbox|wallet|credits|plan|upgrade)$/is;
 const notificationFields = {
   deadlines: "deadlineReminders",
   goals: "goalReminders",
@@ -55,6 +56,7 @@ export class WhatsAppAccountService {
     text: string,
     appUrl: string,
     binding: Binding,
+    provider: MessagingProvider = "whatsapp",
   ): Promise<WhatsAppReply | null> {
     if (!this.recognizes(text)) return null;
     const user = { id: binding.user_id, authId: binding.auth_id };
@@ -62,15 +64,42 @@ export class WhatsAppAccountService {
       const status = await this.billing.getStatus(user.authId);
       const plan = status.planTier === "none" ? "Free" : status.planTier;
       return {
-        text: `Edutu plan: ${plan}\nAvailable credits: ${status.credits}\n\nManage your plan or buy credits: ${appUrl}/app/wallet`,
+        text:
+          `Edutu plan: ${plan}\nAvailable credits: ${status.credits}` +
+          (provider === "telegram"
+            ? ""
+            : `\n\nManage your plan or buy credits: ${appUrl}/app/wallet`),
       };
     }
     if (/^upgrade$/i.test(text)) {
+      if (provider === "telegram")
+        return {
+          text: "New plan and credit purchases are unavailable in this Telegram chat. Send WALLET to check your current plan and credits.",
+        };
       return {
         text:
           "Compare Edutu plans and continue to checkout: " +
           appUrl +
           "/upgrade",
+      };
+    }
+
+    if (/^inbox$/i.test(text)) {
+      const inbox = await this.notifications.inboxPage(user.id, "unread");
+      if (!inbox.items.length)
+        return { text: "You have no unread Edutu notifications." };
+      return {
+        text: [
+          "Unread notifications: " + inbox.unreadCount,
+          ...inbox.items
+            .slice(0, 5)
+            .map(
+              (item) =>
+                item.title.slice(0, 150) +
+                (item.body ? "\n" + item.body.slice(0, 250) : ""),
+            ),
+          appUrl + "/app/notifications",
+        ].join("\n\n"),
       };
     }
 
@@ -85,22 +114,49 @@ export class WhatsAppAccountService {
             ["School", profile.school],
             ["Field of study", profile.major],
             ["Degree", profile.degree],
+            ["Interests", profile.interests?.slice(0, 8).join(", ")],
+            ["Skills", profile.skills?.slice(0, 8).join(", ")],
+            [
+              "Preferred destinations",
+              profile.interestedCountries?.slice(0, 8).join(", "),
+            ],
           ].map(
             ([label, value]) =>
               `${label}: ${value?.slice(0, 160) || "Not set"}`,
           ),
           `Profile completeness: ${profile.completeness.percent}%`,
-          "To edit, send PROFILE SET COUNTRY, SCHOOL, MAJOR, or DEGREE followed by a value.",
+          "To edit, send PROFILE SET followed by NAME, COUNTRY, SCHOOL, MAJOR, DEGREE, INTERESTS, SKILLS, or DESTINATIONS and the new value.",
           appUrl + "/app/profile",
         ].join("\n"),
       };
     }
+    const listEdit = /^profile set (interests|skills|destinations) (.+)$/i.exec(
+      text,
+    );
+    if (listEdit) {
+      const label = listEdit[1].toLowerCase();
+      const field = label === "destinations" ? "interestedCountries" : label;
+      const values = listValues(listEdit[2].replace(/,/g, "|"));
+      if (!values)
+        return {
+          text: "Send up to 12 interests, skills, or destinations separated by commas.",
+        };
+      await this.profile.updateProfile(
+        user,
+        UpdateProfileSchema.parse({ [field]: values }),
+      );
+      return {
+        text: "Updated your " + label + " to " + values.join(", ") + ".",
+      };
+    }
     const profileEdit =
-      /^profile set\s+(country|school|major|degree)\s+(.+)$/is.exec(text);
+      /^profile set\s+(name|country|school|major|degree)\s+(.+)$/is.exec(text);
     if (profileEdit) {
       const field = profileEdit[1].toLowerCase();
       const value = profileEdit[2].trim();
-      const patch = UpdateProfileSchema.safeParse({ [field]: value });
+      const patch = UpdateProfileSchema.safeParse({
+        [field === "name" ? "fullName" : field]: value,
+      });
       if (!patch.success || value.length > 150) {
         return { text: "Enter a value from 1 to 150 characters." };
       }
@@ -109,7 +165,7 @@ export class WhatsAppAccountService {
     }
     if (/^profile\s/i.test(text)) {
       return {
-        text: "Send PROFILE SET COUNTRY, SCHOOL, MAJOR, or DEGREE followed by a value.",
+        text: "Send PROFILE SET followed by NAME, COUNTRY, SCHOOL, MAJOR, DEGREE, INTERESTS, SKILLS, or DESTINATIONS and the new value.",
       };
     }
 

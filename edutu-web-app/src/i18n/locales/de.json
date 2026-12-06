@@ -867,17 +867,20 @@
             "delete": "Löschen"
         }
     },
-    "whatsapp": {
+    "messaging": {
+        "whatsapp": "WhatsApp",
+        "telegram": "Telegram",
         "back": "Zurück zu den Einstellungen",
-        "title": "Edutu auf WhatsApp",
+        "title": "Edutu auf {{channel}}",
         "checkError": "Die Verbindung konnte nicht geprüft werden.",
-        "unavailable": "Die WhatsApp-Verknüpfung ist derzeit nicht verfügbar.",
-        "connected": "Dein WhatsApp-Chat ist mit diesem Konto verbunden.",
-        "commands": "Sende MATCHES für passende Angebote, SAVE 1 zum Speichern des ersten Treffers oder TRACK 1 für einen Bewerbungsentwurf.",
+        "unavailable": "Die {{channel}}-Verknüpfung ist derzeit nicht verfügbar.",
+        "connected": "Dein {{channel}}-Chat ist mit diesem Konto verbunden.",
+        "previousLink": "Du kannst deine frühere oder ausstehende Verbindung mit {{channel}} entfernen.",
+        "commands": "Frage nach Angeboten, die zu deinem Profil passen. Du kannst einen Treffer speichern, deine Fristen ansehen oder dein Studienfach ändern.",
         "openChat": "Chat öffnen",
-        "disconnect": "WhatsApp trennen",
-        "disconnected": "WhatsApp wurde von deinem Edutu-Konto getrennt.",
-        "claim": "Verknüpfe {{account}} mit dem WhatsApp-Chat, aus dem dieser Link stammt.",
+        "disconnect": "{{channel}} trennen",
+        "disconnected": "{{channel}} wurde von deinem Edutu-Konto getrennt.",
+        "claim": "Verknüpfe {{account}} mit dem {{channel}}-Chat, aus dem dieser Link stammt.",
         "account": "dein Edutu-Konto",
         "sendProof": "Sende diese Nachricht innerhalb von 10 Minuten unverändert im ursprünglichen Chat.",
         "getCode": "Verknüpfungscode abrufen",
@@ -887,8 +890,8 @@
         "copyManually": "Wähle die Nachricht oben aus und kopiere sie.",
         "expired": "Dieser Link ist ungültig. Sende LINK im Edutu-Chat für einen neuen Link.",
         "actionError": "Die Änderung konnte nicht gespeichert werden. Versuche es erneut.",
-        "start": "Verknüpfe WhatsApp, um mit Edutu Angebote zu finden, zu speichern und zu verfolgen.",
-        "connect": "WhatsApp verbinden",
+        "start": "Verknüpfe {{channel}}, um mit Edutu Angebote zu finden, zu speichern und zu verfolgen.",
+        "connect": "{{channel}} verbinden",
         "instructions": "Sende LINK im Chat mit Edutu und öffne den privaten Link in der Antwort."
     },
     "onboarding": {

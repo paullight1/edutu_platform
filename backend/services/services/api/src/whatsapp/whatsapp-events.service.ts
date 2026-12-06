@@ -7,6 +7,7 @@ import {
 import type { ClerkClient } from "@clerk/backend";
 import { z } from "zod";
 import { EventsService } from "../events/events.service";
+import type { MessagingProvider } from "../messaging/messaging-channel";
 import type { WhatsAppReply } from "./whatsapp-meta";
 import { WhatsAppStore, type Binding } from "./whatsapp-store";
 
@@ -27,6 +28,7 @@ export class WhatsAppEventsService {
     text: string,
     appUrl: string,
     binding: Binding | null,
+    provider: MessagingProvider = "whatsapp",
   ): Promise<WhatsAppReply | null> {
     if (eventCommand.test(text)) {
       const search = text
@@ -109,7 +111,7 @@ export class WhatsAppEventsService {
       );
       if (!primary)
         return {
-          text: "Verify your primary email in Edutu before registering from WhatsApp.",
+          text: "Verify your primary email in Edutu before registering from this chat.",
         };
       const { event } = await this.events.join(
         action.action_target_id,
@@ -117,7 +119,7 @@ export class WhatsAppEventsService {
           userId: binding.user_id,
           email: primary.emailAddress,
           name: undefined,
-          source: "whatsapp",
+          source: provider,
           metadata: {},
         },
         { publicUpcoming: true },

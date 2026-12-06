@@ -1,5 +1,26 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import {
+  CV_MIME_TYPES,
+  MAX_MEDIA_BYTES,
+  equalSecret,
+  readBoundedMedia,
+  truncate,
+} from "../messaging/chat-media";
+export {
+  CV_MIME_TYPES,
+  equalSecret,
+  readBoundedMedia,
+} from "../messaging/chat-media";
+import { createHmac } from "node:crypto";
 import { z } from "zod";
+import {
+  ChatSendRejected,
+  type ChatTransport,
+  type InboundMessage,
+} from "../messaging/messaging-channel";
+export type {
+  InboundMessage,
+  ChatReply as WhatsAppReply,
+} from "../messaging/messaging-channel";
 
 const metaId = z.string().regex(/^[a-zA-Z0-9_.=+:/-]{1,300}$/);
 const numericId = z.string().regex(/^\d{1,30}$/);
@@ -36,44 +57,13 @@ const deliveryStatus = z.object({
   timestamp: z.string().regex(/^\d{1,12}$/),
 });
 
-export type InboundMessage = {
-  id: string;
-  sender: string;
-  legacySender?: string;
-  at: number;
-  text?: string;
-  audio?: { id: string; mime_type: string };
-  document?: {
-    id: string;
-    filename: string;
-    mime_type: string;
-    caption?: string;
-  };
-};
-
-export type WhatsAppReply = {
-  text: string;
-  file?: { documentId: string; fileName: string };
-  outcome?: "match" | "linked" | "cv" | "saved" | "tracked" | "support";
-};
-
 export type WhatsAppDeliveryStatus = {
   id: string;
   status: z.infer<typeof deliveryStatus>["status"];
   at: number;
 };
 
-export class MetaMessageRejected extends Error {
-  constructor(readonly status: number) {
-    super("Message rejected by Meta (" + status + ")");
-  }
-}
-
-export function equalSecret(left: string, right: string): boolean {
-  const a = Buffer.from(left);
-  const b = Buffer.from(right);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
+export class MetaMessageRejected extends ChatSendRejected {}
 
 export function validSignature(
   body: Buffer,
@@ -89,13 +79,17 @@ export function validSignature(
   );
 }
 
-function* messageChanges(payload: unknown, phoneId: string) {
+function* messageChanges(
+  payload: unknown,
+  phoneId: string,
+  field = "messages",
+) {
   const parsed = envelope.safeParse(payload);
   if (!parsed.success) return;
   for (const entry of parsed.data.entry) {
     for (const change of entry.changes) {
       if (
-        change.field === "messages" &&
+        change.field === field &&
         record.safeParse(change.value.metadata).data?.phone_number_id ===
           phoneId
       ) {
@@ -155,47 +149,60 @@ export function decodeDeliveryStatuses(
   return result;
 }
 
-export const CV_MIME_TYPES = new Set([
-  "application/pdf",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "text/plain",
-]);
-
-const MAX_MEDIA_BYTES = 10 * 1024 * 1024;
-
-export async function readBoundedMedia(
-  response: Response,
-  limit = MAX_MEDIA_BYTES,
-): Promise<Buffer> {
-  if (
-    !response.ok ||
-    !response.body ||
-    Number(response.headers.get("content-length")) > limit
-  ) {
-    throw new Error("Media unavailable or too large");
-  }
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  const reader = response.body.getReader();
-  try {
-    for (;;) {
-      const part = await reader.read();
-      if (part.done) break;
-      size += part.value.length;
-      if (size > limit) {
-        await reader.cancel();
-        throw new Error("Media too large");
-      }
-      chunks.push(part.value);
+const callStatus = z.object({
+  id: metaId,
+  status: z.enum(["ACCEPTED", "REJECTED"]),
+});
+const callEvent = z.object({
+  id: metaId,
+  event: z.enum(["connect", "terminate"]),
+  direction: z.literal("BUSINESS_INITIATED"),
+  biz_opaque_callback_data: z.string().uuid().optional(),
+  session: z
+    .object({
+      sdp_type: z.literal("answer"),
+      sdp: z.string().min(1).max(65536),
+    })
+    .optional(),
+});
+export type CallSignal = {
+  id: string;
+  localId?: string;
+  answer?: string;
+  accepted?: boolean;
+  ended?: boolean;
+};
+export function decodeCallSignals(payload: unknown, phone: string) {
+  const signals: CallSignal[] = [];
+  for (const value of messageChanges(payload, phone, "calls")) {
+    for (const raw of Array.isArray(value.calls) ? value.calls : []) {
+      const call = callEvent.safeParse(raw).data;
+      if (
+        call &&
+        (call.event === "terminate" ||
+          (call.session && Buffer.byteLength(call.session.sdp) <= 65536))
+      )
+        signals.push({
+          id: call.id,
+          localId: call.biz_opaque_callback_data,
+          answer: call.session?.sdp,
+          ended: call.event === "terminate",
+        });
     }
-  } finally {
-    reader.releaseLock();
+    for (const raw of Array.isArray(value.statuses) ? value.statuses : []) {
+      const status = callStatus.safeParse(raw).data;
+      if (status)
+        signals.push({
+          id: status.id,
+          accepted: status.status === "ACCEPTED",
+          ended: status.status === "REJECTED",
+        });
+    }
   }
-  if (!size) throw new Error("Empty media");
-  return Buffer.concat(chunks);
+  return signals;
 }
 
-export class MetaWhatsApp {
+export class MetaWhatsApp implements ChatTransport {
   constructor(
     private readonly version: string,
     private readonly phoneId: string,
@@ -277,6 +284,12 @@ export class MetaWhatsApp {
     return z.object({ id: numericId }).parse(await response.json()).id;
   }
 
+  async preparePdf(bytes: Buffer, filename: string) {
+    const id = await this.uploadPdf(bytes, filename);
+    return (recipient: string, caption: string) =>
+      this.send(recipient, caption, { id, filename });
+  }
+
   async send(
     sender: string,
     text: string,
@@ -294,11 +307,108 @@ export class MetaWhatsApp {
     return this.sendMessage(sender, body);
   }
 
-  async sendTemplate(sender: string, name: string, language: string) {
+  async sendTemplate(
+    sender: string,
+    name: string,
+    language: string,
+    values?: string[],
+  ) {
     return this.sendMessage(sender, {
       type: "template",
-      template: { name, language: { code: language } },
+      template: {
+        name,
+        language: { code: language },
+        ...(values
+          ? {
+              components: [
+                {
+                  type: "body",
+                  parameters: values.map((text) => ({ type: "text", text })),
+                },
+              ],
+            }
+          : {}),
+      },
     });
+  }
+
+  async callPermission(sender: string) {
+    const recipient = businessScopedUserId.safeParse(sender).success
+      ? "recipient"
+      : "user_wa_id";
+    const url = new URL(this.graph(this.phoneId + "/call_permissions"));
+    url.searchParams.set(recipient, sender);
+    const response = await this.request(url.href);
+    if (!response.ok) throw new MetaMessageRejected(response.status);
+    const data = z
+      .object({
+        permission: z.object({ status: z.string() }),
+        actions: z.array(
+          z.object({
+            action_name: z.string(),
+            can_perform_action: z.boolean(),
+          }),
+        ),
+      })
+      .parse(await response.json());
+    const allowed = (action: string) =>
+      data.actions.some(
+        (a) => a.action_name === action && a.can_perform_action,
+      );
+    return {
+      call:
+        ["temporary", "permanent"].includes(data.permission.status) &&
+        allowed("start_call"),
+      request:
+        data.permission.status === "no_permission" &&
+        allowed("send_call_permission_request"),
+    };
+  }
+
+  requestCallPermission(sender: string) {
+    return this.sendMessage(sender, {
+      type: "interactive",
+      interactive: {
+        type: "call_permission_request",
+        action: { name: "call_permission_request" },
+        body: {
+          text: "Allow Edutu to call you on WhatsApp when you ask for voice coaching.",
+        },
+      },
+    });
+  }
+
+  private async callAction(body: Record<string, unknown>) {
+    return this.request(this.graph(this.phoneId + "/calls"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messaging_product: "whatsapp", ...body }),
+    });
+  }
+
+  async dial(sender: string, sdp: string, localId: string) {
+    const recipient = businessScopedUserId.safeParse(sender).success
+      ? { recipient: sender }
+      : { to: numericId.parse(sender) };
+    const response = await this.callAction({
+      ...recipient,
+      action: "connect",
+      biz_opaque_callback_data: localId,
+      session: { sdp_type: "offer", sdp },
+    });
+    if (!response.ok) throw new MetaMessageRejected(response.status);
+    return z
+      .object({ calls: z.array(z.object({ id: metaId })).min(1) })
+      .parse(await response.json()).calls[0].id;
+  }
+
+  async hangup(id: string) {
+    const response = await this.callAction({
+      action: "terminate",
+      call_id: id,
+    });
+    if (!response.ok && response.status !== 404)
+      throw new MetaMessageRejected(response.status);
   }
 
   private async sendMessage(sender: string, body: object) {
@@ -322,11 +432,4 @@ export class MetaWhatsApp {
       .object({ messages: z.array(z.object({ id: metaId })).min(1) })
       .parse(await response.json()).messages[0].id;
   }
-}
-
-function truncate(text: string, limit: number) {
-  const characters = Array.from(text);
-  return characters.length <= limit
-    ? text
-    : characters.slice(0, limit - 1).join("") + "…";
 }

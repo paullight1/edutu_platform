@@ -1,3 +1,4 @@
+import { AutoApplyLaunchService } from "./auto-apply-launch.service";
 import {
   BadRequestException,
   NotFoundException,
@@ -16,7 +17,11 @@ import { AutoApplyController } from "./auto-apply.controller";
 
 jest.mock("../db", () => ({ pool: { query: jest.fn() } }));
 
-const controller = new AutoApplyController(
+function makeController(billing: BillingService, cvs: CvEditorService, worker: AutoApplyWorker, uploads: UploadsService) {
+  return new AutoApplyController(billing, cvs, worker, uploads, new AutoApplyLaunchService(billing, cvs, worker));
+}
+
+const controller = makeController(
   {} as BillingService,
   {} as CvEditorService,
   {} as AutoApplyWorker,
@@ -33,7 +38,7 @@ it("rejects the legacy approve endpoint without changing the application", () =>
 it("compares CVs using the stored active listing and the signed-in owner", async () => {
   const suggested = { id: "my-cv", name: "Lab CV", reason: "Chemistry" };
   const suggestForListing = jest.fn().mockResolvedValue(suggested);
-  const service = new AutoApplyController(
+  const service = makeController(
     {} as BillingService, { suggestForListing } as unknown as CvEditorService,
     {} as AutoApplyWorker, {} as UploadsService,
   );
@@ -66,7 +71,7 @@ it("replaces a legacy single supporting PDF on the same review", async () => {
   const getApplicationPdf = jest.fn().mockResolvedValue({
     name: "updated.pdf", sha256: "b".repeat(64), bytes: Buffer.from("%PDF-"),
   });
-  const service = new AutoApplyController(
+  const service = makeController(
     {} as BillingService,
     {} as CvEditorService,
     {} as AutoApplyWorker,
@@ -136,7 +141,7 @@ it("renders only a generated PDF from the owner's saved review version", async (
 it("snapshots an owned CV and queues the existing versioned attempt", async () => {
   const cv = { id: "cv", name: "Academic CV", data: { summary: "Engineering projects" } };
   const load = jest.fn().mockResolvedValue(cv);
-  const service = new AutoApplyController(
+  const service = makeController(
     {} as BillingService, { get: load } as unknown as CvEditorService,
     {} as AutoApplyWorker, {} as UploadsService,
   );
@@ -154,7 +159,7 @@ it("snapshots an owned CV and queues the existing versioned attempt", async () =
 
 it("rejects a stale CV question before loading the CV", async () => {
   const load = jest.fn();
-  const service = new AutoApplyController(
+  const service = makeController(
     {} as BillingService, { get: load } as unknown as CvEditorService,
     {} as AutoApplyWorker, {} as UploadsService,
   );
@@ -167,7 +172,7 @@ it("rejects a stale CV question before loading the CV", async () => {
 });
 
 it("returns the stored state and version for an idempotent application start", async () => {
-  const starter = new AutoApplyController(
+  const starter = makeController(
     { getStatus: jest.fn().mockResolvedValue({ planTier: "none" }) } as unknown as BillingService,
     {} as CvEditorService, {} as AutoApplyWorker, {} as UploadsService,
   );
@@ -276,7 +281,7 @@ it("rejects an exhausted new start before opening the provider form", async () =
   const query = jest.mocked(pool.query);
   const supportsOpportunity = jest.fn();
   const verifyOpportunityForm = jest.fn();
-  const service = new AutoApplyController(
+  const service = makeController(
     { getStatus: jest.fn().mockResolvedValue({ planTier: "lite" }) } as unknown as BillingService,
     {} as CvEditorService, { supportsOpportunity, verifyOpportunityForm } as unknown as AutoApplyWorker,
     {} as UploadsService,
@@ -293,6 +298,7 @@ it("rejects an exhausted new start before opening the provider form", async () =
     expect(supportsOpportunity).not.toHaveBeenCalled();
     expect(verifyOpportunityForm).not.toHaveBeenCalled();
   } finally {
+    jest.restoreAllMocks();
     process.env = originalEnv;
   }
 });
@@ -313,10 +319,11 @@ it("blocks a non-enrolled learner's new start without closing an existing attemp
   const getStatus = jest.fn();
   const supportsOpportunity = jest.fn().mockResolvedValue(true);
   const verifyOpportunityForm = jest.fn().mockResolvedValue(true);
-  const service = new AutoApplyController(
+  const service = makeController(
     { getStatus } as unknown as BillingService, {} as CvEditorService,
     { supportsOpportunity, verifyOpportunityForm } as unknown as AutoApplyWorker, {} as UploadsService,
   );
+  const allowance = jest.spyOn(AutoApplyLaunchService.prototype, "allowance").mockResolvedValue({ monthlyLimit: 3, used: 0 });
   try {
     query.mockResolvedValueOnce({ rows: [{ blockReason: null, attempt: stored }] } as never);
     await expect(service.opportunity("user_other", "listing"))
@@ -332,7 +339,6 @@ it("blocks a non-enrolled learner's new start without closing an existing attemp
     await expect(service.start("user_other", "existing", {})).resolves.toEqual(stored);
     expect(getStatus).not.toHaveBeenCalled();
     expect(supportsOpportunity).not.toHaveBeenCalled();
-    jest.spyOn(service, "allowance").mockResolvedValue({ monthlyLimit: 3, used: 0 });
     query.mockResolvedValueOnce({ rows: [{ blockReason: null, attempt: null }] } as never)
       .mockResolvedValueOnce({ rows: [{ ready: true }] } as never);
     await expect(service.opportunity("user_enrolled", "listing"))
@@ -343,6 +349,7 @@ it("blocks a non-enrolled learner's new start without closing an existing attemp
     await expect(service.opportunity("user_enrolled", "listing"))
       .resolves.toMatchObject({ available: false, attempt: null });
   } finally {
+    allowance.mockRestore();
     process.env = originalEnv;
   }
 });
@@ -358,8 +365,8 @@ it("hides Auto Apply when the read-only provider form check fails", async () => 
   };
   const supportsOpportunity = jest.fn().mockResolvedValue(true);
   const verifyOpportunityForm = jest.fn().mockResolvedValue(false);
-  const allowance = jest.spyOn(AutoApplyController.prototype, "allowance");
-  const service = new AutoApplyController(
+  const allowance = jest.spyOn(AutoApplyLaunchService.prototype, "allowance");
+  const service = makeController(
     { getStatus: jest.fn() } as unknown as BillingService,
     {} as CvEditorService,
     { supportsOpportunity, verifyOpportunityForm } as unknown as AutoApplyWorker,
@@ -402,7 +409,7 @@ it("fails closed when a new provider has no verification endpoint", async () => 
   delete process.env.AUTO_APPLY_PROVIDER_VERIFY_URL;
   const supportsOpportunity = jest.fn().mockResolvedValue(true);
   const verifyOpportunityForm = jest.fn();
-  const service = new AutoApplyController(
+  const service = makeController(
     { getStatus: jest.fn() } as unknown as BillingService,
     {} as CvEditorService,
     { supportsOpportunity, verifyOpportunityForm } as unknown as AutoApplyWorker,
@@ -584,7 +591,8 @@ it("accepts a multipart statement and enforces the transport size limit", async 
       { provide: BillingService, useValue: {} },
       { provide: CvEditorService, useValue: {} },
       { provide: AutoApplyWorker, useValue: {} },
-      { provide: UploadsService, useValue: {} },
+      { provide: AutoApplyLaunchService, useValue: {} },
+        { provide: UploadsService, useValue: {} },
     ],
   }).compile();
   const app = module.createNestApplication();

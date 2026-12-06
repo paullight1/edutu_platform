@@ -1,11 +1,10 @@
 import { Injectable } from "@nestjs/common";
 import { z } from "zod";
 import { MonetizationService } from "../monetization/monetization.service";
-import type { WhatsAppConfig } from "./whatsapp-config";
+import type { MessagingChannel } from "../messaging/messaging-channel";
 import type { InboundMessage, WhatsAppReply } from "./whatsapp-meta";
 import { WhatsAppStore, type Binding } from "./whatsapp-store";
 
-type Channel = NonNullable<ReturnType<WhatsAppConfig["get"]>>;
 const MAX_SECONDS = 60;
 const TRANSCRIPTION_ENDPOINT = "https://api.openai.com/v1/audio/transcriptions";
 const voiceCommand = /^(?:voice(?: (?:help|on|off))?)$/i;
@@ -92,17 +91,17 @@ export class WhatsAppVoiceService {
         text: !saved
           ? "Reply LINK to reconnect your Edutu account."
           : enabled
-            ? "Voice notes are on. Edutu uses OpenAI to transcribe notes up to 60 seconds and saves the transcript in your coach chat. Reply VOICE OFF to disable."
+            ? "Voice notes are on. Edutu uses OpenAI to transcribe notes up to 60 seconds and uses your words to handle the request. Reply VOICE OFF to disable."
             : "Voice notes are off. You can still ask by typing.",
       };
     }
     return {
-      text: "Edutu uses OpenAI to transcribe voice notes and saves the transcript in your Edutu coach chat. Voice requires a supported Edutu plan and uses your voice allowance. Reply VOICE ON to agree, or VOICE OFF to disable it.",
+      text: "Edutu uses OpenAI to transcribe voice notes. Coaching conversations are saved in your Edutu chat. Voice requires a supported Edutu plan and uses your voice allowance. Reply VOICE ON to agree, or VOICE OFF to disable it.",
     };
   }
 
   async reply(
-    channel: Channel,
+    channel: MessagingChannel,
     message: InboundMessage & { audio: NonNullable<InboundMessage["audio"]> },
     binding: Binding,
     answer: (transcript: string) => Promise<WhatsAppReply>,
@@ -117,18 +116,18 @@ export class WhatsAppVoiceService {
     await this.monetization.authorizeVoicePremium(binding.user_id);
     let audio: Buffer;
     try {
-      audio = await channel.meta.downloadVoice(message.audio);
+      audio = await channel.transport.downloadVoice(message.audio);
     } catch {
       return {
-        text: "I couldn't open that recording. Use WhatsApp's voice note button and record up to 60 seconds.",
+        text: "I couldn't open that recording. Use the voice note button and record up to 60 seconds.",
       };
     }
     if (opusDuration(audio) === null) {
       return {
-        text: "Use WhatsApp's voice note button and record up to 60 seconds.",
+        text: "Use the voice note button and record up to 60 seconds.",
       };
     }
-    const current = await this.store.binding(channel.phoneId, message.sender);
+    const current = await this.store.binding(channel.key, message.sender);
     if (current?.binding_id !== binding.binding_id || !current.voice_consent) {
       return {
         text: "Reply VOICE HELP to enable voice notes on your linked account.",

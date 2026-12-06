@@ -2,12 +2,12 @@ import { Injectable, Logger } from "@nestjs/common";
 import { Cron } from "@nestjs/schedule";
 import { deferForQuietHours, type QuietHours } from "../common/quiet-hours";
 import { pool } from "../db";
-import { WhatsAppConfig } from "./whatsapp-config";
 import {
-  MetaMessageRejected,
-  type InboundMessage,
-  type WhatsAppReply,
-} from "./whatsapp-meta";
+  ChatSendRejected,
+  type MessagingChannel,
+} from "../messaging/messaging-channel";
+import { MessagingChannels } from "../messaging/messaging-channels";
+import { type InboundMessage, type WhatsAppReply } from "./whatsapp-meta";
 import { WhatsAppStore, type Binding } from "./whatsapp-store";
 
 type Candidate = {
@@ -19,8 +19,6 @@ type Candidate = {
   timezone: string | null;
 };
 
-type Channel = NonNullable<ReturnType<WhatsAppConfig["get"]>>;
-type Template = NonNullable<ReturnType<WhatsAppConfig["deadlineTemplate"]>>;
 
 @Injectable()
 export class WhatsAppRemindersService {
@@ -28,29 +26,35 @@ export class WhatsAppRemindersService {
   private readonly logger = new Logger(WhatsAppRemindersService.name);
 
   constructor(
-    private readonly config: WhatsAppConfig,
+    private readonly channels: MessagingChannels,
     private readonly store: WhatsAppStore,
   ) {}
 
   async settings(
+    channel: MessagingChannel,
     message: InboundMessage,
     binding: Binding | null,
   ): Promise<WhatsAppReply | null> {
+    const name = channel.provider === "telegram" ? "Telegram" : "WhatsApp";
     const text = message.text ?? "";
     if (/^(stop|reminders off)$/i.test(text)) {
       // The signed webhook clears consent before acknowledging STOP.
       return {
-        text: "WhatsApp deadline reminders are off. Your other Edutu notification settings are unchanged.",
+        text:
+          name +
+          " deadline reminders are off. Your pending scheduled reminders in this chat were cancelled.",
       };
     }
     if (!/^reminders(?: (?:help|on))?$/i.test(text)) return null;
     if (!binding)
       return {
-        text: "Reply LINK before managing WhatsApp deadline reminders.",
+        text: "Reply LINK before managing deadline reminders in this chat.",
       };
-    if (!this.config.deadlineTemplate()) {
+    if (!channel.sendDeadlineReminder) {
       return {
-        text: "WhatsApp deadline reminders are temporarily unavailable. Reply DEADLINES to check your dates.",
+        text:
+          name +
+          " deadline reminders are temporarily unavailable. Reply DEADLINES to check your dates.",
       };
     }
     if (/^reminders on$/i.test(text)) {
@@ -60,33 +64,40 @@ export class WhatsAppRemindersService {
       );
       return {
         text: optedIn
-          ? "WhatsApp deadline reminders are on for your saved and tracked opportunities. You'll get at most one reminder per day. Reply STOP to turn them off."
+          ? name +
+            " deadline reminders are on for your saved and tracked opportunities. You'll get at most one reminder per day. Reply STOP to turn them off."
           : "Reminders are still off. Send REMINDERS ON again if you want to opt in.",
       };
     }
     return {
-      text: `WhatsApp deadline reminders are ${binding.reminders_opted_in_at ? "on" : "off"}. Edutu can send up to one reminder per day about opportunities you save or track. Reply REMINDERS ON to opt in or STOP to opt out.`,
+      text: `${name} deadline reminders are ${binding.reminders_opted_in_at ? "on" : "off"}. Edutu can send up to one reminder per day about opportunities you save or track. Reply REMINDERS ON to opt in or STOP to opt out. For a one-time reminder, send REMIND 1 next month. Send REMINDERS LIST to see or change your reminders.`,
     };
   }
 
   @Cron("15 * * * * *")
   async drain() {
-    const channel = this.config.get();
-    const template = this.config.deadlineTemplate();
-    if (!channel || !template || this.running) return;
+    if (this.running) return;
     this.running = true;
     try {
-      await this.cleanReceipts(channel.phoneId);
-      const candidates = await this.candidates(channel.phoneId);
-      let attempted = 0;
-      for (const candidate of candidates) {
-        if (deferForQuietHours(candidate.quiet_hours, candidate.timezone))
-          continue;
-        if (await this.deliver(channel, template, candidate)) attempted++;
-        if (attempted >= 20) break;
+      for (const channel of this.channels.enabled()) {
+        const send = channel.sendDeadlineReminder;
+        if (!send) continue;
+        try {
+          await this.cleanReceipts(channel.key);
+          const candidates = await this.candidates(channel.key);
+          let attempted = 0;
+          for (const candidate of candidates) {
+            if (deferForQuietHours(candidate.quiet_hours, candidate.timezone))
+              continue;
+            if (await this.deliver(channel, send, candidate)) attempted++;
+            if (attempted >= 20) break;
+          }
+        } catch {
+          this.logger.error(
+            channel.provider + " deadline reminder worker failed",
+          );
+        }
       }
-    } catch {
-      this.logger.error("WhatsApp deadline reminder worker failed");
     } finally {
       this.running = false;
     }
@@ -127,15 +138,11 @@ export class WhatsAppRemindersService {
   }
 
   private async deliver(
-    channel: Channel,
-    template: Template,
+    channel: MessagingChannel,
+    send: (recipient: string) => Promise<string>,
     candidate: Candidate,
   ) {
-    const key = [
-      channel.phoneId,
-      candidate.binding_id,
-      candidate.reminder_date,
-    ];
+    const key = [channel.key, candidate.binding_id, candidate.reminder_date];
     const { rowCount } = await pool.query(
       `insert into edutu_whatsapp_reminder_receipts (phone_id, binding_id, reminder_date, send_date)
        values ($1, $2, $3, timezone('UTC', now())::date) on conflict do nothing`,
@@ -148,24 +155,19 @@ export class WhatsAppRemindersService {
     try {
       providerId = await this.store.whileLinked(
         client,
-        channel.phoneId,
+        channel.key,
         candidate.sender,
         candidate.binding_id,
-        (recipient) =>
-          channel.meta.sendTemplate(
-            recipient,
-            template.name,
-            template.language,
-          ),
+        send,
         candidate.reminders_opted_in_at,
       );
       state = providerId ? "sent" : "skipped";
     } catch (error) {
       state =
-        error instanceof MetaMessageRejected && error.status < 500
+        error instanceof ChatSendRejected && error.status < 500
           ? "failed"
           : "uncertain";
-      this.logger.warn("WhatsApp deadline reminder delivery failed");
+      this.logger.warn(channel.provider + " deadline reminder delivery failed");
     } finally {
       client.release();
     }

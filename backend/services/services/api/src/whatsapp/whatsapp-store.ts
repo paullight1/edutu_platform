@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { pool } from "../db";
+import type { MessagingProvider } from "../messaging/messaging-channel";
 import type {
   InboundMessage,
   WhatsAppDeliveryStatus,
@@ -15,6 +16,9 @@ export type Binding = {
   thread_id: string | null;
   upload_id: string | null;
   cv_consent: boolean;
+  full_name?: string | null;
+  timezone?: string | null;
+  major?: string | null;
   voice_consent?: boolean;
   reminders_opted_in_at?: Date | null;
 };
@@ -27,7 +31,11 @@ type ConfirmedAction =
   | "leave"
   | "post"
   | "enroll"
-  | "listing";
+  | "listing"
+  | "reminder"
+  | "autoapply"
+  | "call"
+  | "fit";
 
 export type InboxRow = {
   message_id: string;
@@ -42,6 +50,12 @@ export type InboxRow = {
 
 function hash(value: string) {
   return createHash("sha256").update(value).digest("hex");
+}
+
+function providerKeys(provider: MessagingProvider) {
+  return provider === "telegram"
+    ? "^telegram:[1-9][0-9]{0,15}$"
+    : "^[0-9]{1,30}$";
 }
 
 @Injectable()
@@ -118,12 +132,30 @@ export class WhatsAppStore {
              select 1 from edutu_whatsapp_sender_aliases claimed
              where claimed.phone_id=$1 and claimed.legacy_sender=m.sender
            )
+         ), fresh as (
+           select distinct on (r.id) r.*,
+             coalesce(lower(r.payload->>'text') in ('stop','reminders off','voice off','unlink'),false) as privacy
+           from resolved r where not exists (
+             select 1 from edutu_whatsapp_inbox i where i.phone_id=$1 and i.message_id=r.id
+           ) order by r.id,r.at
+         ), ranked as (
+           select f.*, row_number() over (partition by sender,privacy order by at,id) as seq from fresh f
+         ), admitted as (
+           insert into edutu_chat_ingress as q (phone_id,sender,minute,used,admitted)
+             select $1,sender,date_trunc('minute',now()), least(24,count(*))::int,least(24,count(*))::int
+             from fresh where not privacy group by sender order by sender
+           on conflict(phone_id,sender) do update set minute=excluded.minute,
+             admitted=case when q.minute=excluded.minute then least(24-q.used,excluded.used) else excluded.used end,
+             used=case when q.minute=excluded.minute then least(24,q.used+excluded.used) else excluded.used end
+           returning sender, admitted
          ), inserted as (
            insert into edutu_whatsapp_inbox (phone_id, message_id, sender, message_at, payload, received_binding_id)
            select $1, m.id, m.sender, to_timestamp(m.at / 1000.0),
              jsonb_set(m.payload, '{sender}', to_jsonb(m.sender)), a.binding_id
-           from resolved m
+           from ranked m left join admitted q on q.sender=m.sender
            left join edutu_whatsapp_accounts a on a.phone_id=$1 and a.sender=m.sender
+           where (m.privacy or m.seq<=q.admitted)
+             and (a.binding_id is null or to_timestamp(m.at/1000.0)>=a.linked_at)
            on conflict (phone_id, message_id) do nothing
            returning sender, message_at, payload, received_binding_id
          ), stops as (
@@ -155,10 +187,36 @@ export class WhatsAppStore {
     return result.rows[0].linked;
   }
 
+  async linkStatus(
+    provider: MessagingProvider,
+    currentKey: string | null,
+    userId: string,
+  ) {
+    const { rows } = await pool.query<{
+      connected: boolean;
+      can_disconnect: boolean;
+    }>(
+      `select coalesce(bool_or(phone_id=$2 and user_id=$3::uuid),false) as connected,
+              count(*)>0 as can_disconnect
+       from edutu_whatsapp_accounts where phone_id ~ $1 and
+         (user_id=$3::uuid or (user_id is null and pending_user_id=$3::uuid and link_expires_at>now()))`,
+      [providerKeys(provider), currentKey, userId],
+    );
+    return {
+      connected: rows[0].connected,
+      canDisconnect: rows[0].can_disconnect,
+    };
+  }
+
   async binding(phone: string, sender: string) {
     const { rows } = await pool.query<Binding>(
-      `select user_id, auth_id, binding_id, thread_id, upload_id, cv_consent, voice_consent, reminders_opted_in_at
-       from edutu_whatsapp_accounts where phone_id=$1 and sender=$2 and user_id is not null`,
+      `select a.user_id, a.auth_id, a.binding_id, a.thread_id, a.upload_id, a.cv_consent, a.voice_consent, a.reminders_opted_in_at,
+         p.full_name, p.timezone, p.major
+       from edutu_whatsapp_accounts a left join lateral (
+         select full_name, timezone, major from profiles
+         where user_id::text in (a.auth_id, a.user_id::text)
+         order by (user_id::text=a.auth_id) desc limit 1
+       ) p on true where a.phone_id=$1 and a.sender=$2 and a.user_id is not null`,
       [phone, sender],
     );
     return rows[0] ?? null;
@@ -199,7 +257,7 @@ export class WhatsAppStore {
     try {
       const { rows } = await pool.query<{ binding_id: string }>(
         `update edutu_whatsapp_accounts as a set
-         user_id=pending_user_id, auth_id=pending_auth_id, binding_id=$4,
+         user_id=pending_user_id, auth_id=pending_auth_id, binding_id=$4, linked_at=date_trunc('second',now()),
          pending_user_id=null, pending_auth_id=null, proof_hash=null, link_expires_at=null
          where phone_id=$1 and sender=$2 and proof_hash=$3 and pending_user_id is not null
          and link_expires_at>now() and user_id is null
@@ -219,17 +277,31 @@ export class WhatsAppStore {
   async unlink(phone: string, owner: { userId: string } | { sender: string }) {
     const predicate =
       "userId" in owner
-        ? "(user_id=$2::uuid or pending_user_id=$2::uuid)"
+        ? "(user_id=$2::uuid or (user_id is null and pending_user_id=$2::uuid))"
         : "sender=$2";
+    await this.clearLinks("phone_id=$1 and " + predicate, [
+      phone,
+      "userId" in owner ? owner.userId : owner.sender,
+    ]);
+  }
+
+  async disconnectProvider(provider: MessagingProvider, userId: string) {
+    await this.clearLinks(
+      "phone_id ~ $1 and (user_id=$2::uuid or (user_id is null and pending_user_id=$2::uuid))",
+      [providerKeys(provider), userId],
+    );
+  }
+
+  private async clearLinks(predicate: string, params: string[]) {
     await pool.query(
       `update edutu_whatsapp_accounts set
-         user_id=null, auth_id=null, binding_id=null, thread_id=null, upload_id=null, cv_consent=false, voice_consent=false,
+         user_id=null, auth_id=null, binding_id=null, linked_at=null, thread_id=null, upload_id=null, cv_consent=false, voice_consent=false,
          reminders_opted_in_at=null, reminders_stopped_at=null,
          link_token_hash=null, proof_hash=null, link_expires_at=null, pending_user_id=null, pending_auth_id=null,
-         recent_opportunities='{}', recent_expires_at=null, action_kind=null, action_target_id=null,
+         recent_opportunities='{}', focused_opportunity=null, choice_kind=null, choice_time=null, choice_expires_at=null, recent_expires_at=null, action_kind=null, action_target_id=null,
          action_proof_hash=null, action_expires_at=null, action_text=null
-       where phone_id=$1 and ${predicate}`,
-      [phone, "userId" in owner ? owner.userId : owner.sender],
+       where ${predicate}`,
+      params,
     );
   }
 
@@ -275,7 +347,7 @@ export class WhatsAppStore {
       `insert into edutu_whatsapp_accounts (phone_id, sender, recent_opportunities, recent_expires_at)
        values ($1, $2, $3, now() + interval '24 hours')
        on conflict (phone_id, sender) do update set
-         recent_opportunities=excluded.recent_opportunities, recent_expires_at=excluded.recent_expires_at`,
+         focused_opportunity=null, choice_kind=null, choice_time=null, choice_expires_at=null, recent_opportunities=excluded.recent_opportunities, recent_expires_at=excluded.recent_expires_at`,
       [phone, sender, ids],
     );
   }
@@ -289,6 +361,78 @@ export class WhatsAppStore {
     return rows[0]?.id ?? null;
   }
 
+  async askWhich(
+    bindingId: string,
+    kind: "reminder" | "autoapply",
+    when?: string,
+  ) {
+    const { rowCount } = await pool.query(
+      `update edutu_whatsapp_accounts set choice_kind=$2, choice_time=$3,
+      choice_expires_at=now()+interval '10 minutes' where binding_id=$1 and recent_expires_at>now()
+      and cardinality(recent_opportunities)>1`,
+      [bindingId, kind, when ?? null],
+    );
+    return !!rowCount;
+  }
+
+  async choose(bindingId: string, n: number) {
+    const { rows } = await pool.query<{
+      choice_kind: string;
+      choice_time: string | null;
+    }>(
+      `with prior as (
+      select binding_id,choice_kind,choice_time from edutu_whatsapp_accounts where binding_id=$1 and choice_kind is not null
+      and choice_expires_at>now() and recent_expires_at>now() and recent_opportunities[$2] is not null for update)
+      update edutu_whatsapp_accounts a set choice_kind=null,choice_time=null,choice_expires_at=null from prior
+      where a.binding_id=prior.binding_id returning prior.choice_kind,prior.choice_time`,
+      [bindingId, n],
+    );
+    const choice = rows[0];
+    if (choice?.choice_kind === "reminder")
+      return "REMIND " + n + " " + choice.choice_time;
+    return choice?.choice_kind === "autoapply" ? "AUTO APPLY " + n : null;
+  }
+
+  async focusOpportunity(bindingId: string, id: string) {
+    await pool.query(
+      "update edutu_whatsapp_accounts set focused_opportunity=$2, choice_kind=null, choice_time=null, choice_expires_at=null where binding_id=$1 and $2=any(recent_opportunities)",
+      [bindingId, id],
+    );
+  }
+
+  async selectedOpportunity(
+    bindingId: string,
+    index?: number,
+  ): Promise<string | null> {
+    const { rows } = await pool.query<{ id: string | null }>(
+      `select case when $2::int is not null then recent_opportunities[$2]
+         else coalesce(focused_opportunity, case when cardinality(recent_opportunities)=1 then recent_opportunities[1] end) end as id
+       from edutu_whatsapp_accounts where binding_id=$1 and recent_expires_at > now()`,
+      [bindingId, index ?? null],
+    );
+    return rows[0]?.id ?? null;
+  }
+
+  // Transport fair use is account-wide. The paid feature meters run separately.
+  async takeTurn(userId: string): Promise<"ok" | "minute" | "day" | "silent"> {
+    const { rows } = await pool.query<{
+      day_count: number;
+      minute_count: number;
+    }>(
+      `insert into edutu_chat_usage as u (user_id, day, minute, day_count, minute_count)
+       values ($1, timezone('UTC', now())::date, date_trunc('minute',now()), 1, 1)
+       on conflict (user_id,day) do update set
+         day_count=u.day_count+1, minute=excluded.minute,
+         minute_count=case when u.minute=excluded.minute then u.minute_count+1 else 1 end
+       where u.day_count<151 and (u.minute<>excluded.minute or u.minute_count<11)
+       returning day_count, minute_count`,
+      [userId],
+    );
+    if (!rows.length) return "silent";
+    if (rows[0].day_count > 150) return "day";
+    return rows[0].minute_count > 10 ? "minute" : "ok";
+  }
+
   async requestAction(
     bindingId: string,
     kind: ConfirmedAction,
@@ -297,7 +441,7 @@ export class WhatsAppStore {
   ) {
     const proof = randomBytes(6).toString("hex");
     const { rowCount } = await pool.query(
-      `update edutu_whatsapp_accounts set action_target_id=$2, action_proof_hash=$3,
+      `update edutu_whatsapp_accounts set choice_kind=null, choice_time=null, choice_expires_at=null, action_target_id=$2, action_proof_hash=$3,
        action_kind=$4, action_text=$5, action_expires_at=now() + interval '10 minutes'
        where binding_id=$1 and ($4<>'cv' or upload_id is not null)`,
       [bindingId, targetId, hash(proof), kind, actionText ?? null],
@@ -381,6 +525,18 @@ export class WhatsAppStore {
         `delete from edutu_whatsapp_delivery_statuses where phone_id=$1 and occurred_at<now()-interval '30 days'`,
         [phone],
       );
+      await client.query(
+        "delete from edutu_chat_usage where day < timezone('UTC', now())::date - 2",
+      );
+      await client.query(
+        "delete from edutu_chat_ingress where phone_id=$1 and minute<now()-interval '10 minutes'",
+        [phone],
+      );
+      await client.query(
+        `update edutu_whatsapp_accounts set action_kind=null,action_text=null,action_target_id=null,action_proof_hash=null,
+        action_expires_at=null where phone_id=$1 and action_expires_at<now()`,
+        [phone],
+      );
       await run(client);
     } finally {
       try {
@@ -418,12 +574,19 @@ export class WhatsAppStore {
     id: string,
     reply: WhatsAppReply,
     bindingId: string | null,
+    retryAfterSeconds = 30,
   ) {
     const { rowCount } = await client.query(
       `update edutu_whatsapp_inbox set state='ready', reply=$3, binding_id=$4,
-        attempts=attempts+1, retry_after=now()+interval '30 seconds'
+        attempts=attempts+1, retry_after=now()+$5::int * interval '1 second'
        where phone_id=$1 and message_id=$2 and attempts<2`,
-      [phone, id, reply, bindingId],
+      [
+        phone,
+        id,
+        reply,
+        bindingId,
+        Math.min(86_400, Math.max(1, retryAfterSeconds)),
+      ],
     );
     return Boolean(rowCount);
   }

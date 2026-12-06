@@ -1,3 +1,4 @@
+import { learnerName } from "../profile/learner-name";
 import { MonetizationService, type MeterCharge } from "../monetization/monetization.service";
 import { claimChatRequest, finishChatRequest } from "./chat-turn-store";
 import { withFreeChatQuota } from "./free-chat-quota";
@@ -15,6 +16,8 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { randomUUID } from "crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { AiService } from "../ai";
+import { messagingActionTool } from "../messaging/chat-actions";
+import type { MessagingProvider } from "../messaging/messaging-channel";
 import type { AiChatMessage, AiChatStreamResult } from "../ai/ai.types";
 import { db } from "../db";
 import { aiPrompts } from "../db/schema";
@@ -298,19 +301,26 @@ export type ChatRequest = {
        */
       locale?: string | null;
     };
+
+type MessagingTurn = {
+  provider: MessagingProvider;
+  prepareAction: (argumentsJson: string) => Promise<string>;
+};
+
 type ChatOptions = {
-      /** Progress sink for the SSE endpoint (tool.start / tool.result). */
-      emit?: (event: string, data: Record<string, unknown>) => void;
-      /**
-       * Token sink for the SSE endpoint. When absent (the plain POST
-       * /chat/messages path) the turn behaves exactly as before — every round
-       * is buffered and only the complete answer is returned.
-       */
-      onToken?: (delta: string) => void;
-      /** Aborts provider generation when the requesting client disconnects. */
-      signal?: AbortSignal;
-      allowedTools?: ReadonlySet<string>;
-      freeChat?: boolean;
+  messaging?: MessagingTurn;
+  /** Progress sink for the SSE endpoint (tool.start / tool.result). */
+  emit?: (event: string, data: Record<string, unknown>) => void;
+  /**
+   * Token sink for the SSE endpoint. When absent (the plain POST
+   * /chat/messages path) the turn behaves exactly as before — every round
+   * is buffered and only the complete answer is returned.
+   */
+  onToken?: (delta: string) => void;
+  /** Aborts provider generation when the requesting client disconnects. */
+  signal?: AbortSignal;
+  allowedTools?: ReadonlySet<string>;
+  freeChat?: boolean;
   messageIds?: { user_message_id: string; assistant_message_id: string };
 };
 
@@ -575,7 +585,7 @@ export class ChatService {
       supabase
         .from("profiles")
         .select(
-          "country, major, school, degree, interests, skills, interested_countries, age",
+          "full_name, country, major, school, degree, interests, skills, interested_countries, age",
         )
         .eq("user_id", profileKey)
         .maybeSingle(),
@@ -597,6 +607,7 @@ export class ChatService {
         .limit(5),
     ]);
 
+    if (profile) profile.full_name = learnerName(profile.full_name);
     let topMatches = opportunityContext.slice(0, 5);
 
     // Agent turn: multi-round tool loop. Any failure degrades to the legacy
@@ -656,6 +667,7 @@ export class ChatService {
           onToken,
           signal: options?.signal,
           allowedTools: options?.allowedTools,
+          messaging: options?.messaging,
         });
       } catch (error) {
         if (isAbort(error, options?.signal)) throw error;
@@ -710,7 +722,10 @@ export class ChatService {
             locale,
           }),
           systemInstruction:
-            "You are Edutu Coach. Never mention model providers. Return concise JSON only.",
+            "You are Edutu Coach. Never mention model providers. Return concise JSON only." +
+            (options?.messaging
+              ? " This reply can offer advice or ask a question. Direct the learner to HELP for account actions. Do not claim to have changed their records."
+              : ""),
           responseMimeType: "application/json",
           temperature: 0.1,
           maxOutputTokens: 220,
@@ -1154,6 +1169,7 @@ ${input.message}`;
 
     const profileLines = profile
       ? [
+          ...(profile.full_name ? [`- Given name: ${profile.full_name}`] : []),
           `- Country: ${this.toSafeText(profile.country, "Not specified")}`,
           `- School: ${this.toSafeText(profile.school, "Not specified")}`,
           `- Course of study: ${this.toSafeText(profile.major, "Not specified")}`,
@@ -1274,6 +1290,7 @@ ${input.message}`;
     /** Aborts provider generation when the requesting client disconnects. */
     signal?: AbortSignal;
     allowedTools?: ReadonlySet<string>;
+    messaging?: MessagingTurn;
   }): Promise<AgentTurnOutcome> {
     throwIfAborted(input.signal);
     const memories = await this.coachTools
@@ -1337,7 +1354,13 @@ ${input.message}`;
         role: "system",
         content: input.allowedTools
           ? systemPrompt +
-            "\nThis is WhatsApp. Keep answers short and plain. Only claim an action happened when a tool confirms it. Account changes and paid documents use explicit chat commands. Suggest HELP if the user asks how."
+            "\nThis is a private Edutu chat. Keep replies short and plain. Use the given name naturally when greeting the learner. Only report actions confirmed by an Edutu tool." +
+            (input.messaging
+              ? " Use prepare_edutu_action for a requested Edutu action. Request one action at a time. Ask for missing details. Never invent a result number, record ID, or confirmation. Only the learner can send a confirmation or grant consent." +
+                (input.messaging.provider === "telegram"
+                  ? " New digital purchases are unavailable here. Do not propose checkout links."
+                  : "")
+              : "")
           : systemPrompt,
       },
       ...(currentFreeBudget() ? input.history.slice(-4).map(row => ({ ...row, content: row.content.slice(0, 400) })) : input.history).map(
@@ -1390,11 +1413,12 @@ ${input.message}`;
         feature: "chat.agent",
         userId: input.userId,
         messages,
-        tools: this.coachTools
-          .getDefinitions()
-          .filter(
-            (tool) => canUseTool(tool.name),
-          ),
+        tools: [
+          ...this.coachTools
+            .getDefinitions()
+            .filter((tool) => canUseTool(tool.name)),
+          ...(input.messaging ? [messagingActionTool] : []),
+        ],
         metadata: {
           source: "chat-agent",
           round,
@@ -1439,6 +1463,26 @@ ${input.message}`;
           return finish(result.text, true);
         }
         break;
+      }
+
+      if (
+        input.messaging &&
+        result.toolCalls.some((call) => call.name === messagingActionTool.name)
+      ) {
+        // Return the authoritative chat reply directly. A second model round must
+        // never turn a preview, a refused operation, or a question into a success.
+        if (result.toolCalls.length !== 1)
+          return finish("Which action would you like to take first?");
+        try {
+          return finish(
+            await input.messaging.prepareAction(result.toolCalls[0].arguments),
+          );
+        } catch (error) {
+          if (error instanceof HttpException) throw error;
+          throw new ServiceUnavailableException(
+            "The Edutu action could not be completed.",
+          );
+        }
       }
 
       if (!result.toolCalls.length) {
@@ -1949,6 +1993,17 @@ ${input.message}`;
       return String(value);
     }
     return fallback;
+  }
+
+  assessConfirmedFit(
+    userId: string,
+    profileUserId: string,
+    opportunityId: string,
+  ) {
+    return this.coachTools.assessOpportunityFit(
+      { userId, profileUserId, supabase: this.requireSupabase() },
+      { opportunity_id: opportunityId },
+    );
   }
 
   private requireSupabase(): SupabaseClient {

@@ -8,6 +8,7 @@ import { z } from "zod";
 import { CreatorService } from "../creator/creator.service";
 import { MarketplaceListingSchema } from "../creator/dto/creator.dto";
 import { MarketplaceCatalogService } from "../creator/marketplace-catalog.service";
+import type { MessagingProvider } from "../messaging/messaging-channel";
 import type { WhatsAppReply } from "./whatsapp-meta";
 import { WhatsAppStore, type Binding } from "./whatsapp-store";
 
@@ -45,6 +46,7 @@ export class WhatsAppMarketplaceService {
   async reply(
     text: string,
     binding: Binding | null,
+    provider: MessagingProvider = "whatsapp",
   ): Promise<WhatsAppReply | null> {
     if (!publicCommand.test(text) && !privateCommand.test(text)) return null;
     try {
@@ -72,7 +74,11 @@ export class WhatsAppMarketplaceService {
           text: [
             item.title.slice(0, 180) + " · " + priceLabel(item.price),
             item.description?.slice(0, 700),
-            item.soldOut ? "Sold out" : "Send ENROLL " + item.id,
+            item.soldOut
+              ? "Sold out"
+              : provider === "telegram" && item.price > 0
+                ? "Paid enrollment is unavailable in this chat."
+                : "Send ENROLL " + item.id,
           ]
             .filter(Boolean)
             .join("\n\n"),
@@ -108,6 +114,10 @@ export class WhatsAppMarketplaceService {
       const enroll = /^enroll\s+(\S+)$/i.exec(text);
       if (enroll && UUID.safeParse(enroll[1]).success) {
         const item = await this.marketplace.getPublic(enroll[1].toLowerCase());
+        if (provider === "telegram" && item.price > 0)
+          return {
+            text: "Paid enrollment is unavailable in this chat. Send MY ENROLLMENTS to access your existing items.",
+          };
         const proof = await this.store.requestAction(
           binding.binding_id,
           "enroll",
@@ -132,6 +142,8 @@ export class WhatsAppMarketplaceService {
             text: "That confirmation is invalid or expired. Reply MARKETPLACE to start again.",
           };
         }
+        if (provider === "telegram" && Number(action.action_text) !== 0)
+          return { text: "Paid enrollment is unavailable in this chat." };
         const enrollment = await this.creators.enrollInListing(
           binding.user_id,
           action.action_target_id,
