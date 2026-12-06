@@ -34,13 +34,36 @@ describe("AutoApplyWorker", () => {
   it("prepares drafts without invoking provider submission", async () => {
     const service = worker();
     const submit = jest.spyOn(service, "submitApproved");
-    const prepare = jest.spyOn(service, "process").mockResolvedValue(undefined);
+    const prepare = jest.spyOn(service, "process").mockResolvedValue(false);
 
     await service.runScheduledBatch();
     await service.runScheduledBatch();
 
     expect(submit).not.toHaveBeenCalled();
     expect(prepare).toHaveBeenCalledTimes(2);
+  });
+
+  it("processes a bounded configured batch in one scheduled tick", async () => {
+    process.env.AUTO_APPLY_WORKER_BATCH_SIZE = "3";
+    const service = worker();
+    const prepare = jest.spyOn(service, "process").mockResolvedValue(true);
+
+    await service.runScheduledBatch();
+
+    expect(prepare).toHaveBeenCalledTimes(3);
+  });
+
+  it("falls back to one job for invalid or excessive batch settings", async () => {
+    for (const value of ["0", "5", "2oops", "2.5"]) {
+      process.env.AUTO_APPLY_WORKER_BATCH_SIZE = value;
+      const service = worker();
+      const prepare = jest.spyOn(service, "process").mockResolvedValue(true);
+
+      await service.runScheduledBatch();
+
+      expect(prepare).toHaveBeenCalledTimes(1);
+      jest.restoreAllMocks();
+    }
   });
 
   it("shares the pending capability check across simultaneous starts and rechecks a later start", async () => {

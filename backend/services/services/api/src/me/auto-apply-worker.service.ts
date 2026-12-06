@@ -54,6 +54,14 @@ export function catalogFingerprint(primary: unknown, fallback?: unknown) {
 
 const handoffFingerprint = z.string().regex(/^[a-f0-9]{64}$/).optional().catch("");
 
+const maxWorkerBatchSize = 4;
+
+// One browser operation at a time. A provider deferral ends the batch early.
+function autoApplyWorkerBatchSize() {
+  const size = Number(process.env.AUTO_APPLY_WORKER_BATCH_SIZE ?? maxWorkerBatchSize);
+  return Number.isInteger(size) && size >= 1 && size <= maxWorkerBatchSize ? size : 1;
+}
+
 function validatedHandoff(url: unknown, fingerprint: string | undefined, expected: string | undefined) {
   const step = providerHandoffStepUrl(url);
   if (!step || (fingerprint !== undefined && fingerprint !== expected)) return [null, null] as const;
@@ -442,7 +450,10 @@ export class AutoApplyWorker {
       // Auto Apply prepares drafts only. The learner reviews the prepared
       // answers and submits on the provider's site. Keep recovery of any
       // legacy submission leases in the receipt reconciliation job below.
-      await this.process();
+      const batchSize = autoApplyWorkerBatchSize();
+      for (let index = 0; index < batchSize; index += 1) {
+        if (!await this.process()) break;
+      }
     } finally {
       this.batchRunning = false;
     }
@@ -586,7 +597,7 @@ export class AutoApplyWorker {
 
   async process() {
     const config = autoApplyProviderConfig();
-    if (!config || this.busy) return;
+    if (!config || this.busy) return false;
     const { endpoint, token, pilotIds } = config;
 
     this.busy = true;
@@ -633,7 +644,7 @@ export class AutoApplyWorker {
         [pilotIds],
       );
       const job = rows[0];
-      if (!job) return;
+      if (!job) return false;
 
       let result: PreparationResult;
       let nextStatementPending = false;
@@ -740,11 +751,11 @@ export class AutoApplyWorker {
 
       if (result === "mapping_changed") {
         await this.failChangedMapping(job.id, job.version, "running");
-        return;
+        return false;
       }
       if (typeof result === "string") {
         await this.deferProviderAttempt(job.id, job.version, "running", result);
-        return;
+        return false;
       }
       const [handoffUrl, fingerprint] = result?.state === "needs_input" && result.handoffRequired
         ? validatedHandoff(result.handoffUrl, result.handoffCatalogFingerprint, catalogFingerprint(job.catalogUrl, job.fallbackCatalogUrl))
@@ -792,6 +803,7 @@ export class AutoApplyWorker {
           statementRequestFailed && result?.state === "needs_input" && result.draftStatement === true,
         ],
       );
+      return Boolean(result) || nextStatementPending;
     } finally {
       this.busy = false;
     }
