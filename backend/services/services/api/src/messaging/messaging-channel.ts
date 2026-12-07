@@ -36,6 +36,11 @@ export interface MessagingChannel {
   key: string;
   appUrl: string;
   transport: ChatTransport;
+  sendApplicationUpdate?: (
+    recipient: string,
+    title: string,
+    status: string,
+  ) => Promise<string>;
   sendScheduledReminder?: (
     recipient: string,
     title: string,

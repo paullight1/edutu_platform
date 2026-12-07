@@ -127,7 +127,10 @@ export class ChatAutoApplyService {
             (stateNames[attempt.state] ?? "in your application tracker") +
             ". Check its progress with AUTO STATUS " +
             attempt.id +
-            ". You review and submit the final application on the provider’s website.",
+            ". You review and submit the final application on the provider’s website." +
+            (channel.sendApplicationUpdate
+              ? " Reply UPDATES ON for automatic WhatsApp status updates."
+              : ""),
         };
       }
       const n = start![1];

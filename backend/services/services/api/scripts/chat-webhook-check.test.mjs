@@ -202,3 +202,20 @@ test("Meta template setup is scoped, repeatable and distinguishes submitted, app
     /body parameters/,
   );
 });
+
+test("Meta verifies the optional application update utility template", async () => {
+  const meta = metaProvider();
+  const env = {
+    ...wa,
+    WHATSAPP_APPLICATION_UPDATE_TEMPLATE: "application_update",
+    WHATSAPP_APPLICATION_UPDATE_TEMPLATE_LANGUAGE: "en_US",
+  };
+  await whatsappSetup(["submit-templates", origin], env, meta.fetch);
+  const update = meta.templates.get("application_update");
+  assert.equal(update.category, "UTILITY");
+  assert.equal(update.components[0].example.body_text[0].length, 3);
+  for (const template of meta.templates.values()) template.status = "APPROVED";
+  assert.match(await whatsappSetup(["check", origin], env, meta.fetch), /application_update approved/);
+  update.components = [{ type: "BODY", text: "Updated {{1}} to {{2}}" }];
+  await assert.rejects(whatsappSetup(["check", origin], env, meta.fetch), /body parameters/);
+});

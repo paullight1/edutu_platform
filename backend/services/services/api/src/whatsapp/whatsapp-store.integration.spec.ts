@@ -1,3 +1,4 @@
+import { WhatsAppApplicationUpdates } from "./whatsapp-application-updates.service";
 import type { MeService } from "../me/me.service";
 import { callMediaConfig } from "./whatsapp-call-media";
 import {
@@ -87,6 +88,87 @@ integration("WhatsApp durable inbox and link on Postgres", () => {
     );
     return store.binding(key, who);
   }
+
+  it("delivers opted-in tracker and Auto Apply transitions once, and honors STOP before sending", async () => {
+    const binding = await link();
+    const app = randomUUID(),
+      opp = randomUUID(),
+      attempt = randomUUID();
+    const send = jest.fn().mockResolvedValue("wamid.update");
+    const channel = {
+      provider: "whatsapp",
+      key: phone,
+      sendApplicationUpdate: send,
+    } as unknown as MessagingChannel;
+    const config = { get: () => channel } as unknown as WhatsAppConfig;
+    const worker = new WhatsAppApplicationUpdates(config, store);
+    const other = new WhatsAppApplicationUpdates(config, store);
+    const settings = new WhatsAppRemindersService(
+      {} as MessagingChannels,
+      store,
+    );
+    await pool.query(
+      "insert into notification_preferences(user_id,quiet_hours) values ($1,$2)",
+      [user, { start: "00:00", end: "00:00" }],
+    );
+    await pool.query(
+      "insert into opportunities values($1,'Example Fellowship')",
+      [opp],
+    );
+    await pool.query(
+      "insert into opportunity_applications values($1,$2,$3,'draft')",
+      [app, auth, opp],
+    );
+    await pool.query(
+      "update opportunity_applications set status='submitted' where id=$1",
+      [app],
+    );
+    await worker.drain();
+    expect(send).not.toHaveBeenCalled();
+    await settings.settings(
+      channel,
+      { id: "on", sender, at: Date.now() - 1000, text: "UPDATES ON" },
+      binding,
+    );
+    await pool.query(
+      "update opportunity_applications set status='interview' where id=$1",
+      [app],
+    );
+    await pool.query(
+      "update opportunity_applications set status='interview' where id=$1",
+      [app],
+    );
+    await Promise.all([worker.drain(), other.drain()]);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(
+      sender,
+      "Example Fellowship",
+      "interview",
+    );
+    await pool.query(
+      "insert into private.auto_apply_attempts values ($1,$2,$3,'running')",
+      [attempt, app, auth],
+    );
+    await pool.query(
+      "update private.auto_apply_attempts set state='needs_review' where id=$1",
+      [attempt],
+    );
+    await worker.drain();
+    expect(send).toHaveBeenLastCalledWith(
+      sender,
+      "Example Fellowship",
+      "needs review",
+    );
+    await pool.query(
+      "update private.auto_apply_attempts set state='submitted' where id=$1",
+      [attempt],
+    );
+    await store.enqueue(phone, [
+      { id: "stop-updates", at: Date.now(), sender, text: "STOP" },
+    ]);
+    await worker.drain();
+    expect(send).toHaveBeenCalledTimes(2);
+  });
 
   it("resolves a follow-up, saves a zoned reminder once, and delivers it once across replicas", async () => {
     await pool.query(

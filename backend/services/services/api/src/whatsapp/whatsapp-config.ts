@@ -12,7 +12,9 @@ export class WhatsAppConfig {
     return number && /^[1-9]\d{6,14}$/.test(number) ? number : null;
   }
 
-  deadlineTemplate(kind: "DEADLINE" | "SCHEDULED_REMINDER" = "DEADLINE") {
+  deadlineTemplate(
+    kind: "DEADLINE" | "SCHEDULED_REMINDER" | "APPLICATION_UPDATE" = "DEADLINE",
+  ) {
     const name = process.env[`WHATSAPP_${kind}_TEMPLATE`]?.trim() ?? "";
     const language =
       process.env[`WHATSAPP_${kind}_TEMPLATE_LANGUAGE`]?.trim() ?? "";
@@ -43,6 +45,7 @@ export class WhatsAppConfig {
       return null;
     const transport = new MetaWhatsApp(version, phoneId, token);
     const template = this.deadlineTemplate();
+    const updates = this.deadlineTemplate("APPLICATION_UPDATE");
     const scheduled = this.deadlineTemplate("SCHEDULED_REMINDER");
     const appUrl = getPublicAppBaseUrl();
     return {
@@ -51,6 +54,14 @@ export class WhatsAppConfig {
       secret,
       verifyToken,
       appUrl,
+      sendApplicationUpdate: updates
+        ? (recipient: string, title: string, status: string) =>
+            transport.sendTemplate(recipient, updates.name, updates.language, [
+              title,
+              status,
+              appUrl + "/app/applications",
+            ])
+        : undefined,
       sendScheduledReminder: scheduled
         ? (recipient: string, title: string, id: string) =>
             transport.sendTemplate(

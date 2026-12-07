@@ -73,9 +73,10 @@ export class WhatsAppWorker {
     let reply = job.reply;
     let bindingId = job.binding_id;
     if (job.state === "queued") {
-      const control = /^(?:stop|reminders off|voice off|unlink)$/i.test(
-        job.payload?.text ?? "",
-      );
+      const control =
+        /^(?:stop|updates off|reminders off|voice off|unlink)$/i.test(
+          job.payload?.text ?? "",
+        );
       if (
         !job.payload ||
         (!control &&

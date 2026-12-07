@@ -19,6 +19,10 @@ export PGHOST="$test_dir" PGPORT=54633 PGUSER=edutu_chat_test PGDATABASE=edutu_w
 "$pg_bin/pg_ctl" -D "$test_dir/data" -l "$test_dir/postgres.log" -o "-k $test_dir -p $PGPORT -c listen_addresses='' -c unix_socket_permissions=0700" -w start > /dev/null
 "$pg_bin/createdb" "$PGDATABASE"
 "$pg_bin/psql" -X -v ON_ERROR_STOP=1 -q <<'SQL'
+create schema private;
+create table opportunities(id uuid primary key, title text);
+create table opportunity_applications(id uuid primary key, user_id text, opportunity_id uuid, status text);
+create table private.auto_apply_attempts(id uuid primary key, application_id uuid, owner_id text, state text);
 create role anon;
 create role authenticated;
 create table profiles (
@@ -32,7 +36,7 @@ create table profiles (
 create table notifications(id uuid primary key default gen_random_uuid(), user_id uuid, kind text, metadata jsonb, opened_at timestamp, dismissed_at timestamp, created_at timestamp default now());
 create table notification_preferences(user_id uuid primary key, quiet_hours jsonb, deadline_reminders boolean default true);
 SQL
-for migration in 20261206085900_chat_inbox_baseline 20261206090000_chat_assistant; do
+for migration in 20261206085900_chat_inbox_baseline 20261206090000_chat_assistant 20261207090000_whatsapp_application_updates; do
   "$pg_bin/psql" -X -q -v ON_ERROR_STOP=1 -f "supabase/migrations/$migration.sql"
 done
 export EDUTU_WHATSAPP_TEST_DB=1 DATABASE_POOL_MAX=2 DATABASE_SSL_REJECT_UNAUTHORIZED=true

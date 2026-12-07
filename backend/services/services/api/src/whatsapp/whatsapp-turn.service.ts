@@ -108,7 +108,14 @@ export class WhatsAppTurnService {
   ): Promise<WhatsAppReply> {
     const { key, appUrl } = channel;
     const text = message.text ?? "";
-    if (/^help$/i.test(text)) return { text: binding ? LINKED_HELP : HELP };
+    if (/^help$/i.test(text)) {
+      if (!binding) return { text: HELP };
+      return {
+        text: channel.sendApplicationUpdate
+          ? LINKED_HELP + "\nType UPDATES to manage WhatsApp application status updates."
+          : LINKED_HELP,
+      };
+    }
     if (
       binding &&
       /^(?:hi|hello|hey|start|good (?:morning|afternoon|evening))[.!?]?$/i.test(
@@ -241,7 +248,7 @@ export class WhatsAppTurnService {
               current,
             );
             if (
-              /^(?:confirm\b|link\b|unlink\b|stop$|accept cv$|voice (?:on|off)$|reminders (?:on|off)$)/i.test(
+              /^(?:confirm\b|link\b|unlink\b|stop$|accept cv$|voice (?:on|off)$|(?:updates|reminders) (?:on|off)$)/i.test(
                 command,
               )
             )

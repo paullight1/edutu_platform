@@ -36,6 +36,37 @@ export class WhatsAppRemindersService {
   ): Promise<WhatsAppReply | null> {
     const name = channel.provider === "telegram" ? "Telegram" : "WhatsApp";
     const text = message.text ?? "";
+    if (
+      channel.provider === "whatsapp" &&
+      /^updates(?: on| off)?$/i.test(text)
+    ) {
+      if (!binding) return { text: "Send LINK to manage application updates." };
+      if (/ off$/i.test(text))
+        return { text: "WhatsApp application status updates are off." };
+      if (!channel.sendApplicationUpdate)
+        return {
+          text: "Automatic updates are unavailable. Use AUTO STATUS with your attempt ID.",
+        };
+      if (/ on$/i.test(text)) {
+        const result = await pool.query(
+          `update edutu_whatsapp_accounts set updates_since=coalesce(updates_since,to_timestamp($2/1000.0))
+           where binding_id=$1 and (updates_stopped_at is null or updates_stopped_at<to_timestamp($2/1000.0))`,
+          [binding.binding_id, message.at],
+        );
+        return {
+          text: result.rowCount
+            ? "Application updates are on for this WhatsApp chat. Reply UPDATES OFF to stop."
+            : "Send UPDATES ON again to enable application updates.",
+        };
+      }
+      return {
+        text: "Reply UPDATES ON to receive changes to your tracked and Auto Apply applications, or UPDATES OFF to stop.",
+      };
+    }
+    if (channel.provider === "whatsapp" && /^stop$/i.test(text))
+      return {
+        text: "Application updates and reminders are off. Pending reminders were cancelled.",
+      };
     if (/^(stop|reminders off)$/i.test(text)) {
       // The signed webhook clears consent before acknowledging STOP.
       return {

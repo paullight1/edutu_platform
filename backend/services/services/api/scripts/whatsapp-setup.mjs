@@ -18,7 +18,11 @@ function checkComponents(template, required) {
   const tokens = [
     ...new Set(bodies[0].text.match(/\{\{[^}]*\}\}/g) ?? []),
   ].sort();
-  if (tokens.join(",") !== (required === 2 ? "{{1}},{{2}}" : "")) return false;
+  if (
+    tokens.join(",") !==
+    Array.from({ length: required }, (_, i) => "{{" + (i + 1) + "}}").join(",")
+  )
+    return false;
   return components.every((c) => {
     if (c.type === "BODY" || c.type === "FOOTER") return true;
     if (c.type === "HEADER")
@@ -182,11 +186,29 @@ export async function whatsappSetup(args, env, fetchImpl) {
     },
   ];
   if (
-    env.WHATSAPP_DEADLINE_TEMPLATE === env.WHATSAPP_SCHEDULED_REMINDER_TEMPLATE
+    env.WHATSAPP_APPLICATION_UPDATE_TEMPLATE ||
+    env.WHATSAPP_APPLICATION_UPDATE_TEMPLATE_LANGUAGE
+  ) {
+    if (
+      !/^[a-z0-9_]{1,512}$/.test(
+        env.WHATSAPP_APPLICATION_UPDATE_TEMPLATE || "",
+      ) ||
+      !/^[a-z]{2,3}(?:_[A-Z]{2})?$/.test(
+        env.WHATSAPP_APPLICATION_UPDATE_TEMPLATE_LANGUAGE || "",
+      )
+    )
+      throw new Error("Set the application update template name and language.");
+    definitions.push({
+      key: "APPLICATION_UPDATE",
+      params: 3,
+      text: "Your application for {{1}} changed to {{2}}. View your applications at {{3}}. Reply UPDATES OFF to stop these updates.",
+    });
+  }
+  if (
+    new Set(definitions.map((d) => env["WHATSAPP_" + d.key + "_TEMPLATE"]))
+      .size !== definitions.length
   )
-    throw new Error(
-      "Give the deadline digest and scheduled reminder different template names.",
-    );
+    throw new Error("Give each WhatsApp utility template a different name.");
   for (const definition of definitions) {
     const name = env["WHATSAPP_" + definition.key + "_TEMPLATE"];
     const language = env["WHATSAPP_" + definition.key + "_TEMPLATE_LANGUAGE"];
@@ -229,7 +251,11 @@ export async function whatsappSetup(args, env, fetchImpl) {
           body_text: [
             [
               "Example Fellowship",
-              "https://www.edutu.org/opportunities/00000000-0000-4000-8000-000000000001",
+              ...(definition.params === 3
+                ? ["needs review", "https://www.edutu.org/app/applications"]
+                : [
+                    "https://www.edutu.org/opportunities/00000000-0000-4000-8000-000000000001",
+                  ]),
             ],
           ],
         };

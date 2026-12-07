@@ -1,3 +1,4 @@
+import { WhatsAppApplicationUpdates } from "./whatsapp-application-updates.service";
 import { VoiceModule } from "../voice/voice.module";
 import { ScheduledRemindersService } from "../messaging/scheduled-reminders.service";
 import { ChatAutoApplyService } from "../messaging/chat-auto-apply.service";
@@ -60,6 +61,7 @@ import { WhatsAppWorker } from "./whatsapp-worker";
   ],
   controllers: [WhatsAppController, TelegramController],
   providers: [
+    WhatsAppApplicationUpdates,
     MessagingChannels,
     ScheduledRemindersService,
     ChatAutoApplyService,

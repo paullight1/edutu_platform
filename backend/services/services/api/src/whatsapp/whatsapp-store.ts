@@ -134,7 +134,7 @@ export class WhatsAppStore {
            )
          ), fresh as (
            select distinct on (r.id) r.*,
-             coalesce(lower(r.payload->>'text') in ('stop','reminders off','voice off','unlink'),false) as privacy
+             coalesce(lower(r.payload->>'text') in ('stop','updates off','reminders off','voice off','unlink'),false) as privacy
            from resolved r where not exists (
              select 1 from edutu_whatsapp_inbox i where i.phone_id=$1 and i.message_id=r.id
            ) order by r.id,r.at
@@ -159,11 +159,14 @@ export class WhatsAppStore {
            on conflict (phone_id, message_id) do nothing
            returning sender, message_at, payload, received_binding_id
          ), stops as (
-           select sender, received_binding_id, max(message_at) as stopped_at from inserted
-           where lower(payload->>'text') in ('stop', 'reminders off')
+           select sender, received_binding_id, max(message_at) filter (where lower(payload->>'text') in ('stop','reminders off')) as stopped_at,
+             max(message_at) filter (where lower(payload->>'text') in ('stop','updates off')) as updates_off from inserted
+           where lower(payload->>'text') in ('stop', 'reminders off','updates off')
            group by sender, received_binding_id
          )
          update edutu_whatsapp_accounts a set
+           updates_stopped_at=greatest(a.updates_stopped_at,stops.updates_off),
+           updates_since=case when a.updates_since <= stops.updates_off then null else a.updates_since end,
            reminders_stopped_at=greatest(a.reminders_stopped_at, stops.stopped_at),
            reminders_opted_in_at=case when a.reminders_opted_in_at <= stops.stopped_at
              then null else a.reminders_opted_in_at end
