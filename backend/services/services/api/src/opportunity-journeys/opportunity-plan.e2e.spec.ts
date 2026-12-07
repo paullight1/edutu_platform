@@ -52,7 +52,12 @@ describe("My Plan HTTP → PostgreSQL lifecycle", () => {
     await database.exec(functionSql);
     await applyOpportunityJourneyMigration(database);
     await database.exec("create role service_role");
-    await database.exec(await readFile("supabase/migrations/20261204090200_first_save_preparation_cohort.sql", "utf8"));
+    await database.exec(
+      await readFile(
+        "supabase/migrations/20261204090200_first_save_preparation_cohort.sql",
+        "utf8",
+      ),
+    );
     const connection = drizzle(database, { schema });
     const repository = new OpportunityJourneyOperationsRepository(connection);
     const intent = {
@@ -85,36 +90,72 @@ describe("My Plan HTTP → PostgreSQL lifecycle", () => {
     // PostgreSQL database as the journey API. The real SDK builds each request.
     const client = createClient("http://fixture.invalid", "fixture", {
       auth: { persistSession: false, autoRefreshToken: false },
-      global: { fetch: async (input, init) => {
-        const url = new URL(String(input));
-        const body = init?.body ? JSON.parse(String(init.body)) : {};
-        if (url.pathname.endsWith("/opportunity_journey_events") && init?.method === "POST") {
-          await database.query(`insert into opportunity_journey_events(user_id, source, event_type, idempotency_key, metadata)
+      global: {
+        fetch: async (input, init) => {
+          const url = new URL(String(input));
+          const body = init?.body ? JSON.parse(String(init.body)) : {};
+          if (
+            url.pathname.endsWith("/opportunity_journey_events") &&
+            init?.method === "POST"
+          ) {
+            await database.query(
+              `insert into opportunity_journey_events(user_id, source, event_type, idempotency_key, metadata)
             values ($1,$2,$3,$4,$5) on conflict (user_id,idempotency_key) do nothing`,
-            [body.user_id, body.source, body.event_type, body.idempotency_key, JSON.stringify(body.metadata)]);
-          return new Response(null, { status: 201 });
-        }
-        if (url.pathname.endsWith("/opportunity_bookmarks")) {
-          if (init?.method === "POST") {
-            expect(url.searchParams.get("on_conflict")).toBe("user_id,opportunity_id");
-            const result = await database.query(`insert into opportunity_bookmarks
+              [
+                body.user_id,
+                body.source,
+                body.event_type,
+                body.idempotency_key,
+                JSON.stringify(body.metadata),
+              ],
+            );
+            return new Response(null, { status: 201 });
+          }
+          if (url.pathname.endsWith("/opportunity_bookmarks")) {
+            if (init?.method === "POST") {
+              expect(url.searchParams.get("on_conflict")).toBe(
+                "user_id,opportunity_id",
+              );
+              const result = await database.query(
+                `insert into opportunity_bookmarks
               (user_id,opportunity_id,saved_at,source_platform,onboarding_variant) values ($1,$2,$3,$4,$5)
               on conflict(user_id,opportunity_id) do update set saved_at=excluded.saved_at returning *`,
-              [body.user_id, body.opportunity_id, body.saved_at, body.source_platform, body.onboarding_variant]);
-            return Response.json(result.rows[0], { status: 201 });
+                [
+                  body.user_id,
+                  body.opportunity_id,
+                  body.saved_at,
+                  body.source_platform,
+                  body.onboarding_variant,
+                ],
+              );
+              return Response.json(result.rows[0], { status: 201 });
+            }
+            const filter = url.searchParams
+              .get("user_id")
+              ?.replace(/^eq\./, "");
+            const result = await database.query(
+              "select * from opportunity_bookmarks where user_id=$1",
+              [filter],
+            );
+            return Response.json(result.rows);
           }
-          const filter = url.searchParams.get("user_id")?.replace(/^eq\./, "");
-          const result = await database.query("select * from opportunity_bookmarks where user_id=$1", [filter]);
-          return Response.json(result.rows);
-        }
-        if (url.pathname.endsWith("/opportunities") && url.searchParams.has("id")) {
-          const result = await database.query("select * from opportunities where id=$1", [opportunityId]);
-          return Response.json(result.rows);
-        }
-        throw new Error("Unexpected request in bookmark integration fixture");
-      } },
+          if (
+            url.pathname.endsWith("/opportunities") &&
+            url.searchParams.has("id")
+          ) {
+            const result = await database.query(
+              "select * from opportunities where id=$1",
+              [opportunityId],
+            );
+            return Response.json(result.rows);
+          }
+          throw new Error("Unexpected request in bookmark integration fixture");
+        },
+      },
     });
-    const me = Object.assign(Object.create(MeService.prototype), { supabase: client });
+    const me = Object.assign(Object.create(MeService.prototype), {
+      supabase: client,
+    });
     const module = await Test.createTestingModule({
       controllers: [OpportunityJourneysController, MeController],
       providers: [
@@ -150,16 +191,27 @@ describe("My Plan HTTP → PostgreSQL lifecycle", () => {
 
   it("saves, prepares, confirms, records outcomes, reloads and isolates another account", async () => {
     const http = request(app.getHttpServer());
-    await http.post("/me/onboarding/exposure").send({ variant: "quick" }).expect(201);
+    await http
+      .post("/me/onboarding/exposure")
+      .send({ variant: "quick" })
+      .expect(201);
     const bookmark = `/me/opportunities/${opportunityId}/bookmark`;
     // The first response is retried on reconnect. Both clients use the same
     // authenticated API and only the first confirmed save enters the cohort.
     for (let i = 0; i < 2; i++) {
-      await http.post(bookmark).send({ platform: "mobile", onboardingVariant: "quick" }).expect(201);
+      await http
+        .post(bookmark)
+        .send({ platform: "mobile", onboardingVariant: "quick" })
+        .expect(201);
     }
     const webSaved = await http.get("/me/opportunities/bookmarks").expect(200);
-    expect(webSaved.body).toMatchObject([{ opportunity_id: opportunityId, opportunity_title: "Test scholarship" }]);
-    const otherBookmarks = await http.get("/me/opportunities/bookmarks").set("x-test-user", "user_someone_else").expect(200);
+    expect(webSaved.body).toMatchObject([
+      { opportunity_id: opportunityId, opportunity_title: "Test scholarship" },
+    ]);
+    const otherBookmarks = await http
+      .get("/me/opportunities/bookmarks")
+      .set("x-test-user", "user_someone_else")
+      .expect(200);
     expect(otherBookmarks.body).toEqual([]);
     const create = {
       opportunityId,
@@ -211,14 +263,23 @@ describe("My Plan HTTP → PostgreSQL lifecycle", () => {
         .expect(200);
       expect(repeated.body.journey.version).toBe(view.journey.version);
     }
-    const firstSave = await database.query(`select source, metadata->>'onboardingVariant' as variant from opportunity_journey_events
-      where event_type = 'first_bookmark_saved' and user_id = (select user_id from user_opportunity_journeys where id = $1)`, [id]);
+    const firstSave = await database.query(
+      `select source, metadata->>'onboardingVariant' as variant from opportunity_journey_events
+      where event_type = 'first_bookmark_saved' and user_id = (select user_id from user_opportunity_journeys where id = $1)`,
+      [id],
+    );
     expect(firstSave.rows).toEqual([{ source: "mobile", variant: "quick" }]);
-    const required = await database.query(`select id from opportunity_journey_events
-      where journey_id = $1 and event_type = 'task_completed' and metadata->>'required' = 'true'`, [id]);
+    const required = await database.query(
+      `select id from opportunity_journey_events
+      where journey_id = $1 and event_type = 'task_completed' and metadata->>'required' = 'true'`,
+      [id],
+    );
     expect(required.rows.length).toBeGreaterThan(0);
     // The cohort only matures after the learner has had a full seven days.
-    expect((await database.query("select * from first_save_preparation_cohorts")).rows).toEqual([]);
+    expect(
+      (await database.query("select * from first_save_preparation_cohorts"))
+        .rows,
+    ).toEqual([]);
     expect(view.journey.state).toBe("ready_to_apply");
     response = await http
       .post(`/me/opportunity-journeys/${id}/application-opened`)
@@ -293,13 +354,23 @@ describe("My Plan HTTP → PostgreSQL lifecycle", () => {
   }, 60000);
   it("includes exposed non-savers and counts only required tasks within the mature seven-day window", async () => {
     const learner = (i: number) => `820477f8-693a-4000-8000-00000000000${i}`;
-    const event = async (i: number, kind: string, key: string, ageHours: number, metadata: object) =>
-      database.query(`insert into opportunity_journey_events
+    const event = async (
+      i: number,
+      kind: string,
+      key: string,
+      ageHours: number,
+      metadata: object,
+    ) =>
+      database.query(
+        `insert into opportunity_journey_events
         (user_id, source, event_type, idempotency_key, created_at, metadata)
         values ($1, 'mobile', $2, $3, now() - $4 * interval '1 hour', $5::jsonb)`,
-        [learner(i), kind, key, ageHours, JSON.stringify(metadata)]);
+        [learner(i), kind, key, ageHours, JSON.stringify(metadata)],
+      );
     for (const i of [1, 2, 3]) {
-      await event(i, "onboarding_exposed", "mobile_quick_onboarding_v1", 240, { variant: "control" });
+      await event(i, "onboarding_exposed", "mobile_quick_onboarding_v1", 240, {
+        variant: "control",
+      });
     }
     for (const i of [1, 2]) {
       await event(i, "first_bookmark_saved", "first_bookmark_saved", 200, {});
@@ -308,12 +379,31 @@ describe("My Plan HTTP → PostgreSQL lifecycle", () => {
     await event(1, "task_completed", "second", 49, { required: true });
     await event(2, "task_completed", "optional", 150, { required: false });
     await event(2, "task_completed", "late", 28, { required: true });
-    await event(4, "onboarding_exposed", "mobile_quick_onboarding_v1", 48, { variant: "quick" });
-    await event(4, "first_bookmark_saved", "first_bookmark_saved", 44, { onboardingVariant: "quick" });
-    expect((await database.query("select * from mobile_onboarding_first_save_cohorts")).rows)
-      .toEqual([{ variant: "control", exposed: 3, first_savers_in_seven_days: 2 }]);
-    expect((await database.query("select * from first_save_preparation_cohorts")).rows)
-      .toEqual([{ platform: "mobile", variant: "control", first_savers: 2, completed_in_seven_days: 1 }]);
+    await event(4, "onboarding_exposed", "mobile_quick_onboarding_v1", 48, {
+      variant: "quick",
+    });
+    await event(4, "first_bookmark_saved", "first_bookmark_saved", 44, {
+      onboardingVariant: "quick",
+    });
+    expect(
+      (
+        await database.query(
+          "select * from mobile_onboarding_first_save_cohorts",
+        )
+      ).rows,
+    ).toEqual([
+      { variant: "control", exposed: 3, first_savers_in_seven_days: 2 },
+    ]);
+    expect(
+      (await database.query("select * from first_save_preparation_cohorts"))
+        .rows,
+    ).toEqual([
+      {
+        platform: "mobile",
+        variant: "control",
+        first_savers: 2,
+        completed_in_seven_days: 1,
+      },
+    ]);
   });
-
 });

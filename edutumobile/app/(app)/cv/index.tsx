@@ -678,10 +678,10 @@ export default function CVBuilderScreen() {
 
     // Event-handler refresh: re-raise the loader before refetching (setState
     // in an event handler is fine).
-    const reloadData = useCallback(() => {
+    const reloadData = () => {
         setIsLoading(true);
         return loadData();
-    }, [loadData]);
+    };
 
     useEffect(() => {
         if (user) {

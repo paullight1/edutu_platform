@@ -1,3 +1,4 @@
+import { AutoApplyLaunchService } from "./auto-apply-launch.service";
 import { AutoApplyActivityService } from "./auto-apply-activity.service";
 import { AutoApplyAdminController } from "./auto-apply-admin.controller";
 import { AutoApplyWorker } from "./auto-apply-worker.service";
@@ -27,8 +28,9 @@ import { ApplicationListService } from "./application-list.service";
     ApplicationHistoryService,
     ApplicationListService,
     AutoApplyWorker,
+    AutoApplyLaunchService,
     AutoApplyActivityService,
   ],
-  exports: [MeService, ApplicationHistoryService],
+  exports: [MeService, AutoApplyLaunchService, ApplicationHistoryService],
 })
 export class MeModule {}

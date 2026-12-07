@@ -83,16 +83,32 @@ export class OpportunitiesController {
   @Public()
   @Get("catalog/archive")
   @Throttle({ default: { limit: 60, ttl: 60000 } })
-  async archive(@Res({ passthrough: true }) response: Response,
-    @Query("page") rawPage = "1", @Query("category") category?: string, @Query("q") q = "") {
+  async archive(
+    @Res({ passthrough: true }) response: Response,
+    @Query("page") rawPage = "1",
+    @Query("category") category?: string,
+    @Query("q") q = "",
+  ) {
     const page = Number(rawPage);
-    if (!Number.isSafeInteger(page) || page < 1 || page > 100000 ||
-        typeof q !== "string" || q.length > 200 ||
-        (category !== undefined && typeof category !== "string")) {
+    if (
+      !Number.isSafeInteger(page) ||
+      page < 1 ||
+      page > 100000 ||
+      typeof q !== "string" ||
+      q.length > 200 ||
+      (category !== undefined && typeof category !== "string")
+    ) {
       throw new BadRequestException("Invalid archive query");
     }
-    const result = await this.opportunitiesService.publicArchivePage(page, category, q);
-    response.setHeader("Cache-Control", "public, max-age=30, stale-while-revalidate=120");
+    const result = await this.opportunitiesService.publicArchivePage(
+      page,
+      category,
+      q,
+    );
+    response.setHeader(
+      "Cache-Control",
+      "public, max-age=30, stale-while-revalidate=120",
+    );
     return result;
   }
 

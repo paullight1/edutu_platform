@@ -116,7 +116,7 @@ const CoachPage = lazy(() => import("./features/ai-coach/CoachPage"));
 const CoachSheet = lazy(() => import("./features/ai-coach/CoachSheet"));
 const CvPage = lazy(() => import("./features/cv/CvPage"));
 const DocumentsPage = lazy(() => import("./features/documents/DocumentsPage"));
-const WhatsAppSettingsPage = lazy(() => import("./components/WhatsAppSettingsPage"));
+const MessagingSettingsPage = lazy(() => import("./components/MessagingSettingsPage"));
 const SavedSearchesPage = lazy(() => import("./features/saved-searches/SavedSearchesPage"));
 const GoalsPage = lazy(() => import("./features/goals/GoalsPage"));
 const CopilotPage = lazy(() => import("./features/copilot/CopilotPage"));
@@ -886,7 +886,11 @@ function App() {
           />
           <Route
             path="/whatsapp"
-            element={<ProtectedRoute><WhatsAppSettingsPage /></ProtectedRoute>}
+            element={<ProtectedRoute><MessagingSettingsPage channel="whatsapp" /></ProtectedRoute>}
+          />
+          <Route
+            path="/telegram"
+            element={<ProtectedRoute><MessagingSettingsPage channel="telegram" /></ProtectedRoute>}
           />
           <Route
             path="/settings"

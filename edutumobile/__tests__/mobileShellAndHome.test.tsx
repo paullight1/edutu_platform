@@ -273,6 +273,8 @@ type Opportunity = {
   benefits: string[];
   applicationProcess: string[];
   match: number;
+  eligibilityStatus: 'matched';
+  eligibilityPolicy: 'profile_checked_v1';
   createdAt: string;
   updatedAt: string;
 };
@@ -291,6 +293,8 @@ const testOpportunities: Opportunity[] = [
     benefits: [],
     applicationProcess: [],
     match: 95,
+    eligibilityStatus: 'matched',
+    eligibilityPolicy: 'profile_checked_v1',
     createdAt: '2026-06-22T00:00:00.000Z',
     updatedAt: '2026-06-22T00:00:00.000Z',
   },
@@ -307,6 +311,8 @@ const testOpportunities: Opportunity[] = [
     benefits: [],
     applicationProcess: [],
     match: 82,
+    eligibilityStatus: 'matched',
+    eligibilityPolicy: 'profile_checked_v1',
     createdAt: '2026-06-22T00:00:00.000Z',
     updatedAt: '2026-06-22T00:00:00.000Z',
   },

@@ -5,7 +5,7 @@ import { AutoApplyWorker } from "./auto-apply-worker.service";
 import { createHash } from "node:crypto";
 
 jest.mock("../db", () => ({ pool: { query: jest.fn() } }));
-const query = jest.mocked(pool.query);
+const query = jest.spyOn(pool, "query");
 const mappingRevision = "a".repeat(64);
 const destinationHost = "provider.example";
 const ai = { generateJson: jest.fn() };
@@ -44,20 +44,40 @@ describe("AutoApplyWorker", () => {
   });
 
   it("shares the pending capability check across simultaneous starts and rechecks a later start", async () => {
-    process.env.AUTO_APPLY_PROVIDER_CAPABILITIES_URL = "https://provider.example/capabilities";
+    process.env.AUTO_APPLY_PROVIDER_CAPABILITIES_URL =
+      "https://provider.example/capabilities";
     const service = worker();
     let respond!: (response: Response) => void;
-    const fetchMock = jest.spyOn(global, "fetch")
-      .mockReturnValueOnce(new Promise(resolve => { respond = resolve; }))
+    const fetchMock = jest
+      .spyOn(global, "fetch")
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          respond = resolve;
+        }),
+      )
       .mockResolvedValueOnce(new Response(null, { status: 503 }));
     const catalog = "https://opportunity.example/fellowship";
     const matched = service.supportsOpportunity("pilot", true, catalog);
-    const mismatched = service.supportsOpportunity("pilot", true, catalog + "/different");
+    const mismatched = service.supportsOpportunity(
+      "pilot",
+      true,
+      catalog + "/different",
+    );
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    respond(Response.json({ status: "ready", opportunityId: "pilot",
-      catalogFingerprint: createHash("sha256").update(catalog).digest("hex") }));
-    await expect(Promise.all([matched, mismatched])).resolves.toEqual([true, false]);
-    await expect(service.supportsOpportunity("pilot", true, catalog)).resolves.toBe(false);
+    respond(
+      Response.json({
+        status: "ready",
+        opportunityId: "pilot",
+        catalogFingerprint: createHash("sha256").update(catalog).digest("hex"),
+      }),
+    );
+    await expect(Promise.all([matched, mismatched])).resolves.toEqual([
+      true,
+      false,
+    ]);
+    await expect(
+      service.supportsOpportunity("pilot", true, catalog),
+    ).resolves.toBe(false);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -87,74 +107,185 @@ describe("AutoApplyWorker", () => {
   });
 
   it("compares each catalog link even when the provider capability is cached", async () => {
-    process.env.AUTO_APPLY_PROVIDER_CAPABILITIES_URL = "https://provider.example/capabilities";
+    process.env.AUTO_APPLY_PROVIDER_CAPABILITIES_URL =
+      "https://provider.example/capabilities";
     const approved = "https://catalog.example/application?cycle=2027";
-    const fetchMock = jest.spyOn(global, "fetch").mockResolvedValueOnce(Response.json({
-      status: "ready", opportunityId: "pilot",
-      catalogFingerprint: createHash("sha256").update(approved).digest("hex"),
-    }));
+    const fetchMock = jest.spyOn(global, "fetch").mockResolvedValueOnce(
+      Response.json({
+        status: "ready",
+        opportunityId: "pilot",
+        catalogFingerprint: createHash("sha256").update(approved).digest("hex"),
+      }),
+    );
     const service = worker();
-    await expect(service.supportsOpportunity("pilot", false, approved + "#details")).resolves.toBe(true);
-    await expect(service.supportsOpportunity("pilot", false, "https://catalog.example/application?cycle=2028")).resolves.toBe(false);
-    await expect(service.supportsOpportunity("pilot", false, undefined, approved)).resolves.toBe(true);
+    await expect(
+      service.supportsOpportunity("pilot", false, approved + "#details"),
+    ).resolves.toBe(true);
+    await expect(
+      service.supportsOpportunity(
+        "pilot",
+        false,
+        "https://catalog.example/application?cycle=2028",
+      ),
+    ).resolves.toBe(false);
+    await expect(
+      service.supportsOpportunity("pilot", false, undefined, approved),
+    ).resolves.toBe(true);
     await expect(service.supportsOpportunity("pilot")).resolves.toBe(false);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("accepts a verified form or a bound learner handoff and rejects stale preflight results", async () => {
-    process.env.AUTO_APPLY_PROVIDER_VERIFY_URL = "https://provider.example/verify/";
+    process.env.AUTO_APPLY_PROVIDER_VERIFY_URL =
+      "https://provider.example/verify/";
     const catalogUrl = "https://catalog.example/apply";
-    const catalogFingerprint = createHash("sha256").update(catalogUrl).digest("hex");
-    const fetchMock = jest.spyOn(global, "fetch")
-      .mockResolvedValueOnce(Response.json({ status: "verified", opportunityId: "pilot", mappingRevision, catalogFingerprint }))
-      .mockResolvedValueOnce(Response.json({ code: "provider_handoff", opportunityId: "pilot", catalogFingerprint }, { status: 409 }))
-      .mockResolvedValueOnce(Response.json({ code: "provider_handoff", opportunityId: "pilot", catalogFingerprint }, { status: 409 }))
-      .mockResolvedValueOnce(Response.json({ code: "mapping_changed" }, { status: 409 }))
-      .mockResolvedValueOnce(Response.json({ code: "provider_busy" }, { status: 503 }));
+    const catalogFingerprint = createHash("sha256")
+      .update(catalogUrl)
+      .digest("hex");
+    const fetchMock = jest
+      .spyOn(global, "fetch")
+      .mockResolvedValueOnce(
+        Response.json({
+          status: "verified",
+          opportunityId: "pilot",
+          mappingRevision,
+          catalogFingerprint,
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json(
+          {
+            code: "provider_handoff",
+            opportunityId: "pilot",
+            catalogFingerprint,
+          },
+          { status: 409 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        Response.json(
+          {
+            code: "provider_handoff",
+            opportunityId: "pilot",
+            catalogFingerprint,
+          },
+          { status: 409 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ code: "mapping_changed" }, { status: 409 }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ code: "provider_busy" }, { status: 503 }),
+      );
     const service = worker();
 
-    await expect(service.verifyOpportunityForm("pilot", catalogUrl, null, true)).resolves.toBe(true);
-    await expect(service.verifyOpportunityForm("pilot", catalogUrl, null, true)).resolves.toBe(true);
-    await expect(service.verifyOpportunityForm("pilot", catalogUrl + "?changed=1", null)).resolves.toBe(false);
-    await expect(service.verifyOpportunityForm("pilot", catalogUrl, null, true)).resolves.toBe(false);
-    await expect(service.verifyOpportunityForm("pilot", catalogUrl, null, true)).resolves.toBe(false);
-    expect(fetchMock).toHaveBeenCalledWith("https://provider.example/verify/pilot", expect.objectContaining({
-      redirect: "error", headers: { Authorization: "Bearer test-token" },
-    }));
+    await expect(
+      service.verifyOpportunityForm("pilot", catalogUrl, null, true),
+    ).resolves.toBe(true);
+    await expect(
+      service.verifyOpportunityForm("pilot", catalogUrl, null, true),
+    ).resolves.toBe(true);
+    await expect(
+      service.verifyOpportunityForm("pilot", catalogUrl + "?changed=1", null),
+    ).resolves.toBe(false);
+    await expect(
+      service.verifyOpportunityForm("pilot", catalogUrl, null, true),
+    ).resolves.toBe(false);
+    await expect(
+      service.verifyOpportunityForm("pilot", catalogUrl, null, true),
+    ).resolves.toBe(false);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://provider.example/verify/pilot",
+      expect.objectContaining({
+        redirect: "error",
+        headers: { Authorization: "Bearer test-token" },
+      }),
+    );
     expect(fetchMock.mock.calls[0]?.[1]).not.toHaveProperty("body");
     process.env.AUTO_APPLY_PROVIDER_VERIFY_URL = "https://other.example/verify";
-    await expect(service.verifyOpportunityForm("pilot", catalogUrl, null)).resolves.toBe(false);
+    await expect(
+      service.verifyOpportunityForm("pilot", catalogUrl, null),
+    ).resolves.toBe(false);
     expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 
   it("fails closed without verification and requires a catalog binding before a fresh start", async () => {
     const service = worker();
     delete process.env.AUTO_APPLY_PROVIDER_VERIFY_URL;
-    await expect(service.verifyOpportunityForm("pilot", "https://catalog.example/apply", null)).resolves.toBe(false);
+    await expect(
+      service.verifyOpportunityForm(
+        "pilot",
+        "https://catalog.example/apply",
+        null,
+      ),
+    ).resolves.toBe(false);
 
-    process.env.AUTO_APPLY_PROVIDER_VERIFY_URL = "https://provider.example/verify";
-    jest.spyOn(global, "fetch").mockResolvedValue(Response.json({
-      status: "verified", opportunityId: "pilot", mappingRevision,
-    }));
-    await expect(service.verifyOpportunityForm("pilot", "https://catalog.example/apply", null)).resolves.toBe(false);
-    await expect(service.verifyOpportunityForm("pilot", "https://catalog.example/apply", null, true)).resolves.toBe(false);
+    process.env.AUTO_APPLY_PROVIDER_VERIFY_URL =
+      "https://provider.example/verify";
+    jest.spyOn(global, "fetch").mockResolvedValue(
+      Response.json({
+        status: "verified",
+        opportunityId: "pilot",
+        mappingRevision,
+      }),
+    );
+    await expect(
+      service.verifyOpportunityForm(
+        "pilot",
+        "https://catalog.example/apply",
+        null,
+      ),
+    ).resolves.toBe(false);
+    await expect(
+      service.verifyOpportunityForm(
+        "pilot",
+        "https://catalog.example/apply",
+        null,
+        true,
+      ),
+    ).resolves.toBe(false);
   });
 
   it("shares an in-flight bound check between discovery and start without caching a provider outage", async () => {
-    process.env.AUTO_APPLY_PROVIDER_VERIFY_URL = "https://provider.example/verify";
+    process.env.AUTO_APPLY_PROVIDER_VERIFY_URL =
+      "https://provider.example/verify";
     const catalogUrl = "https://catalog.example/apply";
-    const catalogFingerprint = createHash("sha256").update(catalogUrl).digest("hex");
+    const catalogFingerprint = createHash("sha256")
+      .update(catalogUrl)
+      .digest("hex");
     let finish!: (response: Response) => void;
-    const pending = new Promise<Response>(resolve => { finish = resolve; });
-    const fetchMock = jest.spyOn(global, "fetch").mockReturnValueOnce(pending)
-      .mockResolvedValueOnce(Response.json({ status: "verified", opportunityId: "pilot", mappingRevision, catalogFingerprint }));
+    const pending = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const fetchMock = jest
+      .spyOn(global, "fetch")
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(
+        Response.json({
+          status: "verified",
+          opportunityId: "pilot",
+          mappingRevision,
+          catalogFingerprint,
+        }),
+      );
     const service = worker();
     const discovery = service.verifyOpportunityForm("pilot", catalogUrl, null);
-    const start = service.verifyOpportunityForm("pilot", catalogUrl, null, true);
+    const start = service.verifyOpportunityForm(
+      "pilot",
+      catalogUrl,
+      null,
+      true,
+    );
     expect(fetchMock).toHaveBeenCalledTimes(1);
     finish(Response.json({ code: "provider_busy" }, { status: 503 }));
-    await expect(Promise.all([discovery, start])).resolves.toEqual([false, false]);
-    await expect(service.verifyOpportunityForm("pilot", catalogUrl, null)).resolves.toBe(true);
+    await expect(Promise.all([discovery, start])).resolves.toEqual([
+      false,
+      false,
+    ]);
+    await expect(
+      service.verifyOpportunityForm("pilot", catalogUrl, null),
+    ).resolves.toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -198,10 +329,14 @@ describe("AutoApplyWorker", () => {
     );
     await worker().process();
     expect(
-      JSON.parse(fetchMock.mock.calls[0]![1]!.body as string),
+      JSON.parse(fetchMock.mock.calls[0][1]!.body as string),
     ).toMatchObject({
       answers,
-      contact: { name: "Example Learner", email: "learner@example.test", phone: "+234 800 555 0100" },
+      contact: {
+        name: "Example Learner",
+        email: "learner@example.test",
+        phone: "+234 800 555 0100",
+      },
     });
     expect(query).toHaveBeenNthCalledWith(
       2,
@@ -323,34 +458,67 @@ describe("AutoApplyWorker", () => {
   });
 
   it("records a changed form during preparation so the learner can continue on the portal", async () => {
-    query.mockResolvedValueOnce({ rows: [{ id: "attempt", version: 4 }] } as never);
+    query.mockResolvedValueOnce({
+      rows: [{ id: "attempt", version: 4 }],
+    } as never);
     query.mockResolvedValueOnce({ rows: [] } as never);
-    jest.spyOn(global, "fetch").mockResolvedValue(
-      Response.json({ code: "mapping_changed" }, { status: 409 }),
-    );
+    jest
+      .spyOn(global, "fetch")
+      .mockResolvedValue(
+        Response.json({ code: "mapping_changed" }, { status: 409 }),
+      );
     await worker().process();
     expect(query).toHaveBeenNthCalledWith(
-      2, expect.stringContaining("failure_reason = 'mapping_changed'"),
+      2,
+      expect.stringContaining("failure_reason = 'mapping_changed'"),
       ["attempt", 4, "running"],
     );
     expect(query).toHaveBeenCalledTimes(2);
   });
 
   it("stores a CV request for the existing attempt", async () => {
-    query.mockResolvedValueOnce({ rows: [{ id: "attempt", version: 4 }] } as never);
+    query.mockResolvedValueOnce({
+      rows: [{ id: "attempt", version: 4 }],
+    } as never);
     query.mockResolvedValueOnce({ rows: [] } as never);
-    jest.spyOn(global, "fetch").mockResolvedValue(Response.json({
-      state: "needs_input", question: "Choose your CV.", cvRequested: true,
-    }));
+    jest.spyOn(global, "fetch").mockResolvedValue(
+      Response.json({
+        state: "needs_input",
+        question: "Choose your CV.",
+        cvRequested: true,
+      }),
+    );
     await worker().process();
     expect(query).toHaveBeenNthCalledWith(
-      2, expect.stringContaining("question_cv = $12"),
-      ["attempt", 4, "needs_input", "Choose your CV.", null, null, null, null, false, null, false, true, null, false, null, null, null, false, false],
+      2,
+      expect.stringContaining("question_cv = $12"),
+      [
+        "attempt",
+        4,
+        "needs_input",
+        "Choose your CV.",
+        null,
+        null,
+        null,
+        null,
+        false,
+        null,
+        false,
+        true,
+        null,
+        false,
+        null,
+        null,
+        null,
+        false,
+        false,
+      ],
     );
   });
 
   it("never submits a reviewed application to a provider", async () => {
-    process.env.AUTO_APPLY_PROVIDER_SUBMIT_URL = "https://provider.example/submit";
+    process.env.AUTO_APPLY_PROVIDER_SUBMIT_URL =
+      "https://provider.example/submit";
     const fetchMock = jest.spyOn(global, "fetch");
     query.mockResolvedValueOnce({ rows: [] } as never);
 
@@ -359,9 +527,13 @@ describe("AutoApplyWorker", () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(query).toHaveBeenCalledTimes(1);
     expect(query).toHaveBeenCalledWith(
-      expect.stringContaining("or (submission_dispatched is null and lease_until is null) then 'needs_review'"),
+      expect.stringContaining(
+        "or (submission_dispatched is null and lease_until is null) then 'needs_review'",
+      ),
     );
-    expect(query.mock.calls[0]?.[0]).toEqual(expect.stringContaining("reviewing_on_provider = false"));
+    expect(query.mock.calls[0]?.[0]).toEqual(
+      expect.stringContaining("reviewing_on_provider = false"),
+    );
   });
 
   it("recovers legacy leases without resubmitting or losing an already-dispatched receipt check", async () => {
@@ -371,13 +543,19 @@ describe("AutoApplyWorker", () => {
     await worker().submitApproved();
 
     expect(fetchMock).not.toHaveBeenCalled();
-    const sql = query.mock.calls[0]?.[0] as string;
+    const sql = query.mock.calls[0]?.[0];
     expect(sql).toContain("submission_dispatched is false");
-    expect(sql).toContain("submission_dispatched is null and lease_until is null");
-    expect(sql).toContain("or (submission_dispatched is null and lease_until is null) then null");
+    expect(sql).toContain(
+      "submission_dispatched is null and lease_until is null",
+    );
+    expect(sql).toContain(
+      "or (submission_dispatched is null and lease_until is null) then null",
+    );
     expect(sql).toContain("NULL is the legacy marker");
     expect(sql).toContain("submission_dispatched = null");
-    expect(sql).toContain("where state = 'submitting' and (lease_until is null or lease_until <= now())");
+    expect(sql).toContain(
+      "where state = 'submitting' and (lease_until is null or lease_until <= now())",
+    );
   });
   it("drafts a missing statement from saved facts and forwards it for review", async () => {
     const job = {
@@ -390,7 +568,12 @@ describe("AutoApplyWorker", () => {
       opportunityDescription:
         "A field research placement focused on water quality.",
       background: "",
-      education: { school: "Edutu School", degree: "BSc", major: "Physics", graduationYear: "2027" },
+      education: {
+        school: "Edutu School",
+        degree: "BSc",
+        major: "Physics",
+        graduationYear: "2027",
+      },
       statement: "",
       draftedStatement: null,
       contactEmail: "private-contact@example.test",
@@ -410,9 +593,18 @@ describe("AutoApplyWorker", () => {
         },
       },
       answers: {
-        1: { question: "What other topic interests you?", answer: "Older topic" },
-        2: { question: "What topic interests you", answer: "Student access to rural broadband" },
-        3: { question: "What is your identification number?", answer: "ID-DO-NOT-INCLUDE" },
+        1: {
+          question: "What other topic interests you?",
+          answer: "Older topic",
+        },
+        2: {
+          question: "What topic interests you",
+          answer: "Student access to rural broadband",
+        },
+        3: {
+          question: "What is your identification number?",
+          answer: "ID-DO-NOT-INCLUDE",
+        },
       },
     };
     query.mockResolvedValueOnce({ rows: [job] } as never);
@@ -454,7 +646,9 @@ describe("AutoApplyWorker", () => {
         sensitiveContent: true,
         metadata: { source: "auto-apply" },
         systemInstructionMode: "replace",
-        systemInstruction: expect.stringContaining("two or three strongest relevant facts"),
+        systemInstruction: expect.stringContaining(
+          "two or three strongest relevant facts",
+        ),
         prompt: expect.stringContaining(job.education.school),
       }),
     );
@@ -468,11 +662,23 @@ describe("AutoApplyWorker", () => {
     expect(query).toHaveBeenNthCalledWith(
       2,
       expect.stringContaining("set answers = answers ||"),
-      ["attempt", 4, JSON.stringify({ question: "Tell us why you are applying.", answer: statement, generatedByAi: true })],
+      [
+        "attempt",
+        4,
+        JSON.stringify({
+          question: "Tell us why you are applying.",
+          answer: statement,
+          generatedByAi: true,
+        }),
+      ],
     );
-    const forwarded = JSON.parse(fetchMock.mock.calls[1]![1]!.body as string);
+    const forwarded = JSON.parse(fetchMock.mock.calls[1][1]!.body as string);
     expect(forwarded.statement).toBe("");
-    expect(forwarded.answers[4]).toEqual({ question: "Tell us why you are applying.", answer: statement, generatedByAi: true });
+    expect(forwarded.answers[4]).toEqual({
+      question: "Tell us why you are applying.",
+      answer: statement,
+      generatedByAi: true,
+    });
     expect(forwarded.education).toEqual(job.education);
     expect(forwarded).not.toHaveProperty("ownerId");
     expect(query).toHaveBeenNthCalledWith(
@@ -520,7 +726,10 @@ describe("AutoApplyWorker", () => {
       contactPhone: "",
       cv: null,
       answers: {
-        2: { question: "Tell us why you are applying?", answer: "I want to learn from this placement." },
+        2: {
+          question: "Tell us why you are applying?",
+          answer: "I want to learn from this placement.",
+        },
       },
     };
     query.mockResolvedValueOnce({ rows: [job] } as never);
@@ -540,7 +749,12 @@ describe("AutoApplyWorker", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(query).toHaveBeenLastCalledWith(
       expect.stringContaining("set state = $3"),
-      expect.arrayContaining(["attempt", 4, "needs_input", "Tell us why you are applying"]),
+      expect.arrayContaining([
+        "attempt",
+        4,
+        "needs_input",
+        "Tell us why you are applying",
+      ]),
     );
   });
 
@@ -562,8 +776,14 @@ describe("AutoApplyWorker", () => {
       contactPhone: "",
       cv: null,
       answers: {
-        2: { question: "Tell us why you are applying?", answer: "I want to learn from this placement." },
-        3: { question: "tell us why you are applying", answer: "I want a different placement." },
+        2: {
+          question: "Tell us why you are applying?",
+          answer: "I want to learn from this placement.",
+        },
+        3: {
+          question: "tell us why you are applying",
+          answer: "I want a different placement.",
+        },
       },
     };
     query.mockResolvedValueOnce({ rows: [job] } as never);
@@ -583,7 +803,12 @@ describe("AutoApplyWorker", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(query).toHaveBeenLastCalledWith(
       expect.stringContaining("set state = $3"),
-      expect.arrayContaining(["attempt", 4, "needs_input", "Tell us why you are applying"]),
+      expect.arrayContaining([
+        "attempt",
+        4,
+        "needs_input",
+        "Tell us why you are applying",
+      ]),
     );
   });
 
@@ -662,7 +887,8 @@ describe("AutoApplyWorker", () => {
     "only reads the existing provider receipt during reconciliation (%s)",
     async (found) => {
       delete process.env.AUTO_APPLY_PILOT_OPPORTUNITIES;
-      process.env.AUTO_APPLY_PROVIDER_CAPABILITIES_URL = "https://other.example/capabilities";
+      process.env.AUTO_APPLY_PROVIDER_CAPABILITIES_URL =
+        "https://other.example/capabilities";
       process.env.AUTO_APPLY_PROVIDER_RECEIPT_URL =
         "https://provider.example/receipt";
       query.mockResolvedValueOnce({
@@ -693,33 +919,62 @@ describe("AutoApplyWorker", () => {
   );
   it("recovers expired dispatched work and checks due receipts after the pilot is disabled", async () => {
     delete process.env.AUTO_APPLY_PILOT_OPPORTUNITIES;
-    process.env.AUTO_APPLY_PROVIDER_RECEIPT_URL = "https://provider.example/receipt";
-    query.mockResolvedValueOnce({ rows: [] } as never)
+    process.env.AUTO_APPLY_PROVIDER_RECEIPT_URL =
+      "https://provider.example/receipt";
+    query
+      .mockResolvedValueOnce({ rows: [] } as never)
       .mockResolvedValueOnce({ rows: [{ id: "attempt", version: 7 }] } as never)
-      .mockResolvedValueOnce({ rows: [{ application_id: "tracker" }] } as never);
-    const fetchMock = jest.spyOn(global, "fetch").mockResolvedValueOnce(Response.json({ receipt: "RESTORED-1" }));
+      .mockResolvedValueOnce({
+        rows: [{ application_id: "tracker" }],
+      } as never);
+    const fetchMock = jest
+      .spyOn(global, "fetch")
+      .mockResolvedValueOnce(Response.json({ receipt: "RESTORED-1" }));
     await worker().reconcileUnconfirmed();
-    expect(query).toHaveBeenNthCalledWith(1, expect.stringContaining("lease_until <= now()"));
-    expect(query).toHaveBeenNthCalledWith(2, expect.stringContaining("receipt_check_after <= now()"));
-    expect(fetchMock).toHaveBeenCalledWith("https://provider.example/receipt/attempt", expect.objectContaining({ method: "GET" }));
-    expect(query).toHaveBeenNthCalledWith(3, expect.stringContaining("provider_receipt = $3"),
-      ["attempt", 7, "RESTORED-1", "unconfirmed"]);
+    expect(query).toHaveBeenNthCalledWith(
+      1,
+      expect.stringContaining("lease_until <= now()"),
+    );
+    expect(query).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining("receipt_check_after <= now()"),
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://provider.example/receipt/attempt",
+      expect.objectContaining({ method: "GET" }),
+    );
+    expect(query).toHaveBeenNthCalledWith(
+      3,
+      expect.stringContaining("provider_receipt = $3"),
+      ["attempt", 7, "RESTORED-1", "unconfirmed"],
+    );
   });
-  it.each([true, false])("records a cross-origin handoff only for the matching catalog binding (%s)", async (matches) => {
-    const catalogUrl = "https://listing.example/opportunity";
-    const fingerprint = createHash("sha256").update(catalogUrl).digest("hex");
-    const handoffUrl = "https://forms.example/verify#documents";
-    query.mockResolvedValueOnce({ rows: [{ id: "attempt", version: 4, catalogUrl }] } as never)
-      .mockResolvedValueOnce({ rows: [] } as never);
-    jest.spyOn(global, "fetch").mockResolvedValueOnce(Response.json({
-      state: "needs_input", handoffRequired: true, question: "Complete verification.", handoffUrl,
-      handoffCatalogFingerprint: matches ? fingerprint : "a".repeat(64),
-    }));
-    await worker().process();
-    const [, params] = query.mock.calls[1]!;
-    expect(params?.[9]).toBe(matches ? handoffUrl : null);
-    expect(params?.[14]).toBe(matches ? fingerprint : null);
-  });
+  it.each([true, false])(
+    "records a cross-origin handoff only for the matching catalog binding (%s)",
+    async (matches) => {
+      const catalogUrl = "https://listing.example/opportunity";
+      const fingerprint = createHash("sha256").update(catalogUrl).digest("hex");
+      const handoffUrl = "https://forms.example/verify#documents";
+      query
+        .mockResolvedValueOnce({
+          rows: [{ id: "attempt", version: 4, catalogUrl }],
+        } as never)
+        .mockResolvedValueOnce({ rows: [] } as never);
+      jest.spyOn(global, "fetch").mockResolvedValueOnce(
+        Response.json({
+          state: "needs_input",
+          handoffRequired: true,
+          question: "Complete verification.",
+          handoffUrl,
+          handoffCatalogFingerprint: matches ? fingerprint : "a".repeat(64),
+        }),
+      );
+      await worker().process();
+      const [, params] = query.mock.calls[1];
+      expect(params?.[9]).toBe(matches ? handoffUrl : null);
+      expect(params?.[14]).toBe(matches ? fingerprint : null);
+    },
+  );
   it("persists allowed provider choices with the pending question", async () => {
     query.mockResolvedValueOnce({
       rows: [{ id: "attempt", version: 4, background: "Physics" }],

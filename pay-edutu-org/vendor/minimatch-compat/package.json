@@ -13,7 +13,7 @@
     }
   },
   "dependencies": {
-    "minimatch-engine": "npm:minimatch@11.0.4"
+    "minimatch-engine": "npm:minimatch@11.0.10"
   },
   "license": "UNLICENSED",
   "private": true

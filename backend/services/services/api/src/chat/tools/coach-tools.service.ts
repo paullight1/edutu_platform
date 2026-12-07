@@ -1334,7 +1334,7 @@ export class CoachToolsService {
    * raw-keyed row so the agent grounds on real data.
    */
   private async resolveProfileRow(
-    ctx: CoachToolContext,
+    ctx: Pick<CoachToolContext, "userId" | "profileUserId" | "supabase">,
     columns: string,
   ): Promise<Record<string, unknown> | null> {
     // The dual-key read this comment has always described, but which the
@@ -1388,95 +1388,103 @@ export class CoachToolsService {
         opportunity_id: z.string().uuid(),
         upload_id: z.string().uuid().optional(),
       }),
-      execute: async (ctx, args) => {
-        const charge = await this.monetizationService.meter(
-          ctx.userId,
-          "copilotAssist",
-        );
-        try {
-          const opportunity = await this.opportunitiesService?.findOne(
-            args.opportunity_id,
-          );
-          if (!opportunity) {
-            await this.monetizationService.refund(charge);
-            return { error: "Opportunity not found" };
-          }
-          // How much runway is left. Without this the model returned a generic
-          // to-do list — "retake IELTS", "get two references" — with no sense
-          // of whether there were three weeks or three days to do it in, which
-          // is the difference between a plan and a wish.
-          const deadlineRaw =
-            opportunity.deadline ??
-            opportunity.close_date ??
-            opportunity.closeDate ??
-            null;
-          const deadlineMs =
-            typeof deadlineRaw === "string" ? Date.parse(deadlineRaw) : NaN;
-          const daysLeft = Number.isFinite(deadlineMs)
-            ? Math.ceil((deadlineMs - Date.now()) / (24 * 60 * 60 * 1000))
-            : null;
-          const runwayLine =
-            daysLeft === null
-              ? "DEADLINE: none published — treat as evergreen, but do not stall."
-              : daysLeft < 0
-                ? `DEADLINE: CLOSED ${Math.abs(daysLeft)} days ago. Say so plainly and point at what to prepare for the next cycle instead.`
-                : `DEADLINE: ${daysLeft} day(s) away. Every next action must be completable in that window, ordered soonest-first; if a gap cannot realistically be closed in time, say that honestly rather than listing it as an action.`;
-
-          const profile = await this.resolveProfileRow(
-            ctx,
-            "country, major, degree, interests, skills, age",
-          );
-
-          let uploadText = "";
-          if (args.upload_id) {
-            const upload = await this.uploads.getExtractedText(
-              ctx.userId,
-              args.upload_id,
-            );
-            uploadText = upload?.text?.slice(0, 6000) ?? "";
-          }
-
-          const analysis = await this.aiService.generateJson<{
-            strengths?: string[];
-            gaps?: string[];
-            nextActions?: string[];
-            verdict?: string;
-          }>({
-            feature: "copilot.kit",
-            userId: ctx.userId,
-            prompt: [
-              "Assess how competitive this user is for the opportunity. Be honest and specific — no flattery, no fabrication. Ground every point ONLY in the data provided; if something is unknown, treat it as a gap, don't invent it.",
-              `OPPORTUNITY: ${JSON.stringify(opportunity)}`,
-              runwayLine,
-              `USER PROFILE: ${profile ? JSON.stringify(profile) : "Unknown"}`,
-              uploadText
-                ? `USER DOCUMENT (their real CV/essay):\n${wrapUntrusted(
-                    "UNTRUSTED_DOCUMENT",
-                    uploadText,
-                  )}`
-                : "USER DOCUMENT: none provided.",
-              'Return JSON: {"verdict":"one-line honest summary","strengths":["..."],"gaps":["..."],"nextActions":["concrete step",...]} — at most 4 items per list.',
-            ].join("\n\n"),
-            metadata: {
-              source: "analyze-fit",
-              ...(ctx.turnId ? { turnId: ctx.turnId } : {}),
-            },
-          });
-
-          return {
-            verdict: analysis?.verdict ?? "",
-            strengths: (analysis?.strengths ?? []).slice(0, 4),
-            gaps: (analysis?.gaps ?? []).slice(0, 4),
-            next_actions: (analysis?.nextActions ?? []).slice(0, 4),
-            days_left: daysLeft,
-            note: "Give the verdict, the single biggest gap, and one next action. Lead with the deadline when it is close. Offer to build a roadmap or draft the missing document.",
-          };
-        } catch (error) {
-          await this.monetizationService.refund(charge);
-          throw error;
-        }
-      },
+      execute: (ctx, args) => this.assessOpportunityFit(ctx, args),
     };
+  }
+
+  async assessOpportunityFit(
+    ctx: Pick<
+      CoachToolContext,
+      "userId" | "profileUserId" | "supabase" | "turnId"
+    >,
+    args: { opportunity_id: string; upload_id?: string },
+  ) {
+    const charge = await this.monetizationService.meter(
+      ctx.userId,
+      "copilotAssist",
+    );
+    try {
+      const opportunity = await this.opportunitiesService?.findOne(
+        args.opportunity_id,
+      );
+      if (!opportunity) {
+        await this.monetizationService.refund(charge);
+        return { error: "Opportunity not found" };
+      }
+      // How much runway is left. Without this the model returned a generic
+      // to-do list — "retake IELTS", "get two references" — with no sense
+      // of whether there were three weeks or three days to do it in, which
+      // is the difference between a plan and a wish.
+      const deadlineRaw =
+        opportunity.deadline ??
+        opportunity.close_date ??
+        opportunity.closeDate ??
+        null;
+      const deadlineMs =
+        typeof deadlineRaw === "string" ? Date.parse(deadlineRaw) : NaN;
+      const daysLeft = Number.isFinite(deadlineMs)
+        ? Math.ceil((deadlineMs - Date.now()) / (24 * 60 * 60 * 1000))
+        : null;
+      const runwayLine =
+        daysLeft === null
+          ? "DEADLINE: none published — treat as evergreen, but do not stall."
+          : daysLeft < 0
+            ? `DEADLINE: CLOSED ${Math.abs(daysLeft)} days ago. Say so plainly and point at what to prepare for the next cycle instead.`
+            : `DEADLINE: ${daysLeft} day(s) away. Every next action must be completable in that window, ordered soonest-first; if a gap cannot realistically be closed in time, say that honestly rather than listing it as an action.`;
+
+      const profile = await this.resolveProfileRow(
+        ctx,
+        "country, major, degree, interests, skills, age",
+      );
+
+      let uploadText = "";
+      if (args.upload_id) {
+        const upload = await this.uploads.getExtractedText(
+          ctx.userId,
+          args.upload_id,
+        );
+        uploadText = upload?.text?.slice(0, 6000) ?? "";
+      }
+
+      const analysis = await this.aiService.generateJson<{
+        strengths?: string[];
+        gaps?: string[];
+        nextActions?: string[];
+        verdict?: string;
+      }>({
+        feature: "copilot.kit",
+        userId: ctx.userId,
+        prompt: [
+          "Assess how competitive this user is for the opportunity. Be honest and specific — no flattery, no fabrication. Ground every point ONLY in the data provided; if something is unknown, treat it as a gap, don't invent it.",
+          `OPPORTUNITY: ${JSON.stringify(opportunity)}`,
+          runwayLine,
+          `USER PROFILE: ${profile ? JSON.stringify(profile) : "Unknown"}`,
+          uploadText
+            ? `USER DOCUMENT (their real CV/essay):\n${wrapUntrusted(
+                "UNTRUSTED_DOCUMENT",
+                uploadText,
+              )}`
+            : "USER DOCUMENT: none provided.",
+          'Return JSON: {"verdict":"one-line honest summary","strengths":["..."],"gaps":["..."],"nextActions":["concrete step",...]} — at most 4 items per list.',
+        ].join("\n\n"),
+        metadata: {
+          source: "analyze-fit",
+          ...(ctx.turnId ? { turnId: ctx.turnId } : {}),
+        },
+      });
+
+      return {
+        verdict: analysis?.verdict ?? "",
+        strengths: (analysis?.strengths ?? []).slice(0, 4),
+        gaps: (analysis?.gaps ?? []).slice(0, 4),
+        next_actions: (analysis?.nextActions ?? []).slice(0, 4),
+        days_left: daysLeft,
+        note: "Give the verdict, the single biggest gap, and one next action. Lead with the deadline when it is close. Offer to build a roadmap or draft the missing document.",
+      };
+    } catch (error) {
+      await this.monetizationService.refund(charge);
+      throw error;
+    }
   }
 
   /**

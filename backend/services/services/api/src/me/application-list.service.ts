@@ -38,13 +38,14 @@ export class ApplicationListService {
     const title = sql`coalesce(o.title, a.metadata->>'opportunity_title', 'Opportunity')`;
     const category = sql`coalesce(o.category, a.metadata->>'opportunity_category', 'General')`;
     const search = "%" + query.q.replace(/[\\%_]/g, "\\$&") + "%";
-    const due = query.confirmationDue === "true"
-      ? sql`and a.status = 'draft' and a.created_at <= now() - interval '24 hours'
+    const due =
+      query.confirmationDue === "true"
+        ? sql`and a.status = 'draft' and a.created_at <= now() - interval '24 hours'
           and (a.metadata->>'tracking_source' is distinct from 'tracker' or exists (
             select 1 from public.application_events e where e.user_id = ${owner} and e.application_id = a.id
             and e.event = 'application_opened' and e.created_at <= now() - interval '24 hours'
           ))`
-      : sql``;
+        : sql``;
     const match = sql`${matchUserIdRef("a.user_id::text", owner)}
       and (${query.status ?? null}::text is null or a.status = ${query.status ?? null})
       and (${query.q} = '' or ${title} ilike ${search} or ${category} ilike ${search} or coalesce(a.notes, '') ilike ${search})

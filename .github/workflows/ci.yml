@@ -122,6 +122,15 @@ jobs:
       - run: npm run test
       - run: npm run test:e2e
       - run: npm run test:e2e:production
+      - name: Verify messaging provider registration and templates
+        run: npm run test:chat:setup
+      - name: Verify private chat workflows on disposable PostgreSQL
+        run: |
+          if ! test -x "$(pg_config --bindir 2>/dev/null)/initdb"; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql libpq-dev
+          fi
+          npm run test:chat:postgres
       - run: npm run build
 
   auto-apply-android-progress:

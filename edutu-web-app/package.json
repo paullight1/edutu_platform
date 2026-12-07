@@ -77,15 +77,16 @@
     "vitest": "^4.1.12",
     "@eslint/js": "^9.39.5",
     "globals": "^16.5.0",
-    "minimatch-engine": "npm:minimatch@11.0.4"
+    "minimatch-engine": "npm:minimatch@11.0.10"
   },
   "overrides": {
     "minimatch": "file:./vendor/minimatch-compat",
     "deepmerge": "file:./vendor/deepmerge-safe",
     "workbox-build": {
-      "glob": "^14.0.3"
+      "glob": "^14.0.7"
     },
-    "dompurify": "^3.4.17"
+    "dompurify": "^3.5.1",
+    "tar": "^8.1.3"
   },
   "packageManager": "npm@11.13.0",
   "engines": {

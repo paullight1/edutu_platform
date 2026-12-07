@@ -101,33 +101,56 @@ describe("profile-led opportunity discovery", () => {
       let after = "";
       const query = {
         select: () => query,
-        eq: (key: string, value: string) => { completeRules(key, value); return query; },
-        is: () => query, or: () => query, order: () => query, limit: () => query,
-        gt: (_: string, value: string) => { after = value; return query; },
+        eq: (key: string, value: string) => {
+          completeRules(key, value);
+          return query;
+        },
+        is: () => query,
+        or: () => query,
+        order: () => query,
+        limit: () => query,
+        gt: (_: string, value: string) => {
+          after = value;
+          return query;
+        },
         then: (resolve: (result: unknown) => void) =>
-          resolve({ data: rows.filter(row => row.id > after).slice(0, 100) }),
+          resolve({ data: rows.filter((row) => row.id > after).slice(0, 100) }),
       };
       return query;
     });
     (ranking as any).supabase = { from };
     const result = await ranking.queryRecommendations({
-      userId: "member", fullCatalog: true, limit: 1,
+      userId: "member",
+      fullCatalog: true,
+      limit: 1,
       profile: { interests: ["robotics"] } as never,
     });
-    expect(completeRules).toHaveBeenCalledWith("eligibility->>rules_complete", "true");
+    expect(completeRules).toHaveBeenCalledWith(
+      "eligibility->>rules_complete",
+      "true",
+    );
     expect(from).toHaveBeenCalledTimes(12);
     expect(result.reviewedCandidates).toBe(1001);
-    expect(result.opportunities.map(row => row.id)).toEqual(["01000"]);
+    expect(result.opportunities.map((row) => row.id)).toEqual(["01000"]);
   });
 
   it("retains embedding consent without returning account settings", async () => {
     const ranking = service();
-    const getEmbedding = jest.spyOn((ranking as any).embeddingService, "getProfileEmbedding");
+    const getEmbedding = jest.spyOn(
+      (ranking as any).embeddingService,
+      "getProfileEmbedding",
+    );
     const result = await ranking.queryRecommendations({
       userId: "member",
-      profile: { interests: ["robotics"], email: "private@example.org", settings: { privacy: { dataSharing: true }, unrelated: true } } as never,
+      profile: {
+        interests: ["robotics"],
+        email: "private@example.org",
+        settings: { privacy: { dataSharing: true }, unrelated: true },
+      } as never,
     });
-    expect(getEmbedding.mock.calls[0][1]).toMatchObject({ settings: { privacy: { dataSharing: true } } });
+    expect(getEmbedding.mock.calls[0][1]).toMatchObject({
+      settings: { privacy: { dataSharing: true } },
+    });
     expect(getEmbedding.mock.calls[0][1]).not.toHaveProperty("email");
     expect(result.profile).not.toHaveProperty("settings");
   });

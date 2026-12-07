@@ -232,7 +232,12 @@ export interface BillingCheckoutRepositoryPort {
     environment: BillingEnvironment,
     userId?: string,
   ): Promise<BillingCheckoutProduct[]>;
-  findOpenCampaignIntent?(userId: string, environment: BillingEnvironment, productKey: string, idempotencyKey: string): Promise<BillingCheckoutIntentRecord | null>;
+  findOpenCampaignIntent?(
+    userId: string,
+    environment: BillingEnvironment,
+    productKey: string,
+    idempotencyKey: string,
+  ): Promise<BillingCheckoutIntentRecord | null>;
   getOwnedIntent?(
     userId: string,
     intentId: string,

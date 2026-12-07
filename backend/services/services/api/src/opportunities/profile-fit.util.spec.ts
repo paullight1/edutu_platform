@@ -136,13 +136,30 @@ describe("normalizeRankingProfile", () => {
 
   it("keeps unrelated account data out of matches and preserves an explicit clear", () => {
     const profile = normalizeRankingProfile({
-      fullName: "Private name", email: "private@example.org", dateOfBirth: "2000-03-01",
-      settings: { private: true }, interests: [],
-      preferences: { pursuit: "MSc", interests: ["old interest"], nationality: "Kenya" },
+      fullName: "Private name",
+      email: "private@example.org",
+      dateOfBirth: "2000-03-01",
+      settings: { private: true },
+      interests: [],
+      preferences: {
+        pursuit: "MSc",
+        interests: ["old interest"],
+        nationality: "Kenya",
+      },
     });
-    expect(profile).toMatchObject({ interests: [], citizenship: "Kenya", age: expect.any(Number) });
+    expect(profile).toMatchObject({
+      interests: [],
+      citizenship: "Kenya",
+      age: expect.any(Number),
+    });
     expect(profile?.fieldOfStudy).toBeUndefined();
-    for (const key of ["email", "settings", "fullName", "preferences", "dateOfBirth"])
+    for (const key of [
+      "email",
+      "settings",
+      "fullName",
+      "preferences",
+      "dateOfBirth",
+    ])
       expect(profile).not.toHaveProperty(key);
   });
 

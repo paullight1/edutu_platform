@@ -103,13 +103,26 @@ export class CvController {
     @CurrentUser("authId") authId: string,
     @Body() dto: TailorCVDto | { cvId: string; opportunityId: string },
   ) {
-    if (!dto || typeof dto !== "object") throw new BadRequestException("Provide a CV and opportunity.");
+    if (!dto || typeof dto !== "object")
+      throw new BadRequestException("Provide a CV and opportunity.");
     if ("cvId" in dto || "opportunityId" in dto) {
-      if (!("cvId" in dto) || typeof dto.cvId !== "string" || typeof dto.opportunityId !== "string")
-        throw new BadRequestException("Provide a saved CV id and opportunity id.");
-      return this.cvService.tailorSavedApplicationCv(authId, dto.cvId, dto.opportunityId, this.editor);
+      if (
+        !("cvId" in dto) ||
+        typeof dto.cvId !== "string" ||
+        typeof dto.opportunityId !== "string"
+      )
+        throw new BadRequestException(
+          "Provide a saved CV id and opportunity id.",
+        );
+      return this.cvService.tailorSavedApplicationCv(
+        authId,
+        dto.cvId,
+        dto.opportunityId,
+        this.editor,
+      );
     }
-    if (!dto.currentCV || !dto.opportunity) throw new BadRequestException("Provide a CV and opportunity.");
+    if (!dto.currentCV || !dto.opportunity)
+      throw new BadRequestException("Provide a CV and opportunity.");
     return this.cvService.tailor(userId, dto);
   }
 

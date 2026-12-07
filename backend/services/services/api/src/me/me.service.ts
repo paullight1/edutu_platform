@@ -59,13 +59,18 @@ export class MeService {
   }
 
   async recordOnboardingExposure(userId: string, variant: "control" | "quick") {
-    const { error } = await this.client.from("opportunity_journey_events").upsert({
-      user_id: toDatabaseUserId(userId),
-      source: "mobile",
-      event_type: "onboarding_exposed",
-      idempotency_key: "mobile_quick_onboarding_v1",
-      metadata: { variant },
-    }, { onConflict: "user_id,idempotency_key", ignoreDuplicates: true });
+    const { error } = await this.client
+      .from("opportunity_journey_events")
+      .upsert(
+        {
+          user_id: toDatabaseUserId(userId),
+          source: "mobile",
+          event_type: "onboarding_exposed",
+          idempotency_key: "mobile_quick_onboarding_v1",
+          metadata: { variant },
+        },
+        { onConflict: "user_id,idempotency_key", ignoreDuplicates: true },
+      );
     this.throwIfSupabaseError(error, "Could not record onboarding exposure");
     return { recorded: true };
   }
@@ -113,7 +118,8 @@ export class MeService {
       opportunity_id: opportunityId,
       saved_at: now,
       ...(dto.platform && { source_platform: dto.platform }),
-      ...(dto.platform === "mobile" && dto.onboardingVariant && { onboarding_variant: dto.onboardingVariant }),
+      ...(dto.platform === "mobile" &&
+        dto.onboardingVariant && { onboarding_variant: dto.onboardingVariant }),
     };
 
     if (Object.prototype.hasOwnProperty.call(dto, "priority")) {
@@ -164,13 +170,24 @@ export class MeService {
     });
   }
 
-  private async loadAutoApplySummaries(userId: string, applicationIds: string[]) {
-    const attempts = new Map<string, {
-      id: string;
-      state: string;
-      receipt: string | null;
-      receiptStatus: "confirmed" | "self_reported" | "pending" | "sending" | null;
-    }>();
+  private async loadAutoApplySummaries(
+    userId: string,
+    applicationIds: string[],
+  ) {
+    const attempts = new Map<
+      string,
+      {
+        id: string;
+        state: string;
+        receipt: string | null;
+        receiptStatus:
+          | "confirmed"
+          | "self_reported"
+          | "pending"
+          | "sending"
+          | null;
+      }
+    >();
     if (!process.env.DATABASE_URL) return attempts;
     try {
       const { rows } = await pool.query<{
@@ -178,7 +195,12 @@ export class MeService {
         id: string;
         state: string;
         receipt: string | null;
-        receiptStatus: "confirmed" | "self_reported" | "pending" | "sending" | null;
+        receiptStatus:
+          | "confirmed"
+          | "self_reported"
+          | "pending"
+          | "sending"
+          | null;
       }>(
         `select application_id, id, state, provider_receipt as receipt,
            case when state = 'submitted' and provider_receipt is not null then 'confirmed'
@@ -190,12 +212,20 @@ export class MeService {
          where application_id = any($1::uuid[]) and owner_id in ($2, $3)`,
         [applicationIds, userId, toDatabaseUserId(userId)],
       );
-      for (const { application_id, id, state, receipt, receiptStatus } of rows) {
+      for (const {
+        application_id,
+        id,
+        state,
+        receipt,
+        receiptStatus,
+      } of rows) {
         attempts.set(application_id, { id, state, receipt, receiptStatus });
       }
     } catch (error) {
       const code = (error as { code?: string }).code;
-      this.logger.warn(`Could not load Auto Apply summaries (${code ?? "unknown"})`);
+      this.logger.warn(
+        `Could not load Auto Apply summaries (${code ?? "unknown"})`,
+      );
     }
     return attempts;
   }

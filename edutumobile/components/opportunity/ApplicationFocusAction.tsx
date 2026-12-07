@@ -149,7 +149,7 @@ function FocusCountdown({ session }: { session: FocusSession }) {
       if (interval !== undefined) clearInterval(interval);
       subscription.remove();
     };
-  }, [paused, session.endsAt]));
+  }, [paused]));
 
   const seconds = Math.max(0, Math.ceil((session.endsAt - (session.pausedAt ?? now)) / 1000));
   const countdown = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;

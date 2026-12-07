@@ -47,6 +47,33 @@ describe("WhatsApp marketplace", () => {
     );
   });
 
+  it("allows free Telegram enrollments and keeps paid sales outside the bot", async () => {
+    expect(
+      (await service.reply("ENROLL " + id, binding, "telegram"))?.text,
+    ).toContain("Paid enrollment is unavailable");
+    expect(store.requestAction).not.toHaveBeenCalled();
+    marketplace.getPublic.mockResolvedValue({ ...item, price: 0 });
+    expect(
+      (await service.reply("ENROLL " + id, binding, "telegram"))?.text,
+    ).toContain("CONFIRM ENROLL");
+    store.consumeAction.mockResolvedValueOnce({
+      action_target_id: id,
+      action_text: "120",
+    });
+    await service.reply("CONFIRM ENROLL 012345abcdef", binding, "telegram");
+    expect(creators.enrollInListing).not.toHaveBeenCalled();
+    store.consumeAction.mockResolvedValueOnce({
+      action_target_id: id,
+      action_text: "0",
+    });
+    await service.reply("CONFIRM ENROLL 012345abcdef", binding, "telegram");
+    expect(creators.enrollInListing).toHaveBeenCalledWith(
+      binding.user_id,
+      id,
+      0,
+    );
+  });
+
   it("browses the public catalog without exposing learner access links", async () => {
     const search = await service.reply("MARKETPLACE CV", null);
     expect(search?.text).toContain("CV clinic");

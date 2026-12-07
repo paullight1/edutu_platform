@@ -216,19 +216,49 @@ function streamToolCallRound(
 }
 
 describe("runAgentTurn — tool.result ok flag", () => {
+  it("uses one metered model round and returns the private chat action's actual result", async () => {
+    const { aiService, coachTools, runTurn } = makeService();
+    aiService.generateChat.mockResolvedValueOnce(
+      toolCallRound([{ id: "action", name: "prepare_edutu_action" }]),
+    );
+    const prepareAction = jest
+      .fn()
+      .mockResolvedValue("Your next deadline is Friday.");
+    const result = await runTurn({
+      allowedTools: new Set(["get_user_profile"]),
+      messaging: { provider: "telegram", prepareAction },
+    });
+    expect(result.finalText).toBe("Your next deadline is Friday.");
+    expect(prepareAction).toHaveBeenCalledTimes(1);
+    expect(aiService.generateChat).toHaveBeenCalledTimes(1);
+    expect(coachTools.execute).not.toHaveBeenCalled();
+  });
   it("bounds free conversation history and tool rounds before the closing answer", async () => {
     const { aiService, coachTools, runTurn } = makeService();
     const history = Array.from({ length: 8 }, (_, i) => ({
-      role: "user", content: String(i).repeat(2000),
+      role: "user",
+      content: String(i).repeat(2000),
     }));
-    coachTools.getDefinitions.mockReturnValue([{ name: "get_opportunity_image" }, { name: "search_opportunities" }]);
+    coachTools.getDefinitions.mockReturnValue([
+      { name: "get_opportunity_image" },
+      { name: "search_opportunities" },
+    ]);
     aiService.generateChat
-      .mockResolvedValueOnce(toolCallRound([{ id: "image", name: "get_opportunity_image" }]))
+      .mockResolvedValueOnce(
+        toolCallRound([{ id: "image", name: "get_opportunity_image" }]),
+      )
       .mockResolvedValueOnce(proseRound("Closing answer"));
-    const answer = await withinFreeBudget(24576, () => runTurn({ history }), async () => {});
+    const answer = await withinFreeBudget(
+      24576,
+      () => runTurn({ history }),
+      async () => {},
+    );
     const request = aiService.generateChat.mock.calls[0][0];
-    expect(request.messages.slice(1, 5).map((row: { content: string }) => row.content))
-      .toEqual(history.slice(-4).map(row => row.content.slice(0, 400)));
+    expect(
+      request.messages
+        .slice(1, 5)
+        .map((row: { content: string }) => row.content),
+    ).toEqual(history.slice(-4).map((row) => row.content.slice(0, 400)));
     expect(request.tools).toEqual([{ name: "search_opportunities" }]);
     expect(coachTools.execute).not.toHaveBeenCalled();
     expect(aiService.generateChat).toHaveBeenCalledTimes(2);
@@ -242,7 +272,9 @@ describe("runAgentTurn — tool.result ok flag", () => {
       { name: "draft_cv" },
     ]);
     aiService.generateChat
-      .mockResolvedValueOnce(toolCallRound([{ id: "blocked", name: "draft_cv" }]))
+      .mockResolvedValueOnce(
+        toolCallRound([{ id: "blocked", name: "draft_cv" }]),
+      )
       .mockResolvedValueOnce(proseRound("Use CV HELP."));
 
     await runTurn({ allowedTools: new Set(["search_opportunities"]) });
@@ -698,10 +730,12 @@ describe("sendMessage — SSE token stream", () => {
     ["I prefer fully funded scholarships.", 1],
   ])("only extracts durable memory for %s", async (message, expected) => {
     const { service, aiService } = makeService();
-    aiService.generateChat.mockResolvedValue(proseRound("Here is your answer."));
+    aiService.generateChat.mockResolvedValue(
+      proseRound("Here is your answer."),
+    );
     await service.sendMessage("user-1", { message: String(message) });
     await flush();
-    expect(aiService.generateJson).toHaveBeenCalledTimes(expected as number);
+    expect(aiService.generateJson).toHaveBeenCalledTimes(expected);
   });
 
   it("does not stream on the plain POST /chat/messages path", async () => {

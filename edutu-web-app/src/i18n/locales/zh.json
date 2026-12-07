@@ -867,17 +867,20 @@
             "delete": "删除"
         }
     },
-    "whatsapp": {
+    "messaging": {
+        "whatsapp": "WhatsApp",
+        "telegram": "Telegram",
         "back": "返回设置",
-        "title": "WhatsApp 上的 Edutu",
+        "title": "{{channel}} 上的 Edutu",
         "checkError": "无法检查连接状态。",
-        "unavailable": "目前无法关联 WhatsApp。",
-        "connected": "你的 WhatsApp 聊天已关联到此账户。",
-        "commands": "发送 MATCHES 查看匹配机会，发送 SAVE 1 收藏第一条结果，或发送 TRACK 1 创建申请草稿。",
+        "unavailable": "目前无法关联 {{channel}}。",
+        "connected": "你的 {{channel}} 聊天已关联到此账户。",
+        "previousLink": "你可以移除之前或尚待确认的 {{channel}} 连接。",
+        "commands": "你可以查找适合自己背景的机会、收藏搜索结果、查看截止日期或更新专业。",
         "openChat": "打开聊天",
-        "disconnect": "断开 WhatsApp 连接",
-        "disconnected": "WhatsApp 已与 Edutu 账户解除关联。",
-        "claim": "将 {{account}} 关联到向你发送此链接的 WhatsApp 聊天。",
+        "disconnect": "断开 {{channel}} 连接",
+        "disconnected": "{{channel}} 已与 Edutu 账户解除关联。",
+        "claim": "将 {{account}} 关联到向你发送此链接的 {{channel}} 聊天。",
         "account": "你的 Edutu 账户",
         "sendProof": "请在 10 分钟内将此消息原样发送到原聊天。",
         "getCode": "获取关联码",
@@ -887,8 +890,8 @@
         "copyManually": "请选择并复制上面的消息。",
         "expired": "此链接不可用。请在 Edutu 聊天中发送 LINK 获取新链接。",
         "actionError": "无法保存更改，请重试。",
-        "start": "关联 WhatsApp 聊天，即可使用 Edutu 查找、收藏和跟踪机会。",
-        "connect": "关联 WhatsApp",
+        "start": "关联 {{channel}} 聊天，即可使用 Edutu 查找、收藏和跟踪机会。",
+        "connect": "关联 {{channel}}",
         "instructions": "在与 Edutu 的聊天中发送 LINK，然后打开回复中的专属链接。"
     },
     "onboarding": {

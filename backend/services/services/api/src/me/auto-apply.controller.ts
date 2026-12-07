@@ -1,4 +1,8 @@
 import {
+  AutoApplyLaunchService,
+  applicationPhone,
+} from "./auto-apply-launch.service";
+import {
   BadRequestException,
   Body,
   Put,
@@ -15,7 +19,6 @@ import {
   ParseUUIDPipe,
   PayloadTooLargeException,
   Post,
-  PreconditionFailedException,
   Query,
   ServiceUnavailableException,
   UnprocessableEntityException,
@@ -34,34 +37,13 @@ import { toDatabaseUserId } from "../common/user-id";
 import {
   AutoApplyWorker,
   autoApplyProviderConfig,
-  autoApplyReceiptConfig,
-  catalogFingerprint,
   maxSupportingPdfBytes,
-  providerHandoffStepUrl,
-  providerHttpsUrl,
   validProviderChoice,
   type SupportingDocument,
 } from "./auto-apply-worker.service";
 import { pool } from "../db";
-import { autoApplyActivityActionSql } from "./auto-apply-activity-action";
-
 import { z } from "zod";
 import { ZodValidationPipe } from "../common/zod-validation.pipe";
-
-function knownManualApplication(primary: unknown, fallback: unknown) {
-  const url = providerHttpsUrl(primary) ?? providerHttpsUrl(fallback);
-  const path = url?.pathname.replace(/\/$/, "");
-  if (
-    url?.origin === "https://careers.chevron.com" &&
-    path === "/job/lekki/nma-undergraduate-internship-jan-2027/38138/103152674816"
-  ) {
-    return "workday_sign_in";
-  }
-  if (url?.origin === "https://forms.office.com" && path === "/e/QFZfqEZvWR") {
-    return "itu_provider_form";
-  }
-  return undefined;
-}
 
 const answerSchema = z
   .object({
@@ -84,7 +66,10 @@ const cvSelectionSchema = z
   .strict();
 
 const cvPreviewSchema = z
-  .object({ version: z.number().int().positive(), fieldIndex: z.number().int().min(0).max(59) })
+  .object({
+    version: z.number().int().positive(),
+    fieldIndex: z.number().int().min(0).max(59),
+  })
   .strict();
 const maxCvPreviewBytes = 512 * 1024;
 
@@ -123,18 +108,24 @@ const applicationEmail = z
   .trim()
   .max(254)
   .pipe(z.union([z.literal(""), z.email()]));
-const applicationPhone = z.string().trim().max(40).refine(value => {
-  const digits = value.replace(/\D/g, "").length;
-  return !value || (/^\+?[\d ().-]+$/.test(value) && digits >= 7 && digits <= 15);
-});
 const educationText = z.string().trim().max(160);
-const educationSchema = z.object({
-  school: educationText,
-  degree: educationText,
-  major: educationText,
-  graduationYear: z.string().trim().regex(/^(?:[1-9]\d{3})?$/),
-}).strict();
-const emptyEducation = { school: "", degree: "", major: "", graduationYear: "" };
+const educationSchema = z
+  .object({
+    school: educationText,
+    degree: educationText,
+    major: educationText,
+    graduationYear: z
+      .string()
+      .trim()
+      .regex(/^(?:[1-9]\d{3})?$/),
+  })
+  .strict();
+const emptyEducation = {
+  school: "",
+  degree: "",
+  major: "",
+  graduationYear: "",
+};
 
 const profileSchema = z
   .object({
@@ -142,17 +133,16 @@ const profileSchema = z
     statement: z.string().trim().max(16000),
     version: z.number().int().nonnegative(),
     contact: z
-      .object({ name: applicationName, email: applicationEmail, phone: applicationPhone.optional() })
+      .object({
+        name: applicationName,
+        email: applicationEmail,
+        phone: applicationPhone.optional(),
+      })
       .strict()
       .optional(),
     education: educationSchema.optional(),
   })
   .strict();
-
-function canJoinAutoApplyPilot(owner: string) {
-  const configured = process.env.AUTO_APPLY_PILOT_LEARNERS;
-  return configured === undefined || configured.split(",").some((id) => id.trim() === owner);
-}
 
 @Controller("me/auto-apply")
 export class AutoApplyController {
@@ -161,6 +151,11 @@ export class AutoApplyController {
     private readonly cvs: CvEditorService,
     private readonly worker: AutoApplyWorker,
     private readonly uploads: UploadsService,
+    private readonly launch: AutoApplyLaunchService = new AutoApplyLaunchService(
+      billing,
+      cvs,
+      worker,
+    ),
   ) {}
 
   @Post("profile/statement-import")
@@ -220,13 +215,31 @@ export class AutoApplyController {
       [owner],
     );
     if (rows[0]) {
-      const { contact_name, contact_email, contact_phone, education, ...profile } = rows[0];
+      const {
+        contact_name,
+        contact_email,
+        contact_phone,
+        education,
+        ...profile
+      } = rows[0];
       if (includeSavedDetails !== "true") return profile;
-      const saved = education ?? (await pool.query<{ education: Partial<typeof emptyEducation> }>(
-        "select private.auto_apply_saved_education($1,$2) as education",
-        [owner, toDatabaseUserId(owner)],
-      )).rows[0]?.education;
-      return { ...profile, contact: { name: contact_name, email: contact_email, phone: contact_phone }, education: { ...emptyEducation, ...saved } };
+      const saved =
+        education ??
+        (
+          await pool.query<{ education: Partial<typeof emptyEducation> }>(
+            "select private.auto_apply_saved_education($1,$2) as education",
+            [owner, toDatabaseUserId(owner)],
+          )
+        ).rows[0]?.education;
+      return {
+        ...profile,
+        contact: {
+          name: contact_name,
+          email: contact_email,
+          phone: contact_phone,
+        },
+        education: { ...emptyEducation, ...saved },
+      };
     }
     const empty = { background: "", statement: "", version: 0 };
     if (includeSavedDetails !== "true") return empty;
@@ -270,13 +283,20 @@ export class AutoApplyController {
     return {
       ...empty,
       suggestedBackground: facts.join("\n").slice(0, 8000),
-      suggestedExperience: facts.filter(fact => /^(Skills|Interests): /.test(fact)).join("\n").slice(0, 8000),
+      suggestedExperience: facts
+        .filter((fact) => /^(Skills|Interests): /.test(fact))
+        .join("\n")
+        .slice(0, 8000),
       education: {
         school: learner?.school?.trim().slice(0, 160) ?? "",
         degree: learner?.degree?.trim().slice(0, 160) ?? "",
         major: learner?.major?.trim().slice(0, 160) ?? "",
-        graduationYear: learner?.grad_year && learner.grad_year >= 1000 && learner.grad_year <= 9999
-          ? String(learner.grad_year) : "",
+        graduationYear:
+          learner?.grad_year &&
+          learner.grad_year >= 1000 &&
+          learner.grad_year <= 9999
+            ? String(learner.grad_year)
+            : "",
       },
       contact: {
         name: name.success ? name.data : "",
@@ -323,7 +343,11 @@ export class AutoApplyController {
   @Header("Cache-Control", "no-store")
   async clearProfile(
     @CurrentUser("authId") owner: string,
-    @Body(new ZodValidationPipe(z.object({ version: z.number().int().positive() }).strict()))
+    @Body(
+      new ZodValidationPipe(
+        z.object({ version: z.number().int().positive() }).strict(),
+      ),
+    )
     body: { version: number },
   ) {
     // Keep the version increasing so a stale edit cannot recreate cleared details.
@@ -335,48 +359,41 @@ export class AutoApplyController {
        where user_id = $1 and version = $2 returning version`,
       [owner, body.version],
     );
-    if (!rows.length) throw new ConflictException("Your application profile changed on another device");
+    if (!rows.length)
+      throw new ConflictException(
+        "Your application profile changed on another device",
+      );
     return rows[0];
   }
 
   @Get("allowance")
   async allowance(@CurrentUser("authId") owner: string) {
-    const { planTier } = await this.billing.getStatus(owner);
-    const { rows } = await pool.query(
-      `with current_allowance as (
-        select private.auto_apply_limit($1,$2) as monthly_limit,
-          date_trunc('month', now() at time zone 'UTC') as month_start
-      )
-      select allowance.monthly_limit as "monthlyLimit",
-        coalesce(usage.attempts, 0) as used,
-        (allowance.month_start + interval '1 month') at time zone 'UTC' as "resetAt",
-        coalesce((
-          select jsonb_agg(jsonb_build_object('tier', plan.plan_tier, 'monthlyLimit', plan.monthly_limit)
-            order by array_position(array['lite','pro','scholar'], plan.plan_tier))
-          from private.auto_apply_plan_limits plan
-          where plan.monthly_limit > greatest(allowance.monthly_limit, coalesce(usage.attempts, 0))
-            and array_position(array['none','lite','pro','scholar'], plan.plan_tier) >
-                array_position(array['none','lite','pro','scholar'], $2)
-        ), '[]'::jsonb) as "upgradeOptions"
-      from current_allowance allowance
-      left join private.auto_apply_usage usage on usage.user_id = $1 and usage.month_start = allowance.month_start::date`,
-      [owner, planTier],
-    );
-    return rows[0];
+    return this.launch.allowance(owner);
   }
 
   @Get("cvs")
   listCvs(@CurrentUser("authId") owner: string) {
-    return this.cvs.listSummaries(owner);
+    return this.launch.listCvs(owner);
   }
 
   @Get("opportunities/:id/suggested-cv")
-  async suggestedCv(@CurrentUser("authId") owner: string, @Param("id", new ParseUUIDPipe()) id: string) {
+  async suggestedCv(
+    @CurrentUser("authId") owner: string,
+    @Param("id", new ParseUUIDPipe()) id: string,
+  ) {
     const { rows } = await pool.query(
-      "select title, left(eligibility_criteria, 2500) as criteria, skills from opportunities where id = $1 and status = 'active'", [id],
+      "select title, left(eligibility_criteria, 2500) as criteria, skills from opportunities where id = $1 and status = 'active'",
+      [id],
     );
     if (!rows[0]) throw new NotFoundException("Active opportunity not found");
-    return { cv: await this.cvs.suggestForListing(owner, rows[0].title, rows[0].criteria ?? "", rows[0].skills ?? []) };
+    return {
+      cv: await this.cvs.suggestForListing(
+        owner,
+        rows[0].title,
+        rows[0].criteria ?? "",
+        rows[0].skills ?? [],
+      ),
+    };
   }
 
   @Get("opportunities/:id")
@@ -384,81 +401,7 @@ export class AutoApplyController {
     @CurrentUser("authId") owner: string,
     @Param("id", new ParseUUIDPipe()) id: string,
   ) {
-    const { rows } = await pool.query(
-      `select private.auto_apply_block_reason(opportunity) as "blockReason", to_jsonb(current_attempt) as attempt,
-         opportunity.application_url as "catalogUrl", opportunity.apply_url as "fallbackCatalogUrl"
-       from public.opportunities opportunity
-       left join lateral (
-         select attempt.id, attempt.state, attempt.version
-         from private.auto_apply_attempts attempt
-         join public.opportunity_applications application on application.id = attempt.application_id
-         where application.opportunity_id = opportunity.id and application.user_id in ($2,$3)
-         order by attempt.created_at desc limit 1
-       ) current_attempt on true
-       where opportunity.id = $1`,
-      [id, owner, toDatabaseUserId(owner)],
-    );
-    const config = autoApplyProviderConfig();
-    const available =
-      rows[0]?.blockReason === null && Boolean(config?.pilotIds.includes(id)) &&
-      canJoinAutoApplyPilot(owner);
-    const attempt = rows[0]?.attempt ?? null;
-    if (rows[0]?.blockReason === "applicant_only")
-      return {
-        available: false,
-        attempt,
-        applicantOnly: true,
-        profileRequired: false,
-        allowance: null,
-      };
-    const manualApplication = !attempt && rows[0]?.blockReason === null
-      ? knownManualApplication(rows[0].catalogUrl, rows[0].fallbackCatalogUrl)
-      : undefined;
-    if (!available || attempt)
-      return {
-        available,
-        attempt,
-        profileRequired: false,
-        allowance: null,
-        ...(manualApplication ? { manualApplication } : {}),
-      };
-    if (!config || !(await this.worker.supportsOpportunity(
-      id, false, rows[0].catalogUrl, rows[0].fallbackCatalogUrl,
-    ))) {
-      return {
-        available: false,
-        attempt,
-        profileRequired: false,
-        allowance: null,
-        providerUnavailable: true,
-        ...(manualApplication ? { manualApplication } : {}),
-      };
-    }
-    if (config.verifyEndpoint === undefined || !(await this.worker.verifyOpportunityForm(
-      id, rows[0].catalogUrl, rows[0].fallbackCatalogUrl,
-    ))) {
-      return {
-        available: false,
-        attempt,
-        profileRequired: false,
-        allowance: null,
-        providerUnavailable: true,
-        ...(manualApplication ? { manualApplication } : {}),
-      };
-    }
-    const [profile, allowance] = await Promise.all([
-      pool.query<{ ready: boolean }>(
-        "select private.auto_apply_has_profile($1) as ready",
-        [owner],
-      ),
-      this.allowance(owner),
-    ]);
-    return {
-      available,
-      attempt,
-      profileRequired: !profile.rows[0]?.ready,
-      allowance,
-    };
+    return this.launch.opportunity(owner, id);
   }
 
   private pilotOpportunityIds() {
@@ -470,142 +413,7 @@ export class AutoApplyController {
     @CurrentUser("authId") owner: string,
     @Param("id", new ParseUUIDPipe()) id: string,
   ) {
-    const { rows } = await pool.query(
-      `select attempt.id, attempt.state, attempt.version,
-        application.id as "applicationId", application.opportunity_id as "opportunityId",
-        (attempt.state in ('queued','running') and
-          coalesce(attempt.provider_retry_after > now(), false)) as "waitingForProvider",
-        case when attempt.state in ('queued','running') and attempt.provider_retry_after > now()
-          then ceil(extract(epoch from attempt.provider_retry_after - now()))::int end as "retryAfterSeconds",
-        (attempt.state = 'failed' and not attempt.has_usable_progress and
-          attempt.allowance_month is null) as "allowanceRestored",
-        ${autoApplyActivityActionSql} as "activityAction",
-        case when attempt.state = 'needs_input' then attempt.question end as question,
-        case when attempt.state = 'needs_input' then attempt.question_max_length end as "answerMaxLength",
-        case when attempt.state = 'needs_input' then attempt.question_answer_hint end as "answerHint",
-        (attempt.state = 'needs_input' and attempt.question_save_phone) as "savePhoneOffered",
-        (attempt.state = 'needs_input' and attempt.question_statement) as "statementRequested",
-        (attempt.state = 'needs_input' and attempt.question_statement and attempt.question_statement_retryable
-          and not attempt.statement_retry_used) as "statementRetryAvailable",
-        case when attempt.state = 'needs_input' then attempt.question_choices end as choices,
-        case when attempt.state = 'needs_input' then attempt.question_selection_mode end as "selectionMode",
-        attempt.question_attachment as "attachmentRequired",
-        case when attempt.state = 'needs_input' and attempt.question_attachment then (
-          select coalesce(sum((selected.value->>'bytes')::int), 0)::int
-          from jsonb_each(coalesce(attempt.supporting_documents, '{}'::jsonb)) selected
-          where selected.key <> attempt.question
-        ) end as "earlierDocumentBytes",
-        (attempt.supporting_documents is not null or attempt.supporting_document is not null) as "hasDocuments",
-        attempt.question_cv as "cvRequested",
-        case when attempt.state = 'needs_review' then attempt.review end as review,
-        (attempt.state = 'needs_review' and attempt.reviewing_on_provider) as "reviewingOnProvider",
-        (application.status = 'draft' and attempt.previous_answers is not null
-          and (attempt.state = 'needs_review' or (attempt.state = 'failed' and attempt.failure_reason = 'mapping_changed')))
-          as "hasPreviousAnswers",
-        attempt.provider_receipt as receipt,
-        case when attempt.state = 'submitted' and attempt.provider_receipt is not null then 'confirmed'
-          when attempt.state = 'submitted' then 'self_reported'
-          when attempt.state = 'unconfirmed' then 'pending'
-          when attempt.state = 'submitting' then 'sending'
-          else null end as "receiptStatus",
-        opportunity.title,
-        (attempt.state = 'submitted' and attempt.provider_receipt is null) as "manuallySubmitted",
-        attempt.handoff_required as "handoffRequired",
-        attempt.handoff_step_url as "handoffStepUrl",
-        attempt.handoff_catalog_fingerprint as "handoffCatalogFingerprint",
-        opportunity.application_url as "providerUrl", opportunity.apply_url as "fallbackProviderUrl",
-        attempt.destination_host as "destinationHost", attempt.failure_reason as "failureReason",
-        private.auto_apply_block_reason(opportunity) as "blockReason",
-        (attempt.mapping_revision is not null) as "hasMapping",
-        (application.status = 'draft') as "applicationIsDraft",
-        (attempt.lease_until is null) as "submissionNotClaimed"
-       from private.auto_apply_attempts attempt
-       join public.opportunity_applications application on application.id = attempt.application_id
-       left join public.opportunities opportunity on opportunity.id = application.opportunity_id
-       where attempt.id = $1 and application.user_id in ($2,$3)`,
-      [id, owner, toDatabaseUserId(owner)],
-    );
-    if (!rows.length) throw new NotFoundException("Attempt not found");
-    const {
-      applicationIsDraft,
-      submissionNotClaimed,
-      hasMapping,
-      providerUrl,
-      fallbackProviderUrl,
-      handoffStepUrl,
-      handoffCatalogFingerprint,
-      earlierDocumentBytes,
-      hasDocuments,
-      blockReason,
-      ...attempt
-    } = rows[0];
-    const config = autoApplyProviderConfig();
-    const applicantOnly = blockReason === "applicant_only";
-    const awaitingReceipt = attempt.state === "unconfirmed";
-    const needsProvider = attempt.state === "needs_input" && attempt.handoffRequired;
-    const providerFallback =
-      blockReason === null &&
-      applicationIsDraft &&
-      attempt.state === "failed" &&
-      ["mapping_changed", "provider_busy", "provider_unavailable"].includes(attempt.failureReason);
-    const readyReview = applicationIsDraft && blockReason === null && hasMapping && attempt.state === "needs_review";
-    const listing =
-      awaitingReceipt || needsProvider || applicantOnly || providerFallback || readyReview || attempt.reviewingOnProvider
-        ? (providerHttpsUrl(providerUrl) ??
-          providerHttpsUrl(fallbackProviderUrl))
-        : null;
-    const step =
-      listing && needsProvider && !applicantOnly
-        ? providerHandoffStepUrl(handoffStepUrl)
-        : null;
-    const exactStep =
-      listing &&
-      step &&
-      (handoffCatalogFingerprint
-        ? handoffCatalogFingerprint === catalogFingerprint(providerUrl, fallbackProviderUrl)
-        : step.origin === listing.origin) &&
-      step.href !== listing.href
-        ? step
-        : null;
-    return {
-      ...attempt,
-      ...(attempt.state === "needs_input" && attempt.attachmentRequired ? {
-        attachmentBytesRemaining: Math.max(0, maxSupportingPdfBytes - (earlierDocumentBytes ?? 0)),
-        canResetDocuments: applicationIsDraft && blockReason === null && Boolean(hasDocuments),
-      } : {}),
-      statementRetryAvailable: Boolean(attempt.statementRetryAvailable && applicationIsDraft &&
-        blockReason === null && config?.pilotIds.includes(attempt.opportunityId)),
-      listingClosed: blockReason === "opportunity_closed",
-      applicantOnly,
-      handoffUrl: exactStep?.href ?? listing?.href ?? null,
-      exactHandoff: Boolean(exactStep),
-      canPreviewCv:
-        applicationIsDraft && blockReason === null && hasMapping &&
-        attempt.state === "needs_review" &&
-        Boolean(config?.cvPreviewEndpoint && config.pilotIds.includes(attempt.opportunityId)),
-      canCheckReceipt:
-        awaitingReceipt && Boolean(autoApplyReceiptConfig()),
-      canStartManualSubmission: readyReview && Boolean(listing) && !attempt.reviewingOnProvider,
-      canRecordManualSubmission: applicationIsDraft &&
-        (awaitingReceipt || needsProvider || attempt.reviewingOnProvider ||
-          (attempt.state === "failed" && (providerFallback || applicantOnly || attempt.failureReason === "mapping_changed"))),
-      canCancel:
-        applicationIsDraft && !attempt.reviewingOnProvider &&
-        (["queued", "running", "paused", "needs_input", "needs_review"].includes(
-          attempt.state,
-        ) ||
-          (attempt.state === "submitting" && submissionNotClaimed)),
-      canPause: applicationIsDraft && ["queued", "running"].includes(attempt.state),
-      canResume: applicationIsDraft && blockReason === null && attempt.state === "paused" &&
-        Boolean(config?.pilotIds.includes(attempt.opportunityId)),
-      canRetry:
-        applicationIsDraft &&
-        blockReason === null &&
-        (["failed", "cancelled"].includes(attempt.state) || needsProvider) &&
-        Boolean(config?.pilotIds.includes(attempt.opportunityId)),
-      canSubmit: false,
-      submissionUnavailable: false,
-    };
+    return this.launch.attempt(owner, id);
   }
 
   @Get("attempts/:id/previous-answers")
@@ -614,7 +422,10 @@ export class AutoApplyController {
     @CurrentUser("authId") owner: string,
     @Param("id", new ParseUUIDPipe()) id: string,
   ) {
-    const { rows } = await pool.query<{ version: number; answers: { label: string; value: string }[] }>(
+    const { rows } = await pool.query<{
+      version: number;
+      answers: { label: string; value: string }[];
+    }>(
       `select attempt.version, coalesce((
          select jsonb_agg(saved.answer order by saved.position)
          from jsonb_array_elements(attempt.previous_answers) with ordinality as saved(answer, position)
@@ -632,7 +443,8 @@ export class AutoApplyController {
          and (attempt.state = 'needs_review' or (attempt.state = 'failed' and attempt.failure_reason = 'mapping_changed'))`,
       [id, owner, toDatabaseUserId(owner)],
     );
-    if (!rows.length) throw new NotFoundException("Previous answers are unavailable");
+    if (!rows.length)
+      throw new NotFoundException("Previous answers are unavailable");
     return rows[0];
   }
 
@@ -648,24 +460,39 @@ export class AutoApplyController {
   ) {
     const attempt = await this.attempt(owner, id);
     if (attempt.state !== "needs_review" || attempt.version !== body.version)
-      throw new ConflictException("Refresh the application before opening the CV.");
+      throw new ConflictException(
+        "Refresh the application before opening the CV.",
+      );
     const field = attempt.review?.[body.fieldIndex];
-    if (field?.attachment?.type !== "pdf" || field.attachment.uploadId ||
-        typeof field.value !== "string" || !field.value.trim())
+    if (
+      field?.attachment?.type !== "pdf" ||
+      field.attachment.uploadId ||
+      typeof field.value !== "string" ||
+      !field.value.trim()
+    )
       throw new NotFoundException("Generated CV not found");
     const config = autoApplyProviderConfig();
     if (!attempt.canPreviewCv || !config?.cvPreviewEndpoint)
-      throw new ServiceUnavailableException("CV preview is temporarily unavailable.");
+      throw new ServiceUnavailableException(
+        "CV preview is temporarily unavailable.",
+      );
 
     try {
       const response = await fetch(config.cvPreviewEndpoint, {
         method: "POST",
         redirect: "error",
-        headers: { Authorization: `Bearer ${config.token}`, "Content-Type": "application/json" },
+        headers: {
+          Authorization: `Bearer ${config.token}`,
+          "Content-Type": "application/json",
+        },
         body: JSON.stringify({ value: field.value }),
         signal: AbortSignal.timeout(12_000),
       });
-      if (!response.ok || response.headers.get("content-type") !== "application/pdf" || !response.body) {
+      if (
+        !response.ok ||
+        response.headers.get("content-type") !== "application/pdf" ||
+        !response.body
+      ) {
         await response.body?.cancel();
         throw new Error();
       }
@@ -690,7 +517,9 @@ export class AutoApplyController {
       if (pdf.subarray(0, 5).toString("ascii") !== "%PDF-") throw new Error();
       return { pdf: pdf.toString("base64") };
     } catch {
-      throw new ServiceUnavailableException("CV preview is temporarily unavailable.");
+      throw new ServiceUnavailableException(
+        "CV preview is temporarily unavailable.",
+      );
     }
   }
 
@@ -711,13 +540,28 @@ export class AutoApplyController {
   async setManualReview(
     @CurrentUser("authId") owner: string,
     @Param("id", new ParseUUIDPipe()) id: string,
-    @Body(new ZodValidationPipe(z.object({ version: z.number().int().positive(), enabled: z.boolean() }).strict()))
+    @Body(
+      new ZodValidationPipe(
+        z
+          .object({
+            version: z.number().int().positive(),
+            enabled: z.boolean(),
+          })
+          .strict(),
+      ),
+    )
     body: { version: number; enabled: boolean },
   ) {
     const current = await this.attempt(owner, id);
-    if (current.version !== body.version ||
-        !(body.enabled ? current.canStartManualSubmission : current.reviewingOnProvider)) {
-      throw new ConflictException("Refresh the draft before switching how to submit.");
+    if (
+      current.version !== body.version ||
+      !(body.enabled
+        ? current.canStartManualSubmission
+        : current.reviewingOnProvider)
+    ) {
+      throw new ConflictException(
+        "Refresh the draft before switching how to submit.",
+      );
     }
     const { rows } = await pool.query(
       `update private.auto_apply_attempts attempt
@@ -731,7 +575,10 @@ export class AutoApplyController {
        returning attempt.id`,
       [id, owner, toDatabaseUserId(owner), body.version, body.enabled],
     );
-    if (!rows.length) throw new ConflictException("Refresh the draft before switching how to submit.");
+    if (!rows.length)
+      throw new ConflictException(
+        "Refresh the draft before switching how to submit.",
+      );
     return this.attempt(owner, id);
   }
 
@@ -739,7 +586,11 @@ export class AutoApplyController {
   async recordManualSubmission(
     @CurrentUser("authId") owner: string,
     @Param("id", new ParseUUIDPipe()) id: string,
-    @Body(new ZodValidationPipe(z.object({ version: z.number().int().positive() }).strict()))
+    @Body(
+      new ZodValidationPipe(
+        z.object({ version: z.number().int().positive() }).strict(),
+      ),
+    )
     body: { version: number },
   ) {
     try {
@@ -775,12 +626,24 @@ export class AutoApplyController {
         [id, owner, toDatabaseUserId(owner), body.version],
       );
     } catch (error) {
-      if (!(typeof error === "object" && error && "code" in error && error.code === "55P03")) throw error;
-      throw new ConflictException("Auto Apply is updating this application. Refresh its status before recording the submission.");
+      if (
+        !(
+          typeof error === "object" &&
+          error &&
+          "code" in error &&
+          error.code === "55P03"
+        )
+      )
+        throw error;
+      throw new ConflictException(
+        "Auto Apply is updating this application. Refresh its status before recording the submission.",
+      );
     }
     const current = await this.attempt(owner, id);
     if (current.state === "submitted") return current;
-    throw new ConflictException("Refresh the application status before recording the submission.");
+    throw new ConflictException(
+      "Refresh the application status before recording the submission.",
+    );
   }
 
   @Post("attempts/:id/control")
@@ -809,11 +672,20 @@ export class AutoApplyController {
                and private.auto_apply_block_reason(opportunity) is null)
            )
          returning attempt.id, attempt.state, attempt.version`,
-        [id, owner, toDatabaseUserId(owner), body.version, pause, config?.pilotIds ?? []],
+        [
+          id,
+          owner,
+          toDatabaseUserId(owner),
+          body.version,
+          pause,
+          config?.pilotIds ?? [],
+        ],
       );
       if (rows.length) return rows[0];
       await this.attempt(owner, id);
-      throw new ConflictException("The attempt changed. Refresh to see whether it can still be changed.");
+      throw new ConflictException(
+        "The attempt changed. Refresh to see whether it can still be changed.",
+      );
     }
     const resetDocuments = body.action === "reset_documents";
     const retry = body.action !== "cancel";
@@ -862,18 +734,33 @@ export class AutoApplyController {
     );
     if (rows.length) return rows[0];
     const current = await this.attempt(owner, id);
-    if (body.action === "retry" && current.version === body.version && current.canRetry && current.allowanceRestored) {
+    if (
+      body.action === "retry" &&
+      current.version === body.version &&
+      current.canRetry &&
+      current.allowanceRestored
+    ) {
       const config = autoApplyProviderConfig();
       if (config) {
         const { planTier } = await this.billing.getStatus(owner);
         try {
           const retried = await pool.query(
             "select * from private.retry_refunded_auto_apply($1,$2,$3,$4,$5,$6)",
-            [id, body.version, owner, toDatabaseUserId(owner), config.pilotIds, planTier],
+            [
+              id,
+              body.version,
+              owner,
+              toDatabaseUserId(owner),
+              config.pilotIds,
+              planTier,
+            ],
           );
           if (retried.rows[0]) return retried.rows[0];
         } catch (error) {
-          if (error instanceof Error && error.message === "auto_apply_monthly_limit") {
+          if (
+            error instanceof Error &&
+            error.message === "auto_apply_monthly_limit"
+          ) {
             throw new HttpException(
               { code: "limit", message: "Monthly Auto Apply limit reached" },
               HttpStatus.TOO_MANY_REQUESTS,
@@ -909,7 +796,12 @@ export class AutoApplyController {
            set expires_at = greatest(auto_apply_android_activities.expires_at, excluded.expires_at)`,
         [id, owner, legacy, body.token],
       );
-      return this.activityRegistrationResult(id, owner, legacy, Boolean(result.rowCount));
+      return this.activityRegistrationResult(
+        id,
+        owner,
+        legacy,
+        Boolean(result.rowCount),
+      );
     }
     const result = await pool.query(
       `insert into private.auto_apply_live_activities (attempt_id, activity_id, token)
@@ -922,13 +814,27 @@ export class AutoApplyController {
          where auto_apply_live_activities.token <> excluded.token`,
       [id, owner, legacy, body.activityId, body.token],
     );
-    return this.activityRegistrationResult(id, owner, legacy, Boolean(result.rowCount));
+    return this.activityRegistrationResult(
+      id,
+      owner,
+      legacy,
+      Boolean(result.rowCount),
+    );
   }
 
-  private async activityRegistrationResult(id: string, owner: string, legacy: string, updated: boolean) {
+  private async activityRegistrationResult(
+    id: string,
+    owner: string,
+    legacy: string,
+    updated: boolean,
+  ) {
     if (updated) return { updated };
     // A device can finish registering just after the attempt ends, before it has a push binding.
-    const { rows } = await pool.query<{ id: string; state: string; version: number }>(
+    const { rows } = await pool.query<{
+      id: string;
+      state: string;
+      version: number;
+    }>(
       `select attempt.id, attempt.state, attempt.version
        from private.auto_apply_attempts attempt
        join public.opportunity_applications application on application.id = attempt.application_id
@@ -985,26 +891,48 @@ export class AutoApplyController {
     if (rows.length) return rows[0];
     const current = await this.attempt(owner, id);
     if (
-      current.state === "needs_review" && current.version === body.version &&
+      current.state === "needs_review" &&
+      current.version === body.version &&
       current.review?.length === body.values.length &&
-      current.review.some((field: { optional?: boolean }, index: number) =>
-        !field.optional && !body.values[index],
+      current.review.some(
+        (field: { optional?: boolean }, index: number) =>
+          !field.optional && !body.values[index],
       )
-    ) throw new UnprocessableEntityException("Fill in the required answers before saving the draft.");
-    if (
-      current.state === "needs_review" && current.version === body.version &&
-      current.review?.length === body.values.length &&
-      current.review.some((field: { maxLength?: number }, index: number) =>
-        field.maxLength !== undefined && body.values[index]!.length > field.maxLength,
-      )
-    ) throw new UnprocessableEntityException("Shorten answers that exceed the provider's character limits.");
+    )
+      throw new UnprocessableEntityException(
+        "Fill in the required answers before saving the draft.",
+      );
     if (
       current.state === "needs_review" &&
       current.version === body.version &&
       current.review?.length === body.values.length &&
       current.review.some(
-        (field: { choices?: string[]; selectionMode?: "multiple_required" | "multiple_optional" }, index: number) =>
-          field.choices && !validProviderChoice(field.choices, body.values[index]!, field.selectionMode),
+        (field: { maxLength?: number }, index: number) =>
+          field.maxLength !== undefined &&
+          body.values[index].length > field.maxLength,
+      )
+    )
+      throw new UnprocessableEntityException(
+        "Shorten answers that exceed the provider's character limits.",
+      );
+    if (
+      current.state === "needs_review" &&
+      current.version === body.version &&
+      current.review?.length === body.values.length &&
+      current.review.some(
+        (
+          field: {
+            choices?: string[];
+            selectionMode?: "multiple_required" | "multiple_optional";
+          },
+          index: number,
+        ) =>
+          field.choices &&
+          !validProviderChoice(
+            field.choices,
+            body.values[index],
+            field.selectionMode,
+          ),
       )
     ) {
       throw new UnprocessableEntityException(
@@ -1018,7 +946,9 @@ export class AutoApplyController {
 
   @Post("attempts/:id/approve")
   approve(): never {
-    throw new ConflictException("Review your application and submit it on the provider’s website.");
+    throw new ConflictException(
+      "Review your application and submit it on the provider’s website.",
+    );
   }
 
   @Post("attempts/:id/retry-statement")
@@ -1027,7 +957,11 @@ export class AutoApplyController {
   async retryStatement(
     @CurrentUser("authId") owner: string,
     @Param("id", new ParseUUIDPipe()) id: string,
-    @Body(new ZodValidationPipe(z.object({ version: z.number().int().positive() }).strict()))
+    @Body(
+      new ZodValidationPipe(
+        z.object({ version: z.number().int().positive() }).strict(),
+      ),
+    )
     body: { version: number },
   ) {
     const { rows } = await pool.query<{ id: string }>(
@@ -1043,11 +977,19 @@ export class AutoApplyController {
          and attempt.question_statement and attempt.question_statement_retryable and not attempt.statement_retry_used
          and private.auto_apply_block_reason(opportunity) is null
        returning attempt.id`,
-      [id, owner, toDatabaseUserId(owner), body.version, this.pilotOpportunityIds()],
+      [
+        id,
+        owner,
+        toDatabaseUserId(owner),
+        body.version,
+        this.pilotOpportunityIds(),
+      ],
     );
     if (rows[0]) return rows[0];
     await this.attempt(owner, id);
-    throw new ConflictException("This statement draft can no longer be retried. Refresh the application to continue.");
+    throw new ConflictException(
+      "This statement draft can no longer be retried. Refresh the application to continue.",
+    );
   }
 
   @Post("attempts/:id/answer")
@@ -1057,67 +999,7 @@ export class AutoApplyController {
     @Body(new ZodValidationPipe(answerSchema))
     body: z.infer<typeof answerSchema>,
   ) {
-    const phone = body.rememberPhone ? body.answer.replace(/[ ().-]/g, "") : null;
-    if (phone !== null && (!applicationPhone.safeParse(body.answer).success || !/^\+[1-9]\d{6,14}$/.test(phone))) {
-      throw new UnprocessableEntityException("Use an international phone number beginning with + to save it.");
-    }
-    const { rows } = await pool.query(
-      `with answered as (
-       update private.auto_apply_attempts attempt
-       set answers = attempt.answers || jsonb_build_object(attempt.version::text,
-         jsonb_build_object('question', attempt.question, 'answer', $4::text)),
-         state = 'queued', question = null, question_choices = null, question_selection_mode = null, question_save_phone = false, question_cv = false,
-         question_max_length = null, question_statement = false, question_statement_retryable = false, question_answer_hint = null, version = attempt.version + 1
-       from public.opportunity_applications application
-       join public.opportunities opportunity on opportunity.id = application.opportunity_id
-       where attempt.id = $1 and application.id = attempt.application_id
-         and application.user_id in ($2,$3) and application.status = 'draft'
-         and attempt.state = 'needs_input' and attempt.version = $5 and not attempt.handoff_required and not attempt.question_attachment
-         and (attempt.question_choices is null or private.auto_apply_choices_value_allowed(attempt.question_choices, $4::text, attempt.question_selection_mode))
-         and (attempt.question_max_length is null or
-           private.auto_apply_review_value_fits(jsonb_build_object('maxLength', attempt.question_max_length), $4::text))
-         and ($6::text is null or attempt.question_save_phone)
-         and private.auto_apply_block_reason(opportunity) is null
-       returning attempt.id, attempt.owner_id
-       ), saved_phone as (
-         update private.auto_apply_profiles profile
-         set contact_phone = $6::text, version = profile.version + 1
-         from answered
-         where profile.user_id = answered.owner_id and $6::text is not null
-           and btrim(profile.contact_phone) = ''
-         returning profile.user_id
-       )
-       select answered.id,
-         case when $6::text is not null then exists (select 1 from saved_phone) end as "phoneSaved"
-       from answered`,
-      [id, owner, toDatabaseUserId(owner), body.answer, body.version, phone],
-    );
-    if (!rows.length) {
-      const current = await this.attempt(owner, id);
-      if (current.listingClosed)
-        throw new ConflictException("This opportunity has closed.");
-      if (current.applicantOnly)
-        throw new ConflictException(
-          "Complete and submit your own application on the provider’s website.",
-        );
-      if (current.state === "needs_input" && current.version === body.version &&
-          current.answerMaxLength && body.answer.length > current.answerMaxLength) {
-        throw new UnprocessableEntityException(`Enter up to ${current.answerMaxLength} characters for this answer.`);
-      }
-      if (
-        current.state === "needs_input" &&
-        current.version === body.version &&
-        current.choices
-      ) {
-        throw new UnprocessableEntityException(
-          "Check your selections against the provider's available options.",
-        );
-      }
-      throw new ConflictException(
-        "This question has changed. Refresh the attempt.",
-      );
-    }
-    return phone === null ? { id: rows[0].id } : rows[0];
+    return this.launch.answer(owner, id, body);
   }
 
   @Post("attempts/:id/cv")
@@ -1129,11 +1011,18 @@ export class AutoApplyController {
     body: z.infer<typeof cvSelectionSchema>,
   ) {
     const current = await this.attempt(owner, id);
-    if (current.state !== "needs_input" || !current.cvRequested ||
-        current.version !== body.version || current.listingClosed || current.applicantOnly) {
-      throw new ConflictException("Refresh the application before choosing a CV.");
+    if (
+      current.state !== "needs_input" ||
+      !current.cvRequested ||
+      current.version !== body.version ||
+      current.listingClosed ||
+      current.applicantOnly
+    ) {
+      throw new ConflictException(
+        "Refresh the application before choosing a CV.",
+      );
     }
-    const cv = await this.applicationCvSnapshot(owner, body.cvId);
+    const cv = await this.launch.applicationCvSnapshot(owner, body.cvId);
     const { rows } = await pool.query(
       `update private.auto_apply_attempts attempt
        set cv_snapshot = $5::jsonb, state = 'queued', question = null, question_cv = false,
@@ -1148,13 +1037,10 @@ export class AutoApplyController {
       [id, owner, toDatabaseUserId(owner), body.version, cv],
     );
     if (!rows.length)
-      throw new ConflictException("Refresh the application before choosing a CV.");
+      throw new ConflictException(
+        "Refresh the application before choosing a CV.",
+      );
     return rows[0];
-  }
-
-  private async applicationCvSnapshot(owner: string, cvId: string) {
-    const { id, name, data } = await this.cvs.get(owner, cvId);
-    return JSON.stringify({ id, name, data });
   }
 
   @Post("attempts/:id/attachment")
@@ -1168,12 +1054,26 @@ export class AutoApplyController {
     const current = await this.attempt(owner, id);
     if (body.fieldIndex !== undefined) {
       const field = current.review?.[body.fieldIndex];
-      if (current.state !== "needs_review" || current.version !== body.version ||
-          current.listingClosed || current.applicantOnly || field?.attachment?.type !== "pdf" ||
-          !field.attachment.uploadId) {
-        throw new ConflictException("Refresh the review before replacing a document.");
+      if (
+        current.state !== "needs_review" ||
+        current.version !== body.version ||
+        current.listingClosed ||
+        current.applicantOnly ||
+        field?.attachment?.type !== "pdf" ||
+        !field.attachment.uploadId
+      ) {
+        throw new ConflictException(
+          "Refresh the review before replacing a document.",
+        );
       }
-      return this.replaceReviewedPdf(owner, id, body.version, body.fieldIndex, field, body.uploadId);
+      return this.replaceReviewedPdf(
+        owner,
+        id,
+        body.version,
+        body.fieldIndex,
+        field,
+        body.uploadId,
+      );
     }
     if (
       current.state !== "needs_input" ||
@@ -1191,8 +1091,12 @@ export class AutoApplyController {
       ownerId,
       body.uploadId,
     );
-    if (bytes.length > (current.attachmentBytesRemaining ?? maxSupportingPdfBytes))
-      throw new PayloadTooLargeException("Supporting PDFs can total up to 10 MB. Choose a smaller PDF.");
+    if (
+      bytes.length > (current.attachmentBytesRemaining ?? maxSupportingPdfBytes)
+    )
+      throw new PayloadTooLargeException(
+        "Supporting PDFs can total up to 10 MB. Choose a smaller PDF.",
+      );
     const { rows } = await pool.query(
       `update private.auto_apply_attempts attempt
        set supporting_document = jsonb_build_object('uploadId', $5::text, 'name', $6::text,
@@ -1211,7 +1115,16 @@ export class AutoApplyController {
          and attempt.state = 'needs_input' and attempt.version = $4 and attempt.question_attachment
          and private.auto_apply_block_reason(opportunity) is null
        returning attempt.id`,
-      [id, owner, ownerId, body.version, body.uploadId, name, sha256, bytes.length],
+      [
+        id,
+        owner,
+        ownerId,
+        body.version,
+        body.uploadId,
+        name,
+        sha256,
+        bytes.length,
+      ],
     );
     if (!rows.length)
       throw new ConflictException("The application question has changed.");
@@ -1219,13 +1132,23 @@ export class AutoApplyController {
   }
 
   private async replaceReviewedPdf(
-    owner: string, id: string, version: number, index: number,
-    field: { value: string; attachment: { uploadId: string; question?: string } },
+    owner: string,
+    id: string,
+    version: number,
+    index: number,
+    field: {
+      value: string;
+      attachment: { uploadId: string; question?: string };
+    },
     uploadId: string,
   ) {
     const ownerId = toDatabaseUserId(owner);
-    const changed = new ConflictException("This review changed. Refresh before replacing a document.");
-    const { rows: [selection] } = await pool.query<{
+    const changed = new ConflictException(
+      "This review changed. Refresh before replacing a document.",
+    );
+    const {
+      rows: [selection],
+    } = await pool.query<{
       document: SupportingDocument | null;
       documents: Record<string, SupportingDocument> | null;
     }>(
@@ -1239,24 +1162,41 @@ export class AutoApplyController {
     if (!selection) throw changed;
     const candidates = selection.documents
       ? Object.values(selection.documents)
-      : selection.document ? [selection.document] : [];
-    const matches = candidates.filter(document => document.uploadId === field.attachment.uploadId &&
-      document.name === field.value && (!field.attachment.question || document.question === field.attachment.question));
+      : selection.document
+        ? [selection.document]
+        : [];
+    const matches = candidates.filter(
+      (document) =>
+        document.uploadId === field.attachment.uploadId &&
+        document.name === field.value &&
+        (!field.attachment.question ||
+          document.question === field.attachment.question),
+    );
     if (matches.length !== 1) throw changed;
     const [previous] = matches;
 
     const replacement = await this.uploads.getApplicationPdf(ownerId, uploadId);
-    const documents = field.attachment.question ? { ...selection.documents } : {};
+    const documents = field.attachment.question
+      ? { ...selection.documents }
+      : {};
     let bytes = replacement.bytes.length;
     for (const document of Object.values(documents)) {
       if (document.question === previous.question) continue;
-      bytes += document.bytes ?? (await this.uploads.getApplicationPdf(ownerId, document.uploadId)).bytes.length;
+      bytes +=
+        document.bytes ??
+        (await this.uploads.getApplicationPdf(ownerId, document.uploadId)).bytes
+          .length;
       if (bytes > maxSupportingPdfBytes)
-        throw new PayloadTooLargeException("Supporting PDFs can total up to 10 MB. Choose a smaller PDF.");
+        throw new PayloadTooLargeException(
+          "Supporting PDFs can total up to 10 MB. Choose a smaller PDF.",
+        );
     }
     const updated = {
-      uploadId, question: previous.question, name: replacement.name,
-      bytes: replacement.bytes.length, sha256: replacement.sha256,
+      uploadId,
+      question: previous.question,
+      name: replacement.name,
+      bytes: replacement.bytes.length,
+      sha256: replacement.sha256,
     };
     documents[updated.question] = updated;
     const { rows } = await pool.query(
@@ -1273,7 +1213,17 @@ export class AutoApplyController {
          and attempt.state = 'needs_review' and attempt.version = $4
          and private.auto_apply_block_reason(opportunity) is null
        returning attempt.id, attempt.version`,
-      [id, owner, ownerId, version, index, JSON.stringify(updated), JSON.stringify(documents), updated.name, uploadId],
+      [
+        id,
+        owner,
+        ownerId,
+        version,
+        index,
+        JSON.stringify(updated),
+        JSON.stringify(documents),
+        updated.name,
+        uploadId,
+      ],
     );
     if (!rows.length) throw changed;
     return rows[0];
@@ -1290,100 +1240,6 @@ export class AutoApplyController {
     )
     body: { cvId?: string },
   ) {
-    const config = autoApplyProviderConfig();
-    const eligibleConfig = canJoinAutoApplyPilot(owner) ? config : null;
-    const verifyForm = eligibleConfig?.verifyEndpoint !== undefined;
-    const planTier = eligibleConfig ? (await this.billing.getStatus(owner)).planTier : "none";
-    if (eligibleConfig) {
-      const { rows } = await pool.query<{
-        opportunityId: string;
-        catalogUrl: string | null;
-        fallbackCatalogUrl: string | null;
-        allowanceExhausted: boolean;
-      }>(
-        `select application.opportunity_id as "opportunityId",
-           opportunity.application_url as "catalogUrl", opportunity.apply_url as "fallbackCatalogUrl",
-           coalesce(usage.attempts, 0) >= private.auto_apply_limit($2,$5) as "allowanceExhausted"
-         from public.opportunity_applications application
-         join public.opportunities opportunity on opportunity.id = application.opportunity_id
-         left join private.auto_apply_usage usage
-           on usage.user_id = $2 and usage.month_start = date_trunc('month', now() at time zone 'UTC')::date
-         where application.id = $1 and application.user_id in ($2,$3) and application.status = 'draft'
-           and application.opportunity_id::text = any($4::text[])
-           and private.auto_apply_block_reason(opportunity) is null
-           and not exists (select 1 from private.auto_apply_attempts attempt where attempt.application_id = application.id)`,
-        [id, owner, toDatabaseUserId(owner), eligibleConfig.pilotIds, planTier],
-      );
-      // Avoid calling the browser for a new attempt when the learner has no runs left.
-      // The start transaction below still owns the charge and checks concurrent starts.
-      if (rows[0]?.allowanceExhausted) {
-        throw new HttpException("Monthly Auto Apply limit reached", HttpStatus.TOO_MANY_REQUESTS);
-      }
-      if (
-        rows[0] && (
-          !verifyForm ||
-          !(await this.worker.supportsOpportunity(
-            rows[0].opportunityId, true, rows[0].catalogUrl, rows[0].fallbackCatalogUrl,
-          )) ||
-          (verifyForm && !(await this.worker.verifyOpportunityForm(
-            rows[0].opportunityId, rows[0].catalogUrl, rows[0].fallbackCatalogUrl,
-            true,
-          )))
-        )
-      ) {
-        throw new ServiceUnavailableException(
-          "Auto Apply is temporarily unavailable for this opportunity",
-        );
-      }
-    }
-    const cv = eligibleConfig && body.cvId ? await this.applicationCvSnapshot(owner, body.cvId) : null;
-    try {
-      const { rows } = await pool.query<{ id: string }>(
-        "select private.start_auto_apply($1,$2,$3,$4,$5,$6::jsonb) as id",
-        [
-          owner,
-          id,
-          planTier,
-          toDatabaseUserId(owner),
-          eligibleConfig?.pilotIds ?? [],
-          cv,
-        ],
-      );
-      const snapshot = await pool.query(
-        "select id, state, version from private.auto_apply_attempts where id = $1",
-        [rows[0].id],
-      );
-      if (!snapshot.rows[0]) throw new NotFoundException("Application not found");
-      return snapshot.rows[0];
-    } catch (error) {
-      if (!(error instanceof Error)) throw error;
-      switch (error.message) {
-        case "application_not_found":
-          throw new NotFoundException("Application not found");
-        case "auto_apply_unavailable":
-          throw new ConflictException(
-            "Auto Apply is unavailable for this opportunity",
-          );
-        case "auto_apply_opportunity_closed":
-          throw new ConflictException("This opportunity has closed.");
-        case "auto_apply_applicant_only":
-          throw new ConflictException(
-            "This provider asks applicants to complete and submit their own applications.",
-          );
-        case "application_already_progressed":
-          throw new ConflictException("Application is no longer a draft");
-        case "auto_apply_profile_required":
-          throw new PreconditionFailedException(
-            "Complete your application profile to continue",
-          );
-        case "auto_apply_monthly_limit":
-          throw new HttpException(
-            "Monthly Auto Apply limit reached",
-            HttpStatus.TOO_MANY_REQUESTS,
-          );
-        default:
-          throw error;
-      }
-    }
+    return this.launch.start(owner, id, body);
   }
 }

@@ -545,9 +545,16 @@ export class BachsWebhookService {
       (!userId || !edutuUserId || userId === edutuUserId);
     // A provider can redeliver the same charge under a new event ID. Match
     // the existing receipt before treating a completed intent as a conflict.
-    if (intent.status === "fulfilled" && providerIdentityIsExact && providerUserId === String(intent.user_id)
-        && snapshotProductKey === intent.product_key && snapshot?.providerProductId === productId
-        && intent.provider_checkout_id === checkoutId && expectedCurrency === currency && expectedAmount === actualAmount) {
+    if (
+      intent.status === "fulfilled" &&
+      providerIdentityIsExact &&
+      providerUserId === String(intent.user_id) &&
+      snapshotProductKey === intent.product_key &&
+      snapshot?.providerProductId === productId &&
+      intent.provider_checkout_id === checkoutId &&
+      expectedCurrency === currency &&
+      expectedAmount === actualAmount
+    ) {
       const recorded = await tx.execute(sql`
         select 1 from public.billing_payment_ledger where provider = 'bachs' and environment = ${this.config.environment}
           and provider_resource_id = ${chargeId} and checkout_intent_id = ${intentId}::uuid

@@ -23,6 +23,8 @@
     "start:prod": "node dist/main",
     "lint": "eslint \"src/**/*.ts\"",
     "test": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js",
+    "test:chat:postgres": "bash scripts/test-chat-postgres.sh",
+    "test:chat:setup": "node --test scripts/chat-webhook-check.test.mjs",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
@@ -57,6 +59,7 @@
     "https-proxy-agent": "^7.0.5",
     "ioredis": "^5.4.1",
     "jose": "^5.9.6",
+    "luxon": "3.7.2",
     "mammoth": "^1.13.0",
     "pdf-parse": "^2.4.5",
     "pdfkit": "^0.19.1",
@@ -66,6 +69,7 @@
     "sanitize-html": "2.18.1",
     "sharp": "^0.35.3",
     "web-push": "^3.6.7",
+    "werift": "0.29.3",
     "ws": "^8.21.0",
     "zod": "^4.6.7"
   },
@@ -79,6 +83,7 @@
     "@types/adm-zip": "^0.5.8",
     "@types/express": "^5.0.0",
     "@types/jest": "^30.0.0",
+    "@types/luxon": "3.7.6",
     "@types/node": "^22.10.7",
     "@types/pdfkit": "^0.17.6",
     "@types/pg": "^8.16.0",
@@ -90,7 +95,7 @@
     "eslint-plugin-prettier": "5.5.5",
     "globals": "^16.0.0",
     "jest": "^30.0.0",
-    "minimatch-engine": "npm:minimatch@11.0.4",
+    "minimatch-engine": "npm:minimatch@11.0.10",
     "prettier": "3.8.3",
     "source-map-support": "^0.5.21",
     "supabase": "^2.98.2",
@@ -108,7 +113,7 @@
     "minimatch": "file:./vendor/minimatch-compat",
     "multer": "^2.5.0",
     "deepmerge": "file:./vendor/deepmerge-safe",
-    "glob@>=9 <14.0.2": "^14.0.3"
+    "glob@>=9 <14.0.6": "^14.0.7"
   },
   "jest": {
     "moduleFileExtensions": [

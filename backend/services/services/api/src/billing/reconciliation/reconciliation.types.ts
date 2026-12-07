@@ -102,7 +102,10 @@ export interface BillingReconciliationStore {
     environment: ReconciliationEnvironment;
     resourceId: string;
   }): Promise<boolean>;
-  findCheckoutQuote(environment: ReconciliationEnvironment, intentId: string): Promise<ReconciliationQuote | null>;
+  findCheckoutQuote(
+    environment: ReconciliationEnvironment,
+    intentId: string,
+  ): Promise<ReconciliationQuote | null>;
   createReviewCase(input: ReconciliationReviewCase): Promise<boolean | void>;
   purgeExpiredRawPayloads?(): Promise<number>;
 }

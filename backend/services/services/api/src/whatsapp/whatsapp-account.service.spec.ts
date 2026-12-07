@@ -32,13 +32,11 @@ describe("WhatsApp account commands", () => {
     };
     notifications = { getPreferences: jest.fn(), savePreferences: jest.fn() };
     billing = {
-      getStatus: jest
-        .fn()
-        .mockResolvedValue({
-          planTier: "pro",
-          credits: 42,
-          transactions: [{ providerReference: "private-reference" }],
-        }),
+      getStatus: jest.fn().mockResolvedValue({
+        planTier: "pro",
+        credits: 42,
+        transactions: [{ providerReference: "private-reference" }],
+      }),
     };
     service = new WhatsAppAccountService(
       profile as unknown as ProfileService,
@@ -55,6 +53,15 @@ describe("WhatsApp account commands", () => {
     expect(profile.updateProfile).toHaveBeenCalledWith(
       { id: "db-user", authId: "user_clerk" },
       { major: "Nursing" },
+    );
+    await service.reply(
+      "PROFILE SET INTERESTS Nursing, public health",
+      app,
+      binding,
+    );
+    expect(profile.updateProfile).toHaveBeenCalledWith(
+      { id: "db-user", authId: "user_clerk" },
+      { interests: ["Nursing", "public health"] },
     );
   });
 
@@ -87,5 +94,14 @@ describe("WhatsApp account commands", () => {
     expect((await service.reply("UPGRADE", app, binding))?.text).toContain(
       app + "/upgrade",
     );
+  });
+
+  it("shows existing Telegram entitlements without a digital checkout link", async () => {
+    const wallet = await service.reply("WALLET", app, binding, "telegram");
+    expect(wallet?.text).toContain("credits");
+    expect(wallet?.text).not.toContain("/app/wallet");
+    expect(
+      (await service.reply("UPGRADE", app, binding, "telegram"))?.text,
+    ).toContain("unavailable");
   });
 });

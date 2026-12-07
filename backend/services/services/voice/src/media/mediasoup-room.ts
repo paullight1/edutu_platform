@@ -29,6 +29,14 @@ type PeerState = {
   consumers: Map<string, Consumer>;
 };
 
+// RTCP expresses interval loss in unsigned 1/256 units. Each peer has one
+// transport per direction. Exclude streams that closed during collection.
+async function peerLoss(streams: Iterable<Producer | Consumer>, type: 'inbound-rtp' | 'outbound-rtp'): Promise<number> {
+  const reports = await Promise.all(Array.from(streams, stream => stream.getStats().catch(() => [])));
+  const direction = reports.flat().filter(stat => stat.type === type);
+  return direction.length ? direction.reduce((sum, stat) => sum + stat.fractionLost, 0) / (256 * direction.length) : 0;
+}
+
 export class MediasoupRoom extends EventEmitter implements MediaRoom {
   private readonly peers = new Map<string, PeerState>();
 
@@ -210,17 +218,22 @@ export class MediasoupRoom extends EventEmitter implements MediaRoom {
   }
 
   public async getStats(): Promise<MediaStats> {
-    const transports = [...this.peers.values()].flatMap((peer) => [...peer.transports.values()]);
+    const peers = [...this.peers.values()];
+    const transports = peers.flatMap((peer) => [...peer.transports.values()]);
     const stats = await Promise.all(
       transports.map(async ({ transport }) => (await transport.getStats())[0]).map((promise) => promise.catch(() => undefined)),
     );
+    const losses = await Promise.all(peers.map(peer => Promise.all([
+      peerLoss(peer.producers.values(), 'inbound-rtp'),
+      peerLoss(peer.consumers.values(), 'outbound-rtp'),
+    ])));
     return {
       transports: transports.length,
       consumers: [...this.peers.values()].reduce((total, peer) => total + peer.consumers.size, 0),
       receiveBitrate: stats.reduce((total, stat) => total + (stat?.recvBitrate ?? 0), 0),
       sendBitrate: stats.reduce((total, stat) => total + (stat?.sendBitrate ?? 0), 0),
-      packetLossReceived: stats.reduce((total, stat) => total + (stat?.rtpPacketLossReceived ?? 0), 0),
-      packetLossSent: stats.reduce((total, stat) => total + (stat?.rtpPacketLossSent ?? 0), 0),
+      packetLossReceived: losses.reduce((total, [received]) => total + received, 0),
+      packetLossSent: losses.reduce((total, [, sent]) => total + sent, 0),
     };
   }
 

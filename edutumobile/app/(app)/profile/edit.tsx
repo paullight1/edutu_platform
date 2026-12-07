@@ -68,6 +68,15 @@ export default function EditProfileScreen() {
     const [countryPicker, setCountryPicker] = useState<'country' | 'citizenship' | null>(null);
     const [initial, setInitial] = useState<ProfileData | null>(null);
     const [loadAttempt, setLoadAttempt] = useState(0);
+    const profileUserId = user?.id;
+    const profileName = user?.fullName;
+    const loadKey = JSON.stringify([profileUserId, profileName, loadAttempt]);
+    const [previousLoadKey, setPreviousLoadKey] = useState(loadKey);
+    if (loadKey !== previousLoadKey) {
+        setPreviousLoadKey(loadKey);
+        setLoading(true);
+        setInitial(null);
+    }
     const [savedOpen, setSavedOpen] = useState(false);
 
     const { show: showToast } = useToast();
@@ -86,14 +95,12 @@ export default function EditProfileScreen() {
     // referral settlement, not via a self-serve award() call here.
 
     useEffect(() => {
-        if (!user) return;
+        if (!profileUserId) return;
         let active = true;
-        setLoading(true);
-        setInitial(null);
         void fetchProfile(getToken).then(data => {
             if (!active || !data) return;
             const fields: ProfileData = {
-                full_name: data.fullName && data.fullName !== 'Edutu User' ? data.fullName : user.fullName || '',
+                full_name: data.fullName && data.fullName !== 'Edutu User' ? data.fullName : profileName || '',
                 school: data.school ?? '',
                 major: data.major ?? '',
                 cgpa: data.cgpa == null ? '' : String(data.cgpa),
@@ -106,7 +113,7 @@ export default function EditProfileScreen() {
             setInitial(fields);
         }).catch(() => {}).finally(() => { if (active) setLoading(false); });
         return () => { active = false; };
-    }, [user?.id, user?.fullName, getToken, loadAttempt]);
+    }, [profileUserId, profileName, getToken, loadAttempt]);
 
     async function handleSave() {
         if (!user) return;

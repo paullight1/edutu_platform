@@ -52,16 +52,11 @@ export function useCommunityUnreadCounts(
   const getAuthTokenRef = useRef(getAuthToken);
   const countsRef = useRef(counts);
 
-  // Clear a previous account's badges as soon as the identity changes, before
-  // the new account's async reconciliation starts. Keep the reset in an effect
-  // so concurrent rendering never mutates state during render.
-  const previousUserIdRef = useRef(userId);
-  useEffect(() => {
-    if (previousUserIdRef.current === userId) return;
-    previousUserIdRef.current = userId;
-    countsRef.current = EMPTY_COUNTS;
+  const [countsOwner, setCountsOwner] = useState(userId);
+  if (countsOwner !== userId) {
+    setCountsOwner(userId);
     setCounts(EMPTY_COUNTS);
-  }, [userId]);
+  }
 
   useEffect(() => {
     getAuthTokenRef.current = getAuthToken;
@@ -184,5 +179,5 @@ export function useCommunityUnreadCounts(
     }, [refresh, userId]),
   );
 
-  return previousUserIdRef.current === userId ? counts : EMPTY_COUNTS;
+  return countsOwner === userId ? counts : EMPTY_COUNTS;
 }

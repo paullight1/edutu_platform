@@ -754,9 +754,22 @@ export class ScraperService implements OnModuleInit {
         const skipReason = "No enabled sources matched this run.";
         const duration = Math.round((Date.now() - startTime) / 1000);
         await this.finishJobLog(jobLogId, "completed", {
-          itemsFound: 0, urlsDiscovered: 0, itemsSkipped: 0, sourceResults: [], duration, skipReason,
+          itemsFound: 0,
+          urlsDiscovered: 0,
+          itemsSkipped: 0,
+          sourceResults: [],
+          duration,
+          skipReason,
         });
-        return { success: true, sourcesScraped: 0, totalResults: 0, sources: [], duration, jobId: jobLogId ?? undefined, skipReason };
+        return {
+          success: true,
+          sourcesScraped: 0,
+          totalResults: 0,
+          sources: [],
+          duration,
+          jobId: jobLogId ?? undefined,
+          skipReason,
+        };
       }
 
       // Incremental unless explicitly disabled — pass incremental:false for a
@@ -968,7 +981,8 @@ export class ScraperService implements OnModuleInit {
               }
               // A profile-rule refresh must not republish the listing or
               // overwrite an editor's newer assessment made during the fetch.
-              const write = this.supabase!.from("opportunities")
+              const write = this.supabase
+                .from("opportunities")
                 .update({ eligibility, updated_at: new Date().toISOString() })
                 .eq("id", row.id)
                 .eq("updated_at", row.updated_at)
@@ -3017,31 +3031,31 @@ ${text}`;
 
     // Prefer explicit article containers. A broad "main img" includes
     // unrelated scholarship recommendations when the article has no photo.
-    const articleImages = "article img, .entry-content img, .post-content img, main .content img";
-    const hasArticleContainer = $("article, .entry-content, .post-content, main .content").length > 0;
-    $(hasArticleContainer ? articleImages : "main img").each(
-      (_, el) => {
-        if (candidates.length >= 5) return;
-        // Related-post grids and sidebars nest their own <article>/<img>
-        // inside the page (e.g. Elementor posts widgets), so a naive
-        // "article img" harvest returns OTHER posts' thumbnails — which then
-        // either mis-label this opportunity or get rejected as duplicates.
-        if (
-          $(el).closest(
-            ".elementor-post, .elementor-posts, .jp-relatedposts, " +
-              '[class*="related"], [class*="widget"], .icad-slot, .advertisement, [data-ad-slot], aside, nav, footer',
-          ).length > 0
-        ) {
-          return;
-        }
-        push(
-          this.extractImageCandidate($(el).attr("src"), baseUrl) ||
-            this.extractImageCandidate($(el).attr("data-src"), baseUrl) ||
-            this.extractImageCandidate($(el).attr("srcset"), baseUrl) ||
-            this.extractImageCandidate($(el).attr("data-srcset"), baseUrl),
-        );
-      },
-    );
+    const articleImages =
+      "article img, .entry-content img, .post-content img, main .content img";
+    const hasArticleContainer =
+      $("article, .entry-content, .post-content, main .content").length > 0;
+    $(hasArticleContainer ? articleImages : "main img").each((_, el) => {
+      if (candidates.length >= 5) return;
+      // Related-post grids and sidebars nest their own <article>/<img>
+      // inside the page (e.g. Elementor posts widgets), so a naive
+      // "article img" harvest returns OTHER posts' thumbnails — which then
+      // either mis-label this opportunity or get rejected as duplicates.
+      if (
+        $(el).closest(
+          ".elementor-post, .elementor-posts, .jp-relatedposts, " +
+            '[class*="related"], [class*="widget"], .icad-slot, .advertisement, [data-ad-slot], aside, nav, footer',
+        ).length > 0
+      ) {
+        return;
+      }
+      push(
+        this.extractImageCandidate($(el).attr("src"), baseUrl) ||
+          this.extractImageCandidate($(el).attr("data-src"), baseUrl) ||
+          this.extractImageCandidate($(el).attr("srcset"), baseUrl) ||
+          this.extractImageCandidate($(el).attr("data-srcset"), baseUrl),
+      );
+    });
 
     return candidates;
   }
@@ -4200,6 +4214,4 @@ ${text}`;
     }
     return { total, bySource };
   }
-
-
 }

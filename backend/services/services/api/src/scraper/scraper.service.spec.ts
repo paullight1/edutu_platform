@@ -280,7 +280,9 @@ describe("ScraperService", () => {
 
   describe("runScraper", () => {
     it("reports unavailable storage without returning simulated results", async () => {
-      await expect(service.runScraper({ allSources: true })).resolves.toMatchObject({ success: false });
+      await expect(
+        service.runScraper({ allSources: true }),
+      ).resolves.toMatchObject({ success: false });
     });
 
     it("records an empty run without re-enabling sources or performing retention", async () => {
@@ -291,11 +293,22 @@ describe("ScraperService", () => {
       const update = jest.fn().mockReturnValue({ eq });
       internal.supabase = { from: jest.fn().mockReturnValue({ update }) };
       const retention = jest.spyOn(internal, "enforceRetentionPolicy");
-      await expect(internal.executeScraperRun({ allSources: true })).resolves.toMatchObject({
-        jobId: "job-1", success: true, sourcesScraped: 0, skipReason: expect.any(String),
+      await expect(
+        internal.executeScraperRun({ allSources: true }),
+      ).resolves.toMatchObject({
+        jobId: "job-1",
+        success: true,
+        sourcesScraped: 0,
+        skipReason: expect.any(String),
       });
       expect(internal.supabase.from.mock.calls).toEqual([["scrape_logs"]]);
-      expect(update).toHaveBeenCalledWith(expect.objectContaining({ status: "completed", urls_saved: 0, warnings: [expect.anything()] }));
+      expect(update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: "completed",
+          urls_saved: 0,
+          warnings: [expect.anything()],
+        }),
+      );
       expect(retention).not.toHaveBeenCalled();
     });
   });
@@ -772,13 +785,23 @@ describe("ScraperService", () => {
           <a href="/tongji-scholarship"><img src="/tongji.png"></a>
         </section>
       </main>`;
-      expect((service as any).extractImageCandidatesFromHTML(html, "https://www.icanstudent.com/chevron-internship")).toEqual([]);
+      expect(
+        (service as any).extractImageCandidatesFromHTML(
+          html,
+          "https://www.icanstudent.com/chevron-internship",
+        ),
+      ).toEqual([]);
     });
 
     it("keeps an actual article image while excluding images linked to other posts", () => {
       const html = `<main><section class="content"><img src="/chevron.jpg"></section>
         <a href="/unrelated-scholarship"><img src="/other.jpg"></a></main>`;
-      expect((service as any).extractImageCandidatesFromHTML(html, "https://source.example.com/chevron")).toEqual(["https://source.example.com/chevron.jpg"]);
+      expect(
+        (service as any).extractImageCandidatesFromHTML(
+          html,
+          "https://source.example.com/chevron",
+        ),
+      ).toEqual(["https://source.example.com/chevron.jpg"]);
     });
 
     it("extractImageCandidatesFromHTML returns og:image first, then article images", () => {

@@ -1,4 +1,8 @@
-import { MonetizationService, type MeterCharge } from "../monetization/monetization.service";
+import { learnerName } from "../profile/learner-name";
+import {
+  MonetizationService,
+  type MeterCharge,
+} from "../monetization/monetization.service";
 import { claimChatRequest, finishChatRequest } from "./chat-turn-store";
 import { withFreeChatQuota } from "./free-chat-quota";
 import { currentFreeBudget } from "../ai/free-chat-budget";
@@ -15,6 +19,8 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { randomUUID } from "crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { AiService } from "../ai";
+import { messagingActionTool } from "../messaging/chat-actions";
+import type { MessagingProvider } from "../messaging/messaging-channel";
 import type { AiChatMessage, AiChatStreamResult } from "../ai/ai.types";
 import { db } from "../db";
 import { aiPrompts } from "../db/schema";
@@ -269,48 +275,66 @@ function replyLanguageLine(locale: SupportedLocale) {
 
 // Explicit durable statements only. Questions and ordinary follow-ups carry no memory cost.
 export function shouldExtractCoachMemory(message: string) {
-  return /^(?:remember (?:that )?i\b|i (?:prefer|study|live in|work as|am (?:studying|interested in|a student)|want to (?:study|work))\b|my (?:major|degree|goal|school|interests?|preferred destination) (?:is|are)\b|je préfère\b|j’étudie|prefiero\b|estudio\b|eu prefiro\b|我喜欢|我的专业是|أفضّل|أفضل أن)/iu.test(message.trim()) && !/[?？؟]/u.test(message);
+  return (
+    /^(?:remember (?:that )?i\b|i (?:prefer|study|live in|work as|am (?:studying|interested in|a student)|want to (?:study|work))\b|my (?:major|degree|goal|school|interests?|preferred destination) (?:is|are)\b|je préfère\b|j’étudie|prefiero\b|estudio\b|eu prefiro\b|我喜欢|我的专业是|أفضّل|أفضل أن)/iu.test(
+      message.trim(),
+    ) && !/[?？؟]/u.test(message)
+  );
 }
 
 // Keep the free tool schema small and exclude expensive document and image generation.
 const freeChatTools = new Set([
-  "recommend_opportunities", "spin_opportunity", "search_opportunities", "get_user_profile", "get_upcoming_deadlines",
-  "list_applications", "get_application_status", "list_documents", "save_memory",
+  "recommend_opportunities",
+  "spin_opportunity",
+  "search_opportunities",
+  "get_user_profile",
+  "get_upcoming_deadlines",
+  "list_applications",
+  "get_application_status",
+  "list_documents",
+  "save_memory",
 ]);
 
 export type ChatRequest = {
-      clientMessageId?: string;
-      threadId?: string | null;
-      message?: string;
-      channel?: "text" | "voice";
-      context?: ScreenContext;
-      intent?: WinCoachIntent;
-      /**
-       * Raw auth subject (Clerk id). Profiles are canonically keyed by it, but
-       * `userId` here is the derived DB uuid — so profile reads must resolve by
-       * both, preferring the raw-keyed row, or the agent sees an empty orphan.
-       */
-      authId?: string;
-      /**
-       * The user's UI language ("fr", "pt-BR", an Accept-Language list…).
-       * Optional and backward-compatible: absent or unrecognised → English,
-       * exactly what this endpoint has always answered in.
-       */
-      locale?: string | null;
-    };
+  clientMessageId?: string;
+  threadId?: string | null;
+  message?: string;
+  channel?: "text" | "voice";
+  context?: ScreenContext;
+  intent?: WinCoachIntent;
+  /**
+   * Raw auth subject (Clerk id). Profiles are canonically keyed by it, but
+   * `userId` here is the derived DB uuid — so profile reads must resolve by
+   * both, preferring the raw-keyed row, or the agent sees an empty orphan.
+   */
+  authId?: string;
+  /**
+   * The user's UI language ("fr", "pt-BR", an Accept-Language list…).
+   * Optional and backward-compatible: absent or unrecognised → English,
+   * exactly what this endpoint has always answered in.
+   */
+  locale?: string | null;
+};
+
+type MessagingTurn = {
+  provider: MessagingProvider;
+  prepareAction: (argumentsJson: string) => Promise<string>;
+};
+
 type ChatOptions = {
-      /** Progress sink for the SSE endpoint (tool.start / tool.result). */
-      emit?: (event: string, data: Record<string, unknown>) => void;
-      /**
-       * Token sink for the SSE endpoint. When absent (the plain POST
-       * /chat/messages path) the turn behaves exactly as before — every round
-       * is buffered and only the complete answer is returned.
-       */
-      onToken?: (delta: string) => void;
-      /** Aborts provider generation when the requesting client disconnects. */
-      signal?: AbortSignal;
-      allowedTools?: ReadonlySet<string>;
-      freeChat?: boolean;
+  messaging?: MessagingTurn;
+  /** Progress sink for the SSE endpoint (tool.start / tool.result). */
+  emit?: (event: string, data: Record<string, unknown>) => void;
+  /**
+   * Token sink for the SSE endpoint. When absent (the plain POST
+   * /chat/messages path) the turn behaves exactly as before — every round
+   * is buffered and only the complete answer is returned.
+   */
+  onToken?: (delta: string) => void;
+  /** Aborts provider generation when the requesting client disconnects. */
+  signal?: AbortSignal;
+  allowedTools?: ReadonlySet<string>;
+  freeChat?: boolean;
   messageIds?: { user_message_id: string; assistant_message_id: string };
 };
 
@@ -439,56 +463,98 @@ export class ChatService {
     return { success: true };
   }
 
-  async httpTurn(userId: string, body: ChatRequest, options: ChatOptions, start: (remaining: number | null) => void) {
-    if (typeof body.message !== "string" || !body.message.trim()) throw new BadRequestException("Message is required");
-    const claim = body.clientMessageId !== undefined ? await claimChatRequest(userId, body) : undefined;
+  async httpTurn(
+    userId: string,
+    body: ChatRequest,
+    options: ChatOptions,
+    start: (remaining: number | null) => void,
+  ) {
+    if (typeof body.message !== "string" || !body.message.trim())
+      throw new BadRequestException("Message is required");
+    const claim =
+      body.clientMessageId !== undefined
+        ? await claimChatRequest(userId, body)
+        : undefined;
     if (claim?.previous) {
       // Read from the same message store as the atomic two-row insert. This
       // also recovers a committed reply if the worker died before finalizing.
-      const { data, error } = await this.requireSupabase().from("chat_messages")
+      const { data, error } = await this.requireSupabase()
+        .from("chat_messages")
         .select("id, thread_id, role, content, metadata, created_at")
-        .eq("user_id", userId).in("id", claim.previous.ids);
-      if (error) throw new ServiceUnavailableException("Could not recover the reply. Try again.");
-      const userMessage = data?.find(row => row.role === "user");
-      const assistantMessage = data?.find(row => row.role === "assistant");
-      if (assistantMessage && userMessage && assistantMessage.thread_id === userMessage.thread_id) {
+        .eq("user_id", userId)
+        .in("id", claim.previous.ids);
+      if (error)
+        throw new ServiceUnavailableException(
+          "Could not recover the reply. Try again.",
+        );
+      const userMessage = data?.find((row) => row.role === "user");
+      const assistantMessage = data?.find((row) => row.role === "assistant");
+      if (
+        assistantMessage &&
+        userMessage &&
+        assistantMessage.thread_id === userMessage.thread_id
+      ) {
         start(null);
-        return { threadId: userMessage.thread_id, userMessage, assistantMessage, usage: assistantMessage.metadata?.providerUsage ?? {} };
+        return {
+          threadId: userMessage.thread_id,
+          userMessage,
+          assistantMessage,
+          usage: assistantMessage.metadata?.providerUsage ?? {},
+        };
       }
-      if (claim.previous.finished) throw new ConflictException({code: "turn_finished", message: "This reply is unavailable. Start a new message to ask again."});
-      throw new ConflictException({code: "turn_processing", message: "Your reply is still processing. Check again shortly."});
+      if (claim.previous.finished)
+        throw new ConflictException({
+          code: "turn_finished",
+          message:
+            "This reply is unavailable. Start a new message to ask again.",
+        });
+      throw new ConflictException({
+        code: "turn_processing",
+        message: "Your reply is still processing. Check again shortly.",
+      });
     }
     let charge: MeterCharge | undefined;
     let started = false;
     try {
-      if (!this.monetization) throw new ServiceUnavailableException("Chat billing is unavailable.");
+      if (!this.monetization)
+        throw new ServiceUnavailableException("Chat billing is unavailable.");
       charge = await this.monetization.meter(userId, "chatMessage");
       const run = () => {
         started = true;
         start(charge!.remaining);
-        return this.generateTurn(userId, body, { ...options, messageIds: claim?.ids });
+        return this.generateTurn(userId, body, {
+          ...options,
+          messageIds: claim?.ids,
+        });
       };
       return charge.freeChat && !this.moderateUserMessage(body.message.trim())
-        ? await withFreeChatQuota(userId, run) : await run();
+        ? await withFreeChatQuota(userId, run)
+        : await run();
     } catch (error) {
-      if (charge && (!started || !options.signal?.aborted)) await this.monetization!.refund(charge);
+      if (charge && (!started || !options.signal?.aborted))
+        await this.monetization!.refund(charge);
       throw error;
     } finally {
-      if (claim?.ids) await finishChatRequest(userId, body.clientMessageId!, !started)
-        .catch(() => console.warn("Coach turn finalization deferred"));
+      if (claim?.ids)
+        await finishChatRequest(userId, body.clientMessageId!, !started).catch(
+          () => console.warn("Coach turn finalization deferred"),
+        );
     }
   }
 
-  async sendMessage(
+  async sendMessage(userId: string, body: ChatRequest, options?: ChatOptions) {
+    const run = () => this.generateTurn(userId, body, options);
+    return options?.freeChat &&
+      !this.moderateUserMessage(body.message?.trim() ?? "")
+      ? withFreeChatQuota(userId, run)
+      : run();
+  }
+
+  private async generateTurn(
     userId: string,
     body: ChatRequest,
     options?: ChatOptions,
   ) {
-    const run = () => this.generateTurn(userId, body, options);
-    return options?.freeChat && !this.moderateUserMessage(body.message?.trim() ?? "") ? withFreeChatQuota(userId, run) : run();
-  }
-
-  private async generateTurn(userId: string, body: ChatRequest, options?: ChatOptions) {
     throwIfAborted(options?.signal);
     const message = body.message?.trim();
     if (!message) {
@@ -575,7 +641,7 @@ export class ChatService {
       supabase
         .from("profiles")
         .select(
-          "country, major, school, degree, interests, skills, interested_countries, age",
+          "full_name, country, major, school, degree, interests, skills, interested_countries, age",
         )
         .eq("user_id", profileKey)
         .maybeSingle(),
@@ -597,6 +663,7 @@ export class ChatService {
         .limit(5),
     ]);
 
+    if (profile) profile.full_name = learnerName(profile.full_name);
     let topMatches = opportunityContext.slice(0, 5);
 
     // Agent turn: multi-round tool loop. Any failure degrades to the legacy
@@ -656,6 +723,7 @@ export class ChatService {
           onToken,
           signal: options?.signal,
           allowedTools: options?.allowedTools,
+          messaging: options?.messaging,
         });
       } catch (error) {
         if (isAbort(error, options?.signal)) throw error;
@@ -710,7 +778,10 @@ export class ChatService {
             locale,
           }),
           systemInstruction:
-            "You are Edutu Coach. Never mention model providers. Return concise JSON only.",
+            "You are Edutu Coach. Never mention model providers. Return concise JSON only." +
+            (options?.messaging
+              ? " This reply can offer advice or ask a question. Direct the learner to HELP for account actions. Do not claim to have changed their records."
+              : ""),
           responseMimeType: "application/json",
           temperature: 0.1,
           maxOutputTokens: 220,
@@ -767,16 +838,16 @@ export class ChatService {
     }
 
     const usage = agentTurn
-        ? {
-            total_tokens: agentTurn.usage.totalTokens,
-            prompt_tokens: agentTurn.usage.promptTokens,
-            completion_tokens: agentTurn.usage.completionTokens,
-          }
-        : {
-            total_tokens: aiResult?.usage?.totalTokens,
-            prompt_tokens: aiResult?.usage?.promptTokens,
-            completion_tokens: aiResult?.usage?.completionTokens,
-          };
+      ? {
+          total_tokens: agentTurn.usage.totalTokens,
+          prompt_tokens: agentTurn.usage.promptTokens,
+          completion_tokens: agentTurn.usage.completionTokens,
+        }
+      : {
+          total_tokens: aiResult?.usage?.totalTokens,
+          prompt_tokens: aiResult?.usage?.promptTokens,
+          completion_tokens: aiResult?.usage?.completionTokens,
+        };
     const { data: savedMessages, error: saveError } = await supabase
       .from("chat_messages")
       .insert([
@@ -784,7 +855,9 @@ export class ChatService {
           thread_id: threadId,
           user_id: userId,
           role: "user",
-          ...(options?.messageIds ? { id: options.messageIds.user_message_id } : {}),
+          ...(options?.messageIds
+            ? { id: options.messageIds.user_message_id }
+            : {}),
           content: message,
           metadata: {},
         },
@@ -792,7 +865,9 @@ export class ChatService {
           thread_id: threadId,
           user_id: userId,
           role: "assistant",
-          ...(options?.messageIds ? { id: options.messageIds.assistant_message_id } : {}),
+          ...(options?.messageIds
+            ? { id: options.messageIds.assistant_message_id }
+            : {}),
           content: finalAnswer,
           metadata: {
             ...(options?.messageIds ? { providerUsage: usage } : {}),
@@ -853,8 +928,14 @@ export class ChatService {
       .eq("id", threadId);
 
     // Learn from the exchange in the background — never blocks the reply.
-    if (agentTurn && !options?.allowedTools && shouldExtractCoachMemory(message)) {
-      const extraction = this.extractMemories(userId, message, turnId).catch(() => undefined);
+    if (
+      agentTurn &&
+      !options?.allowedTools &&
+      shouldExtractCoachMemory(message)
+    ) {
+      const extraction = this.extractMemories(userId, message, turnId).catch(
+        () => undefined,
+      );
       if (currentFreeBudget()) await extraction;
     }
 
@@ -1154,6 +1235,7 @@ ${input.message}`;
 
     const profileLines = profile
       ? [
+          ...(profile.full_name ? [`- Given name: ${profile.full_name}`] : []),
           `- Country: ${this.toSafeText(profile.country, "Not specified")}`,
           `- School: ${this.toSafeText(profile.school, "Not specified")}`,
           `- Course of study: ${this.toSafeText(profile.major, "Not specified")}`,
@@ -1274,6 +1356,7 @@ ${input.message}`;
     /** Aborts provider generation when the requesting client disconnects. */
     signal?: AbortSignal;
     allowedTools?: ReadonlySet<string>;
+    messaging?: MessagingTurn;
   }): Promise<AgentTurnOutcome> {
     throwIfAborted(input.signal);
     const memories = await this.coachTools
@@ -1337,10 +1420,21 @@ ${input.message}`;
         role: "system",
         content: input.allowedTools
           ? systemPrompt +
-            "\nThis is WhatsApp. Keep answers short and plain. Only claim an action happened when a tool confirms it. Account changes and paid documents use explicit chat commands. Suggest HELP if the user asks how."
+            "\nThis is a private Edutu chat. Keep replies short and plain. Use the given name naturally when greeting the learner. Only report actions confirmed by an Edutu tool." +
+            (input.messaging
+              ? " Use prepare_edutu_action for a requested Edutu action. Request one action at a time. Ask for missing details. Never invent a result number, record ID, or confirmation. Only the learner can send a confirmation or grant consent." +
+                (input.messaging.provider === "telegram"
+                  ? " New digital purchases are unavailable here. Do not propose checkout links."
+                  : "")
+              : "")
           : systemPrompt,
       },
-      ...(currentFreeBudget() ? input.history.slice(-4).map(row => ({ ...row, content: row.content.slice(0, 400) })) : input.history).map(
+      ...(currentFreeBudget()
+        ? input.history
+            .slice(-4)
+            .map((row) => ({ ...row, content: row.content.slice(0, 400) }))
+        : input.history
+      ).map(
         (item): AiChatMessage => ({
           role: item.role === "assistant" ? "assistant" : "user",
           content: item.content,
@@ -1382,7 +1476,8 @@ ${input.message}`;
 
     const freeTurn = Boolean(currentFreeBudget());
     const canUseTool = (name: string) =>
-      (!input.allowedTools || input.allowedTools.has(name)) && (!freeTurn || freeChatTools.has(name));
+      (!input.allowedTools || input.allowedTools.has(name)) &&
+      (!freeTurn || freeChatTools.has(name));
     const MAX_TOOL_ROUNDS = freeTurn ? 1 : 6;
     for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
       throwIfAborted(input.signal);
@@ -1390,11 +1485,12 @@ ${input.message}`;
         feature: "chat.agent",
         userId: input.userId,
         messages,
-        tools: this.coachTools
-          .getDefinitions()
-          .filter(
-            (tool) => canUseTool(tool.name),
-          ),
+        tools: [
+          ...this.coachTools
+            .getDefinitions()
+            .filter((tool) => canUseTool(tool.name)),
+          ...(input.messaging ? [messagingActionTool] : []),
+        ],
         metadata: {
           source: "chat-agent",
           round,
@@ -1407,16 +1503,17 @@ ${input.message}`;
       // reassembles `tool_calls` from their per-index deltas, so a round that
       // decides to call tools still comes back with complete, executable calls;
       // only prose ever reaches onToken.
-      const result = input.onToken && !currentFreeBudget()
-        ? await this.aiService.generateChatStream({
-            ...request,
-            onToken: input.onToken,
-            signal: input.signal,
-          })
-        : await this.aiService.generateChat({
-            ...request,
-            signal: input.signal,
-          });
+      const result =
+        input.onToken && !currentFreeBudget()
+          ? await this.aiService.generateChatStream({
+              ...request,
+              onToken: input.onToken,
+              signal: input.signal,
+            })
+          : await this.aiService.generateChat({
+              ...request,
+              signal: input.signal,
+            });
       addUsage(result);
       throwIfAborted(input.signal);
 
@@ -1439,6 +1536,26 @@ ${input.message}`;
           return finish(result.text, true);
         }
         break;
+      }
+
+      if (
+        input.messaging &&
+        result.toolCalls.some((call) => call.name === messagingActionTool.name)
+      ) {
+        // Return the authoritative chat reply directly. A second model round must
+        // never turn a preview, a refused operation, or a question into a success.
+        if (result.toolCalls.length !== 1)
+          return finish("Which action would you like to take first?");
+        try {
+          return finish(
+            await input.messaging.prepareAction(result.toolCalls[0].arguments),
+          );
+        } catch (error) {
+          if (error instanceof HttpException) throw error;
+          throw new ServiceUnavailableException(
+            "The Edutu action could not be completed.",
+          );
+        }
       }
 
       if (!result.toolCalls.length) {
@@ -1509,7 +1626,10 @@ ${input.message}`;
         messages.push({
           role: "tool",
           toolCallId: call.id,
-          content: wrapToolResult(call.name, currentFreeBudget() ? toolResult.slice(0, 1800) : toolResult),
+          content: wrapToolResult(
+            call.name,
+            currentFreeBudget() ? toolResult.slice(0, 1800) : toolResult,
+          ),
         });
       });
     }
@@ -1535,16 +1655,17 @@ ${input.message}`;
       },
     };
     throwIfAborted(input.signal);
-    const closing = input.onToken && !currentFreeBudget()
-      ? await this.aiService.generateChatStream({
-          ...closingRequest,
-          onToken: input.onToken,
-          signal: input.signal,
-        })
-      : await this.aiService.generateChat({
-          ...closingRequest,
-          signal: input.signal,
-        });
+    const closing =
+      input.onToken && !currentFreeBudget()
+        ? await this.aiService.generateChatStream({
+            ...closingRequest,
+            onToken: input.onToken,
+            signal: input.signal,
+          })
+        : await this.aiService.generateChat({
+            ...closingRequest,
+            signal: input.signal,
+          });
     addUsage(closing);
     if (!closing.text) {
       throw new Error("Agent produced no final answer");
@@ -1769,7 +1890,9 @@ ${input.message}`;
           ),
       )
       .slice(0, 2);
-    const known = new Set(existing.map(memory => memory.content.trim().toLowerCase()));
+    const known = new Set(
+      existing.map((memory) => memory.content.trim().toLowerCase()),
+    );
     let saved = 0;
     for (const memory of candidates) {
       const key = memory.content.trim().toLowerCase();
@@ -1949,6 +2072,17 @@ ${input.message}`;
       return String(value);
     }
     return fallback;
+  }
+
+  assessConfirmedFit(
+    userId: string,
+    profileUserId: string,
+    opportunityId: string,
+  ) {
+    return this.coachTools.assessOpportunityFit(
+      { userId, profileUserId, supabase: this.requireSupabase() },
+      { opportunity_id: opportunityId },
+    );
   }
 
   private requireSupabase(): SupabaseClient {

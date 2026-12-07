@@ -21,7 +21,8 @@ describe("NativeCallDeliveryService", () => {
     process.env.MOBILE_COMMUNITY_PUSH_ENABLED = "true";
   });
   afterEach(() => {
-    if (previousFlag === undefined) delete process.env.MOBILE_COMMUNITY_PUSH_ENABLED;
+    if (previousFlag === undefined)
+      delete process.env.MOBILE_COMMUNITY_PUSH_ENABLED;
     else process.env.MOBILE_COMMUNITY_PUSH_ENABLED = previousFlag;
   });
 
@@ -29,11 +30,17 @@ describe("NativeCallDeliveryService", () => {
     delete process.env.MOBILE_COMMUNITY_PUSH_ENABLED;
     const store = fakeStore([token("1", "user", "expo")]);
     const notifications = { broadcast: jest.fn() };
-    const service = new NativeCallDeliveryService(notifications as any, store, []);
+    const service = new NativeCallDeliveryService(
+      notifications as any,
+      store,
+      [],
+    );
     await expect(service.ring(["user"], payload, 30)).resolves.toEqual({
-      outcomes: [], retryableUserIds: [], telemetry: { muted: 1 },
+      outcomes: [],
+      retryableUserIds: [],
+      telemetry: { muted: 1 },
     });
-    expect(store.listForUsers).not.toHaveBeenCalled();
+    expect(jest.spyOn(store, "listForUsers")).not.toHaveBeenCalled();
     expect(notifications.broadcast).not.toHaveBeenCalled();
   });
 

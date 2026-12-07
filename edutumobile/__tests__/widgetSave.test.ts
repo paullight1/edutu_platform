@@ -8,7 +8,7 @@ beforeEach(() => jest.clearAllMocks());
 it('saves through the authenticated backend with a POST, never a toggle', async () => {
   api.mockResolvedValue({ saved: true });
   await saveOpportunityFromWidget('user-a', 'opportunity-a', getToken);
-  expect(api).toHaveBeenCalledWith('/me/opportunities/opportunity-a/bookmark', { method: 'POST' }, getToken, 12000, { throwOnError: true, forceRefreshToken: false });
+  expect(api).toHaveBeenCalledWith('/me/opportunities/opportunity-a/bookmark', { method: 'POST', body: JSON.stringify({ platform: 'mobile' }) }, getToken, 12000, { throwOnError: true, forceRefreshToken: false });
 });
 it('does not report success when offline or unauthenticated', async () => {
   api.mockResolvedValue(null);

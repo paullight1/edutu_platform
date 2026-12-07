@@ -1,4 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
+import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useNotifications } from '../packages/core/src/hooks/useNotifications';
 import { requestProductApi } from '../packages/core/src/services/productApi';
@@ -6,12 +7,16 @@ import { requestProductApi } from '../packages/core/src/services/productApi';
 jest.mock('../packages/core/src/services/productApi', () => ({ requestProductApi: jest.fn() }));
 const api = jest.mocked(requestProductApi);
 
+const previousAppState = AppState.currentState;
+const supabase = { from: jest.fn() } as never;
+afterAll(() => { AppState.currentState = previousAppState; });
+
 beforeEach(() => {
+  AppState.currentState = 'active';
   jest.clearAllMocks();
 });
 
 it('uses API timestamps and never falls back to database reads or mutations', async () => {
-  const supabase = { from: jest.fn(), channel: jest.fn() } as never;
   const token = jest.fn(async () => 'token');
   api.mockResolvedValueOnce([{ id: 'n1', title: 'Hello', body: 'Hi', createdAt: '2026-11-02T00:00:00.000Z', readAt: null }]);
   const { result } = renderHook(() => useNotifications(supabase, 'user-api-only', token));
@@ -27,7 +32,6 @@ it('uses API timestamps and never falls back to database reads or mutations', as
 });
 
 it('shares notification refreshes between the app shell and inbox screen', async () => {
-  const supabase = { from: jest.fn(), channel: jest.fn() } as never;
   const token = jest.fn(async () => 'token');
   api.mockResolvedValue([{ id: 'n2', title: 'Update', body: 'Ready', createdAt: '2026-11-04T00:00:00.000Z', readAt: null }]);
   const { result } = renderHook(() => ({
@@ -43,7 +47,7 @@ it('shares notification refreshes between the app shell and inbox screen', async
 it('refreshes a fresh cache when the learner opens the inbox without a push', async () => {
   const token = jest.fn(async () => 'token');
   api.mockResolvedValueOnce([]);
-  const { result } = renderHook(() => useNotifications({} as never, 'notification-missed-push-user', token));
+  const { result } = renderHook(() => useNotifications(supabase, 'notification-missed-push-user', token));
   await waitFor(() => expect(result.current.isLoading).toBe(false));
   api.mockResolvedValueOnce([{
     id: 'auto-apply-review',
@@ -63,7 +67,7 @@ it('does not replace live notifications with a late disk cache', async () => {
     () => new Promise<string | null>(resolve => { finishCache = resolve; }),
   );
   api.mockResolvedValueOnce([{ id: 'live', title: 'Review your application', body: 'Ready' }]);
-  const { result } = renderHook(() => useNotifications({} as never, 'notification-late-disk-user'));
+  const { result } = renderHook(() => useNotifications(supabase, 'notification-late-disk-user'));
   await waitFor(() => expect(result.current.notifications.map(row => row.id)).toEqual(['live']));
   await act(async () => { finishCache('[{"id":"old"}]'); });
   expect(result.current.notifications.map(row => row.id)).toEqual(['live']);
@@ -76,7 +80,7 @@ it('hides community notifications from both the inbox and unread badge', async (
     { id: 'post', kind: 'system', metadata: { actionRoute: '/discussions/group/posts/post' }, title: 'Post', body: 'Reply', readAt: null },
     { id: 'event', kind: 'system', metadata: { actionRoute: '/events/career-day' }, title: 'Event', body: 'Today', readAt: null },
   ]);
-  const { result } = renderHook(() => useNotifications({} as never, 'community-hidden-user', token));
+  const { result } = renderHook(() => useNotifications(supabase, 'community-hidden-user', token));
 
   await waitFor(() => expect(result.current.notifications.map(row => row.id)).toEqual(['event']));
   expect(result.current.unreadCount).toBe(1);

@@ -433,7 +433,10 @@ export class OpportunityRankingService {
   }
 
   async queryRecommendations(
-    request: RecommendationQueryDto & { userId?: string; fullCatalog?: boolean },
+    request: RecommendationQueryDto & {
+      userId?: string;
+      fullCatalog?: boolean;
+    },
   ) {
     const startedAt = Date.now();
     const limit = Math.min(Math.max(request.limit || 10, 1), 1000);
@@ -452,7 +455,14 @@ export class OpportunityRankingService {
       profileEmbedding = request.userId
         ? await this.embeddingService.getProfileEmbedding(
             request.userId,
-            { ...profile, settings: { privacy: { dataSharing: allowsExternalProfileEmbedding(request.profile) } } },
+            {
+              ...profile,
+              settings: {
+                privacy: {
+                  dataSharing: allowsExternalProfileEmbedding(request.profile),
+                },
+              },
+            },
             preferences,
           )
         : await this.resolveQueryEmbedding(profile, preferences);
@@ -466,7 +476,9 @@ export class OpportunityRankingService {
               profileEmbedding.model,
               excludeIds,
             )
-          : request.fullCatalog ? [] : this.fetchCandidateOpportunities(excludeIds),
+          : request.fullCatalog
+            ? []
+            : this.fetchCandidateOpportunities(excludeIds),
         request.userId
           ? this.getDismissedOpportunityIds(request.userId)
           : Promise.resolve([] as string[]),
@@ -500,8 +512,8 @@ export class OpportunityRankingService {
         .filter(
           (row) =>
             this.canRecommendNow(row, preferences) &&
-            checkEligibility(row.eligibility, eligibilityProfile, row).status ===
-              "matched",
+            checkEligibility(row.eligibility, eligibilityProfile, row)
+              .status === "matched",
         );
       const scored = eligibleRows
         .map((row) =>
@@ -520,17 +532,25 @@ export class OpportunityRankingService {
       candidates += page.length;
       eligible += eligibleRows.length;
       relevant += scored.length;
-      ranked = ranked.concat(annotateHiddenGems(scored, engagement, HIDDEN_GEM_OPTIONS))
-        .filter(row => row.match >= minMatchScore)
+      ranked = ranked
+        .concat(annotateHiddenGems(scored, engagement, HIDDEN_GEM_OPTIONS))
+        .filter((row) => row.match >= minMatchScore)
         .sort((a, b) => b.match - a.match || a.id.localeCompare(b.id))
         .slice(0, limit * 2);
     };
     if (request.fullCatalog && request.userId) {
       // ANN supplies similarity for the nearest rows. The full pass still checks
       // older, unembedded and differently embedded opportunities for eligibility.
-      const similarity = new Map(rows.map(row => [row.id, row.semantic_similarity] as const));
+      const similarity = new Map(
+        rows.map((row) => [row.id, row.semantic_similarity] as const),
+      );
       for await (const page of this.dashboardCatalogPages()) {
-        scorePage(page.map(row => ({ ...row, semantic_similarity: similarity.get(row.id) ?? null })));
+        scorePage(
+          page.map((row) => ({
+            ...row,
+            semantic_similarity: similarity.get(row.id) ?? null,
+          })),
+        );
       }
     } else {
       scorePage(rows);
@@ -925,7 +945,9 @@ export class OpportunityRankingService {
     }
   }
 
-  private async *dashboardCatalogPages(): AsyncGenerator<RecommendationOpportunity[]> {
+  private async *dashboardCatalogPages(): AsyncGenerator<
+    RecommendationOpportunity[]
+  > {
     const size = 250;
     const today = new Date().toISOString().slice(0, 10);
     let after: string | undefined;
@@ -933,25 +955,41 @@ export class OpportunityRankingService {
       let page: RecommendationOpportunity[];
       if (this.supabase) {
         // Keep embeddings, source HTML and search vectors out of the paged transfer.
-        let query = this.supabase.from("opportunities")
-          .select("id,title,summary,description,category,canonical_category,type,organization,location,is_remote,application_url,apply_url,source_url,image_url,tags,eligibility,eligibility_criteria,requirements,skills,benefits,funding_type,target_region,stipend,currency,open_date,close_date,deadline,source,metadata,status,created_at,updated_at")
+        let query = this.supabase
+          .from("opportunities")
+          .select(
+            "id,title,summary,description,category,canonical_category,type,organization,location,is_remote,application_url,apply_url,source_url,image_url,tags,eligibility,eligibility_criteria,requirements,skills,benefits,funding_type,target_region,stipend,currency,open_date,close_date,deadline,source,metadata,status,created_at,updated_at",
+          )
           .eq("status", PUBLIC_OPPORTUNITY_STATUS)
           .eq("verification_status", PUBLIC_OPPORTUNITY_VERIFICATION_STATUS)
           .is("duplicate_of", null)
           .eq("eligibility->>rules_complete", "true")
           .or(`close_date.gte.${today},close_date.is.null`)
-          .order("id").limit(size);
+          .order("id")
+          .limit(size);
         if (after) query = query.gt("id", after);
         const { data, error } = await query;
-        if (error) throw new Error("The recommendation catalog could not be loaded.");
-        page = (data ?? []).map(row => this.normalizeCanonicalRow(row));
+        if (error)
+          throw new Error("The recommendation catalog could not be loaded.");
+        page = (data ?? []).map((row) => this.normalizeCanonicalRow(row));
       } else {
-        page = await db.select().from(opportunities).where(and(
-          discoverableOpportunityConditions(opportunities),
-          sql`${opportunities.eligibility}->>'rules_complete' = 'true'`,
-          or(gte(opportunities.closeDate, today), sql`${opportunities.closeDate} is null`),
-          after ? gt(opportunities.id, after) : undefined,
-        )).orderBy(opportunities.id).limit(size).execute();
+        page = await db
+          .select()
+          .from(opportunities)
+          .where(
+            and(
+              discoverableOpportunityConditions(opportunities),
+              sql`${opportunities.eligibility}->>'rules_complete' = 'true'`,
+              or(
+                gte(opportunities.closeDate, today),
+                sql`${opportunities.closeDate} is null`,
+              ),
+              after ? gt(opportunities.id, after) : undefined,
+            ),
+          )
+          .orderBy(opportunities.id)
+          .limit(size)
+          .execute();
       }
       if (!page.length) return;
       yield page;
@@ -1219,7 +1257,7 @@ export class OpportunityRankingService {
         !preferences?.maxDeadlineDays
       );
     const end = Math.min(
-      ...deadlines.map((value) => new Date(value!).getTime()),
+      ...deadlines.map((value) => new Date(value).getTime()),
     );
     if (!Number.isFinite(end) || end < Date.parse(today)) return false;
     return (
@@ -1242,7 +1280,9 @@ export class OpportunityRankingService {
     // normalized recommendation response contains only matching facts.
     return {
       ...normalizeRankingProfile(profile),
-      settings: { privacy: { dataSharing: allowsExternalProfileEmbedding(profile) } },
+      settings: {
+        privacy: { dataSharing: allowsExternalProfileEmbedding(profile) },
+      },
     };
   }
 

@@ -14,14 +14,12 @@ describe("public Events", () => {
   const service = {
     findAll: jest.fn().mockResolvedValue([event]),
     findOnePublic: jest.fn().mockResolvedValue(event),
-    join: jest
-      .fn()
-      .mockResolvedValue({
-        success: true,
-        ctaUrl: "https://example.test",
-        registration: { email: "private@example.test" },
-        event,
-      }),
+    join: jest.fn().mockResolvedValue({
+      success: true,
+      ctaUrl: "https://example.test",
+      registration: { email: "private@example.test" },
+      event,
+    }),
   };
   const controller = new EventsController(service as unknown as EventsService);
 

@@ -391,7 +391,9 @@ export class BillingService {
         null;
     } catch {
       this.logger.warn(`Unable to load canonical billing status for ${userId}`);
-      throw new ServiceUnavailableException("Plan details are temporarily unavailable. Please try again.");
+      throw new ServiceUnavailableException(
+        "Plan details are temporarily unavailable. Please try again.",
+      );
     }
 
     const hasCanonicalData =

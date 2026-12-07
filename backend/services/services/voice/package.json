@@ -19,8 +19,8 @@
   },
   "dependencies": {
     "jose": "6.1.3",
-    "mediasoup": "3.24.1",
-    "ws": "8.21.0",
+    "mediasoup": "3.33.0",
+    "ws": "8.23.1",
     "zod": "4.6.7"
   },
   "devDependencies": {

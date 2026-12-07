@@ -350,7 +350,9 @@ export class BachsClient {
     return {
       ...(parsed.amount != null && { amount: parsed.amount }),
       ...(parsed.currency && { currency: parsed.currency }),
-      ...(parsed.discount?.promo_code_id && { promoCodeId: parsed.discount.promo_code_id }),
+      ...(parsed.discount?.promo_code_id && {
+        promoCodeId: parsed.discount.promo_code_id,
+      }),
       checkoutId: parsed.checkout_id,
       checkoutUrl: parsed.checkout_url,
       status: parsed.status,

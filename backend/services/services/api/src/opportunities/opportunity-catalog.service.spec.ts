@@ -53,10 +53,22 @@ describe("opportunity catalogue cursors", () => {
 
   it("rejects invalid UUIDs and dates before they can cause SQL errors", () => {
     for (const entry of [
-      { v: 1 as const, sort: "newest" as const, value: "2026-08-20", id: "invalid" },
-      { v: 1 as const, sort: "newest" as const, value: "invalid", id: "11111111-1111-4111-8111-111111111111" },
+      {
+        v: 1 as const,
+        sort: "newest" as const,
+        value: "2026-08-20",
+        id: "invalid",
+      },
+      {
+        v: 1 as const,
+        sort: "newest" as const,
+        value: "invalid",
+        id: "11111111-1111-4111-8111-111111111111",
+      },
     ]) {
-      expect(() => decodeCatalogCursor(encodeCatalogCursor(entry), "newest")).toThrow(BadRequestException);
+      expect(() =>
+        decodeCatalogCursor(encodeCatalogCursor(entry), "newest"),
+      ).toThrow(BadRequestException);
     }
   });
 });

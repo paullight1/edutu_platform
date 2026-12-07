@@ -56,14 +56,21 @@ export class ProfileService {
   async updateProfile(user: AuthenticatedProfileUser, dto: UpdateProfileDto) {
     const updateData = this.toProfileUpdate(dto);
     const preferencePatch = {
-      ...(dto.citizenship !== undefined ? { citizenship: dto.citizenship, nationality: null } : {}),
+      ...(dto.citizenship !== undefined
+        ? { citizenship: dto.citizenship, nationality: null }
+        : {}),
       ...(dto.ambitions !== undefined ? { ambitions: dto.ambitions } : {}),
     };
     // Merge into the latest row so a concurrent layout or preference edit survives.
     const hasPreferencePatch = Object.keys(preferencePatch).length > 0;
-    const insertData = hasPreferencePatch ? { ...updateData, preferences: preferencePatch } : updateData;
+    const insertData = hasPreferencePatch
+      ? { ...updateData, preferences: preferencePatch }
+      : updateData;
     const setData = hasPreferencePatch
-      ? { ...updateData, preferences: sql`coalesce(${profiles.preferences}, '{}'::jsonb) || ${JSON.stringify(preferencePatch)}::jsonb` }
+      ? {
+          ...updateData,
+          preferences: sql`coalesce(${profiles.preferences}, '{}'::jsonb) || ${JSON.stringify(preferencePatch)}::jsonb`,
+        }
       : updateData;
     const rawKey = user.authId?.trim();
     let updated: typeof profiles.$inferSelect | undefined;
@@ -700,7 +707,9 @@ export class ProfileService {
 
   private profileAmbitions(preferences: unknown): string[] {
     const ambitions = this.asRecord(preferences).ambitions;
-    return Array.isArray(ambitions) ? ambitions.filter((item): item is string => typeof item === "string") : [];
+    return Array.isArray(ambitions)
+      ? ambitions.filter((item): item is string => typeof item === "string")
+      : [];
   }
 
   private withCompleteness(profile: typeof profiles.$inferSelect) {

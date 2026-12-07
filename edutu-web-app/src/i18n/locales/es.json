@@ -867,17 +867,20 @@
             "delete": "Eliminar"
         }
     },
-    "whatsapp": {
+    "messaging": {
+        "whatsapp": "WhatsApp",
+        "telegram": "Telegram",
         "back": "Volver a ajustes",
-        "title": "Edutu en WhatsApp",
+        "title": "Edutu en {{channel}}",
         "checkError": "No pudimos comprobar tu conexión.",
-        "unavailable": "La vinculación con WhatsApp no está disponible en este momento.",
-        "connected": "Tu chat de WhatsApp está vinculado a esta cuenta.",
-        "commands": "Envía MATCHES para ver oportunidades, SAVE 1 para guardar el primer resultado o TRACK 1 para iniciar un borrador de solicitud.",
+        "unavailable": "La vinculación con {{channel}} no está disponible en este momento.",
+        "connected": "Tu chat de {{channel}} está vinculado a esta cuenta.",
+        "previousLink": "Puedes eliminar tu conexión anterior o pendiente de {{channel}}.",
+        "commands": "Pide oportunidades que encajen con tu perfil. Puedes guardar un resultado, consultar tus fechas límite o actualizar tu área de estudio.",
         "openChat": "Abrir chat",
-        "disconnect": "Desvincular WhatsApp",
-        "disconnected": "WhatsApp se ha desvinculado de tu cuenta de Edutu.",
-        "claim": "Vincula {{account}} al chat de WhatsApp que te envió este enlace.",
+        "disconnect": "Desvincular {{channel}}",
+        "disconnected": "{{channel}} se ha desvinculado de tu cuenta de Edutu.",
+        "claim": "Vincula {{account}} al chat de {{channel}} que te envió este enlace.",
         "account": "tu cuenta de Edutu",
         "sendProof": "Envía este mensaje exacto al chat original en los próximos 10 minutos.",
         "getCode": "Obtener código de vinculación",
@@ -887,8 +890,8 @@
         "copyManually": "Selecciona y copia el mensaje anterior.",
         "expired": "Este enlace no se puede usar. Envía LINK al chat de Edutu para obtener otro.",
         "actionError": "No se pudo guardar el cambio. Inténtalo de nuevo.",
-        "start": "Vincula tu chat de WhatsApp para encontrar, guardar y seguir oportunidades con Edutu.",
-        "connect": "Vincular WhatsApp",
+        "start": "Vincula tu chat de {{channel}} para encontrar, guardar y seguir oportunidades con Edutu.",
+        "connect": "Vincular {{channel}}",
         "instructions": "Envía LINK en tu chat con Edutu y abre el enlace privado que recibas."
     },
     "onboarding": {

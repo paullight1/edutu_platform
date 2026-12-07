@@ -162,7 +162,10 @@ export interface MessagesStore {
     limit: number,
   ): Promise<CommunityGroupMessage[]>;
   findPinnedMessage(groupId: string): Promise<CommunityGroupMessage | null>;
-  listComments(parentMessageId: string, page?: CommentPage): Promise<CommunityGroupMessage[]>;
+  listComments(
+    parentMessageId: string,
+    page?: CommentPage,
+  ): Promise<CommunityGroupMessage[]>;
   getMessageEngagement(
     messageIds: string[],
     viewerId: string,
@@ -1049,10 +1052,18 @@ export class MessagesService {
   async unreadCount(userId: string, groupId: string, since?: Date) {
     const reader = this.requireUserId(userId);
     const recent = await this.visiblePage(reader, groupId, { limit: 50 });
-    return { count: recent.filter(row => row.userId !== reader && (!since || row.createdAt > since)).length };
+    return {
+      count: recent.filter(
+        (row) => row.userId !== reader && (!since || row.createdAt > since),
+      ).length,
+    };
   }
 
-  private async visiblePage(userId: string, groupId: string, options: ListMessagesOptions) {
+  private async visiblePage(
+    userId: string,
+    groupId: string,
+    options: ListMessagesOptions,
+  ) {
     const readerId = this.requireUserId(userId);
     const group = await this.requireGroup(groupId);
     const membership = await this.store.findMembership(groupId, readerId);
@@ -1141,7 +1152,10 @@ export class MessagesService {
       throw new NotFoundException("That post was not found.");
     }
     const rows = page
-      ? await this.store.listComments(postId, { ...page, limit: page.limit + 1 })
+      ? await this.store.listComments(postId, {
+          ...page,
+          limit: page.limit + 1,
+        })
       : await this.store.listComments(postId);
     const comments = (page ? rows.slice(0, page.limit) : rows).filter(
       (comment) => !this.isHidden(comment, hidden),
