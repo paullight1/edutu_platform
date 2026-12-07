@@ -40,6 +40,7 @@ export interface MessagingChannel {
     recipient: string,
     title: string,
     status: string,
+    applicationId: string,
   ) => Promise<string>;
   sendScheduledReminder?: (
     recipient: string,

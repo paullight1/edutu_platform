@@ -55,11 +55,18 @@ export class WhatsAppConfig {
       verifyToken,
       appUrl,
       sendApplicationUpdate: updates
-        ? (recipient: string, title: string, status: string) =>
+        ? (
+            recipient: string,
+            title: string,
+            status: string,
+            applicationId: string,
+          ) =>
             transport.sendTemplate(recipient, updates.name, updates.language, [
               title,
               status,
-              appUrl + "/app/applications",
+              appUrl +
+                "/app/applications?id=" +
+                encodeURIComponent(applicationId),
             ])
         : undefined,
       sendScheduledReminder: scheduled

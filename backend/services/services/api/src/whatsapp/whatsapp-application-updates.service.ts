@@ -11,6 +11,7 @@ import { WhatsAppStore } from "./whatsapp-store";
 
 type Job = { id: string; sender: string; binding_id: string; attempts: number };
 type Context = {
+  application_id: string;
   title: string;
   status: string;
   quiet_hours: QuietHours;
@@ -78,7 +79,7 @@ export class WhatsAppApplicationUpdates {
         job.binding_id,
         async (recipient) => {
           const { rows } = await client.query<Context>(
-            `select o.title,q.status,p.quiet_hours,
+            `select q.application_id,o.title,q.status,p.quiet_hours,
             (select timezone from public.profiles where user_id::text in (a.auth_id,a.user_id::text)
              order by (user_id::text=a.auth_id) desc limit 1) as timezone,
             (select count(*)>=6 from ${queue} s where s.user_id=q.user_id and s.id<>q.id
@@ -108,6 +109,7 @@ export class WhatsAppApplicationUpdates {
             recipient,
             title,
             row.status.replace(/_/g, " "),
+            row.application_id,
           );
           await client.query(
             `update ${queue} set state='sent',provider_id=$2 where id=$1`,

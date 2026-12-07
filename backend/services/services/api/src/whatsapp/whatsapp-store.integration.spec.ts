@@ -144,6 +144,7 @@ integration("WhatsApp durable inbox and link on Postgres", () => {
       sender,
       "Example Fellowship",
       "interview",
+      app,
     );
     await pool.query(
       "insert into private.auto_apply_attempts values ($1,$2,$3,'running')",
@@ -158,6 +159,7 @@ integration("WhatsApp durable inbox and link on Postgres", () => {
       sender,
       "Example Fellowship",
       "needs review",
+      app,
     );
     await pool.query(
       "update private.auto_apply_attempts set state='submitted' where id=$1",
@@ -805,6 +807,7 @@ integration("WhatsApp durable inbox and link on Postgres", () => {
     const token = (await store.startLink(phone, sender))!;
     const proof = (await store.claim(phone, token, user, auth))!;
     const bindingId = (await store.confirm(phone, sender, proof))!;
+    at = Date.now();
     const send = jest.fn().mockResolvedValue("wamid.reply");
     expect(await store.optInReminders(bindingId, at - 1000)).toBe(true);
 
