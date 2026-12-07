@@ -112,7 +112,8 @@ export class WhatsAppTurnService {
       if (!binding) return { text: HELP };
       return {
         text: channel.sendApplicationUpdate
-          ? LINKED_HELP + "\nType UPDATES to manage WhatsApp application status updates."
+          ? LINKED_HELP +
+            "\nType UPDATES to manage WhatsApp application status updates."
           : LINKED_HELP,
       };
     }

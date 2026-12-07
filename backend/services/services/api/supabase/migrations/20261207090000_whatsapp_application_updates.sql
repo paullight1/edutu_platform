@@ -1,4 +1,6 @@
 -- Opt-in is specific to a verified chat binding. Re-linking requires new consent.
+create schema if not exists private;
+
 alter table public.edutu_whatsapp_accounts
   add column updates_since timestamptz,
   add column updates_stopped_at timestamptz;
@@ -51,5 +53,17 @@ $$;
 revoke all on function private.queue_whatsapp_application_update() from public, anon, authenticated;
 create trigger whatsapp_tracker_transition after update of status on public.opportunity_applications
   for each row when (new.status is distinct from old.status) execute function private.queue_whatsapp_application_update();
-create trigger whatsapp_attempt_transition after update of state on private.auto_apply_attempts
-  for each row when (new.state is distinct from old.state) execute function private.queue_whatsapp_application_update();
+-- Auto Apply may be rolled out after the application tracker.
+create function private.attach_whatsapp_attempt_trigger() returns void
+language plpgsql set search_path = '' as $$
+begin
+  if to_regclass('private.auto_apply_attempts') is not null and not exists (
+    select from pg_trigger where tgrelid=to_regclass('private.auto_apply_attempts') and tgname='whatsapp_attempt_transition'
+  ) then
+    create trigger whatsapp_attempt_transition after update of state on private.auto_apply_attempts
+      for each row when (new.state is distinct from old.state) execute function private.queue_whatsapp_application_update();
+  end if;
+end;
+$$;
+revoke all on function private.attach_whatsapp_attempt_trigger() from public, anon, authenticated;
+select private.attach_whatsapp_attempt_trigger();
