@@ -59,8 +59,14 @@ export class WhatsAppRemindersService {
             : "Send UPDATES ON again to enable application updates.",
         };
       }
+      const current = await pool.query<{ enabled: boolean }>(
+        "select updates_since is not null as enabled from edutu_whatsapp_accounts where binding_id=$1",
+        [binding.binding_id],
+      );
       return {
-        text: "Reply UPDATES ON to receive changes to your tracked and Auto Apply applications, or UPDATES OFF to stop.",
+        text: current.rows[0]?.enabled
+          ? "Application updates are on. Reply UPDATES OFF to stop."
+          : "Application updates are off. Reply UPDATES ON to receive changes to your tracked and Auto Apply applications.",
       };
     }
     if (channel.provider === "whatsapp" && /^stop$/i.test(text))

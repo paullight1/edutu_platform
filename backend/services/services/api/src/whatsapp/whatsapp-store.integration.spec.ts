@@ -130,6 +130,15 @@ integration("WhatsApp durable inbox and link on Postgres", () => {
       { id: "on", sender, at: Date.now() - 1000, text: "UPDATES ON" },
       binding,
     );
+    expect(
+      (
+        await settings.settings(
+          channel,
+          { id: "status", sender, at: Date.now(), text: "UPDATES" },
+          binding,
+        )
+      )?.text,
+    ).toContain("updates are on");
     await pool.query(
       "update opportunity_applications set status='interview' where id=$1",
       [app],
