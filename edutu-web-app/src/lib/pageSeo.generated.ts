@@ -107,8 +107,8 @@ export const PAGE_SEO: Record<string, PageSeoEntry> = {
   },
   "/mentor": {
     slug: "mentor",
-    title: "Become an Edutu mentor",
-    description: "Guide young Africans through the applications that change their lives. Share an hour, review an essay, or answer the questions no one else will.",
+    title: "Global mentorship program | Edutu",
+    description: "Join Edutu’s global social impact program. Awardees and young leaders mentor learners through workshops, guided series and access to opportunities.",
     image: "https://www.edutu.org/og/mentor.jpg",
     imageAlt: "Become an Edutu mentor",
   },

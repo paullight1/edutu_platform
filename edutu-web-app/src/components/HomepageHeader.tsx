@@ -8,6 +8,7 @@ const groups = [
     { title: 'Explore', links: [
         { label: 'Opportunities', to: '/opportunities' },
         { label: 'Events', to: '/events' },
+        { label: 'Mentorship', to: '/mentor' },
         { label: 'Blog', to: '/blog' },
     ] },
     { title: 'About Edutu', links: [
@@ -61,8 +62,9 @@ export default function HomepageHeader({ onGetStarted, publicMode = false, fixed
                     <span>edutu</span>
                 </Link>
                 <nav className="homepage-desktop-nav" aria-label="Primary navigation">
-                    <Link to="/opportunities">Opportunities</Link>
-                    <Link to="/about">About Edutu</Link>
+                    {groups.flatMap(group => group.links).map(item => (
+                        <Link key={item.to} to={item.to}>{item.label}</Link>
+                    ))}
                 </nav>
                 <div className="homepage-header-actions">
                     <Link className="homepage-login" to={isSignedIn ? '/dashboard' : '/auth?mode=sign-in&screen=full'}>

@@ -161,9 +161,9 @@ export const PAGE_SEO = [
   {
     path: "/mentor",
     slug: "mentor",
-    title: "Become an Edutu mentor",
+    title: "Global mentorship program | Edutu",
     description:
-      "Guide young Africans through the applications that change their lives. Share an hour, review an essay, or answer the questions no one else will.",
+      "Join Edutu’s global social impact program. Awardees and young leaders mentor learners through workshops, guided series and access to opportunities.",
     imageAlt: "Become an Edutu mentor",
   },
 

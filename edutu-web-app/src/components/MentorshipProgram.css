@@ -1,0 +1,127 @@
+.mentor-program {
+  background: rgb(var(--surface-layer));
+  color: rgb(var(--text-primary));
+}
+
+.mentor-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: #101d2a;
+  color: white;
+}
+
+.mentor-film {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: #101d2a;
+}
+
+.mentor-film img, .mentor-film video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 75% center;
+}
+
+.mentor-film-control {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid #ffffff85;
+  border-radius: 50%;
+  background: #101d2acd;
+  color: white;
+  z-index: 1;
+}
+
+.mentor-intro { padding: 28px max(20px, 5vw) 36px; }
+.mentor-intro h1 {
+  max-width: 11ch;
+  margin: 0;
+  color: white;
+  font-size: clamp(2.65rem, 5.2vw, 4.75rem);
+  font-weight: 500;
+  line-height: 1.02;
+  letter-spacing: -.05em;
+  text-wrap: balance;
+}
+
+.mentor-intro p {
+  max-width: 38ch;
+  margin: 18px 0 24px;
+  color: #e1eaf2;
+  line-height: 1.6;
+}
+
+.mentor-actions, .mentor-closing { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 24px; }
+.mentor-program .mentor-apply, .mentor-actions a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 44px;
+  font-weight: 500;
+}
+
+.mentor-program .mentor-apply {
+  padding: 10px 18px;
+  border-radius: 8px;
+  background: rgb(var(--color-brand-600));
+  color: white;
+}
+.mentor-intro .mentor-apply { background: white; color: #101d2a; }
+.mentor-actions a { color: white; }
+.mentor-program a:hover { text-decoration: underline; text-underline-offset: .2em; }
+.mentor-apply:hover, .mentor-film-control:hover { opacity: .9; }
+
+.mentor-section { width: min(1180px, 90%); margin-inline: auto; padding-block: clamp(40px, 6vw, 76px); }
+.mentor-section h2 {
+  margin: 0;
+  font-size: clamp(1.75rem, 3.7vw, 3rem);
+  font-weight: 500;
+  line-height: 1.12;
+  letter-spacing: -.04em;
+}
+.mentor-formats { display: grid; gap: 32px; margin-top: 24px; }
+.mentor-formats img { display: block; width: 100%; height: auto; border-radius: 10px; }
+.mentor-section h3 { margin: 0; font-size: 1.25rem; font-weight: 500; line-height: 1.3; }
+.mentor-formats h3 { display: flex; align-items: center; gap: 10px; margin-top: 16px; }
+.mentor-formats svg { flex: none; color: rgb(var(--color-brand-600)); }
+.mentor-section p { color: rgb(var(--text-secondary)); line-height: 1.6; margin: 8px 0 0; max-width: 54ch; }
+.mentor-process, .mentor-closing { border-top: 1px solid rgb(var(--border-subtle)); }
+.mentor-process { display: grid; gap: 28px; scroll-margin-top: 80px; }
+.mentor-process .mentor-apply { margin-top: 18px; }
+.mentor-process ol { margin: 0; padding-left: 1.6em; list-style-type: decimal-leading-zero; }
+.mentor-process li { padding-left: 12px; }
+.mentor-process li::marker { color: rgb(var(--text-muted)); font-variant-numeric: tabular-nums; }
+.mentor-process li + li { margin-top: 24px; }
+.mentor-closing h2 { flex-basis: 100%; }
+
+@media (min-width: 48rem) {
+  .mentor-hero { display: grid; align-items: center; min-height: clamp(470px, 46vw, 650px); }
+  .mentor-film { position: absolute; inset: 0; aspect-ratio: auto; z-index: -1; }
+  .mentor-film::after { content: ''; position: absolute; inset: 0; background: rgb(6 16 27 / .35); }
+  .mentor-intro { padding: 58px max(5%, calc((100% - 1180px) / 2)); }
+  .mentor-intro p { max-width: min(38ch, 44vw); }
+  .mentor-film-control { top: auto; bottom: 22px; right: max(5%, calc((100% - 1180px) / 2)); }
+  .mentor-formats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
+  .mentor-process { grid-template-columns: 0.85fr 1fr; gap: 9%; }
+  .mentor-closing h2 { margin-right: auto; flex-basis: auto; }
+}
+
+@media (max-width: 47.99rem) {
+  .mentor-hero { display: grid; align-items: end; min-height: clamp(440px, 72svh, 540px); }
+  .mentor-film { position: absolute; inset: 0; aspect-ratio: auto; z-index: -1; }
+  .mentor-film img, .mentor-film video { object-position: 72% center; }
+  .mentor-intro { background: rgb(8 21 34 / .84); padding: 20px max(20px, 5vw) 24px; }
+  .mentor-intro h1 { max-width: 18ch; font-size: clamp(2rem, 7vw, 2.8rem); }
+  .mentor-intro p { max-width: 52ch; margin: 12px 0 16px; }
+  .mentor-closing { gap: 18px; }
+}

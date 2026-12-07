@@ -41,9 +41,15 @@
 }
 
 .homepage-desktop-nav {
-  gap: clamp(1.25rem, 3vw, 2.8rem);
+  display: none;
+  white-space: nowrap;
+  gap: 1.2rem;
   margin-left: auto;
   margin-right: auto;
+}
+
+@media (min-width: 80rem) {
+  .homepage-desktop-nav { display: flex; }
 }
 
 .homepage-desktop-nav a,
@@ -440,7 +446,6 @@
 
   .homepage-logo { font-size: 1.4rem; }
   .homepage-logo img { width: 34px; height: 34px; }
-  .homepage-desktop-nav { display: none; }
   .homepage-header-actions { gap: 0.5rem; }
   .homepage-login { margin-right: 0.2rem; font-size: 0.875rem; }
   .homepage-icon-button { width: 40px; height: 40px; border-radius: 12px; }
